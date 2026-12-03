@@ -39,6 +39,44 @@ JOB_STATES = ("queued", "resolving", "downloading", "verifying", "retry_wait",
               "completed", "failed", "unavailable", "cancelled", "review")
 OPEN_STATES = ("queued", "resolving", "downloading", "verifying", "retry_wait")
 
+#: Re-scored review candidate pools, keyed by (connection write counter, track id, stored
+#: candidates). `state()` is polled every 1.5 s and each review track used to be ranked again
+#: on every poll, once per playlist it appears in. See the comment where it is filled.
+_RANKED: dict = {}
+
+
+def _ranked_pool(store, track: dict, candidates: str) -> tuple[str, float | None]:
+    """Stored review candidates re-scored against the current formula, remembered.
+
+    Ranking reads `source_picks` and nothing that moves on its own, so the same pool scores
+    the same until somebody picks. Both readers — the queue rows and the stats' "strong
+    review" count — go through here: they were each ranking every pool on every poll, which
+    is a third of a core spent recomputing an answer that cannot have changed. The key carries
+    the connection's write counter, so any pick (or any other write) drops the memo; an
+    unrelated write only costs one recomputation.
+
+    Returns the pool as JSON and its best match, or `None` for the match when the track has no
+    query to score against — the caller then keeps whatever the stored job said.
+    """
+    key = (store.conn.total_changes, track.get("id"), candidates)
+    cached = _RANKED.get(key)
+    if cached is None:
+        import ranking
+        try:
+            pool = json.loads(candidates) if candidates else []
+        except ValueError:
+            pool = []
+        query = ranking.query_for(track) if pool else ""
+        if not pool or not query:
+            cached = (candidates, None)
+        else:
+            pool = ranking.rank(store, query, pool)
+            cached = (json.dumps(pool), max(c["match"] for c in pool))
+        if len(_RANKED) > 4096:
+            _RANKED.clear()
+        _RANKED[key] = cached
+    return cached
+
 # `playlists.kind`: one row groups one batch of download work, and only a set somebody
 # pasted or made is a playlist. These are a release's own types — an album, an EP, a
 # single, one song, a mix — so no list of playlists may offer them as sets.
@@ -1416,17 +1454,11 @@ class Store:
                     # they are re-scored on the way out: a percentage on screen has
                     # to mean what the current formula means.
                     if job.get("status") == "review" and candidates:
-                        try:
-                            pool = json.loads(candidates)
-                        except ValueError:
-                            pool = []
-                        if pool:
-                            import ranking
-                            query = ranking.query_for(track)
-                            if query:
-                                pool = ranking.rank(self, query, pool)
-                                candidates = json.dumps(pool)
-                                job = dict(job, match=max(c["match"] for c in pool))
+                        # Re-scored on the way out, so a percentage on screen means what the
+                        # current formula means. Memoised: see `_ranked_pool`.
+                        candidates, best = _ranked_pool(self, track, candidates)
+                        if best is not None:
+                            job = dict(job, match=best)
                     tracks.append({
                         "id": track["id"],
                         "position": track["list_position"],
@@ -1517,15 +1549,9 @@ class Store:
                     f"SELECT id, title, artist_name FROM tracks WHERE id IN ({placeholders})",
                     tuple(review_jobs)).fetchall()}
                 for tid, job in review_jobs.items():
-                    try:
-                        pool = json.loads(job.get("candidates") or "[]")
-                    except ValueError:
-                        continue
                     track = meta.get(tid) or {}
-                    query = ranking.query_for(track)
-                    if not query or not pool:
-                        continue
-                    if max(c["match"] for c in ranking.rank(self, query, pool)) >= 0.90:
+                    _, best = _ranked_pool(self, track, job.get("candidates") or "")
+                    if best is not None and best >= 0.90:
                         strong_review += 1
             # What the worker is on right now, so the queue can say what is
             # actually moving instead of just labelling rows "downloading".

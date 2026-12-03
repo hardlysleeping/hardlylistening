@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'hardlylistening-static-v20';   // v20: the drive section in dialogs.css (HL-228)
+const CACHE = 'hardlylistening-static-v21';   // v21: cached styles/scripts served first, then refreshed
 const AUDIO = 'hardlylistening-audio-v1';   // named in web/index.html as well
 const ART = 'hardlylistening-artwork-v1';   // named in web/index.html as well
 // The app's stylesheet is a tree (app.css imports each owner under @layer). Every file in it
@@ -162,6 +162,28 @@ async function librarySnapshot(request) {
   }
 }
 
+// ------------------------------------------------------- styles, scripts, icons
+// The tree is precached, so the copy is already here: serve it and refresh it behind the
+// page. Network-first on these was the cost of every load — forty round trips through the
+// tunnel for bytes the worker was holding, while the stylesheet blocked the first paint.
+// A deploy paints one load from the previous copy and the update lands in the background,
+// which is the same trade the entry page makes and the reason the cache is versioned.
+async function assetCacheFirst(request, url) {
+  const cache = await caches.open(CACHE);
+  const key = url.pathname;
+  const hit = await cache.match(key);
+  const network = fetch(request).then(response => {
+    // The ETag makes this a 304 when nothing changed, and `cache.put` wants a whole body.
+    if (response.ok && response.status === 200 && !response.redirected) {
+      cache.put(key, response.clone()).catch(() => {});
+    }
+    return response;
+  });
+  if (!hit) return network;
+  network.catch(() => {});       // an offline refresh is not a reason to fail the load
+  return hit;
+}
+
 self.addEventListener('fetch', event => {
   const request = event.request, url = new URL(request.url);
   // Versioned stylesheet URLs (`/styles/app.css?v=…`) must still be served from the cache by
@@ -194,5 +216,5 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (!STATIC.includes(url.pathname)) return;
-  event.respondWith(fetch(request).catch(() => caches.match(url.pathname)));
+  event.respondWith(assetCacheFirst(request, url));
 });

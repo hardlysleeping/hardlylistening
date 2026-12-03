@@ -12,6 +12,7 @@ status here, which is why the action methods can raise `Denied` and `ValueError`
 
 from __future__ import annotations
 
+import gzip
 import json
 import mimetypes
 import re
@@ -20,6 +21,18 @@ from urllib.parse import urlparse
 from .constants import APP_DIR, UI_OFF, WEB_DIR
 from .runtime import boot, features, security
 from .routes import ROUTES
+
+# What is worth compressing, and from what size. The polled snapshots are megabytes of JSON
+# and the shell is a single 400 KB page, so this is the difference between a phone pulling
+# 4 MB to open the app and pulling 400 KB. Below the threshold the header cost outweighs it.
+COMPRESSIBLE = ("application/json", "application/javascript", "text/", "image/svg+xml",
+                "application/manifest+json", "application/xml")
+COMPRESS_MIN = 1200
+
+# Static files keep their own copy in the browser and the worker's cache, and answer a
+# revalidation with an ETag instead of the bytes. `no-store` on a stylesheet or script meant
+# every single load re-downloaded the whole tree through the tunnel.
+STATIC_CACHE = "private, max-age=0, must-revalidate"
 
 
 class Plumbing:
@@ -66,18 +79,50 @@ class Plumbing:
             self.send_header('Access-Control-Max-Age', '600')
         super().end_headers()
 
-    def _send(self, code: int, body: bytes, ctype: str, extra_headers=None) -> None:
+    def _send(self, code: int, body: bytes, ctype: str, extra_headers=None, cache: str = "no-store") -> None:
+        headers = {str(k): str(v) for k, v in (extra_headers or {}).items()}
+        # gzip here, in the one function every reply passes through, rather than in each
+        # adapter: JSON, HTML, CSS and the scripts all leave this way, and a client that asked
+        # for gzip gets a tenth of the bytes. Streamed audio never comes through `_send`, so a
+        # Range response is untouched.
+        if (code == 200 and len(body) >= COMPRESS_MIN
+                and "Content-Encoding" not in headers
+                and ctype.startswith(COMPRESSIBLE)
+                and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()):
+            packed = gzip.compress(body, 6)
+            if len(packed) < len(body) - 64:
+                body = packed
+                headers["Content-Encoding"] = "gzip"
+                headers["Vary"] = "Accept-Encoding"
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        for name, value in (extra_headers or {}).items():
-            self.send_header(name, str(value))
+        self.send_header("Cache-Control", cache)
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(body)
         except BrokenPipeError:
             pass
+
+    def static_reply(self, target, ctype: str) -> None:
+        """One file from `web/`, with a validator so an unchanged file costs a 304.
+
+        The ETag is the file's identity on disk: any edit or replacement moves it, so a cached
+        copy is never served stale, and the browser stops paying for a 400 KB shell it already
+        has.
+        """
+        info = target.stat()
+        etag = '"%x-%x"' % (info.st_mtime_ns, info.st_size)
+        if (self.headers.get("If-None-Match") or "").strip() == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", STATIC_CACHE)
+            self.end_headers()
+            return
+        self._send(200, target.read_bytes(), ctype,
+                   extra_headers={"ETag": etag}, cache=STATIC_CACHE)
 
     def json(self, data, code: int = 200, extra_headers=None) -> None:
         if getattr(self, 'member', None) and self.member['role'] != 'admin' and code < 400:
@@ -199,6 +244,6 @@ class Plumbing:
                 ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
                 if target.suffix == ".webmanifest":
                     ctype = "application/manifest+json"
-                self._send(200, target.read_bytes(), ctype)
+                self.static_reply(target, ctype)
                 return
         self._send(404, b"not found", "text/plain")

@@ -313,6 +313,19 @@ class Pages:
             return
         if path == "/api/library":
             from social import annotate
+            # The listing is 2 MB and is polled every three seconds. Its stamp is the store's
+            # own write counter plus SQLite's `data_version` (which moves when another
+            # connection wrote), so an unchanged library answers 304 in a few hundred bytes
+            # instead of being rebuilt, serialised and shipped. The payload is built only when
+            # the caller's copy is stale.
+            stamp = '"%d-%d"' % (store.conn.total_changes,
+                                 store.conn.execute("PRAGMA data_version").fetchone()[0])
+            if (self.headers.get("If-None-Match") or "").strip() == stamp:
+                self.send_response(304)
+                self.send_header("ETag", stamp)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             try:
                 from library import artist_art
                 artist_art.warm(store)
@@ -333,7 +346,7 @@ class Pages:
                 playlists = [dict(r) for r in store.conn.execute(
                     "SELECT id,title,provider,source_url FROM playlists p WHERE "
                     + db.playlist_rows("p") + " ORDER BY position,id")]
-            self.json({"tracks": annotate(store.library()), "all_tracks": annotate(store.library(include_pending=True)), "artist_art": store.artist_art_map(), "playlists": playlists})
+            self.json({"tracks": annotate(store.library()), "all_tracks": annotate(store.library(include_pending=True)), "artist_art": store.artist_art_map(), "playlists": playlists}, extra_headers={"ETag": stamp})
             return
         if path == "/api/library/export":
             # Hand-off to DJ software, not an audio download: m3u8 for anything

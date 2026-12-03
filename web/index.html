@@ -2608,6 +2608,8 @@ async function socialLoad(box, after=0){
 let lib = [];
 let libAll = [];
 let libPlaylists = [];
+// The stamp of the listing we already hold, so a poll that changes nothing costs a header.
+let libEtag = "";
 let libQueue = [];          // the rows currently visible, for prev/next
 let playbackQueueEdited = false; // explicit enqueue survives unloaded-player polls
 let libIndex = -1;
@@ -2748,33 +2750,46 @@ function libraryTextSelected(){
   } catch (_) { return false; }
 }
 async function loadLibrarySnapshot(){
+  let unchanged = false;
   try {
-    const response = await fetch("/api/library", {cache: 'no-store'});
+    // The library is thousands of rows that change when something is added or retitled, which
+    // is not most polls. The server answers 304 with the same stamp instead of the whole
+    // listing, and everything below still runs — only the adoption of new data is skipped.
+    const response = await fetch("/api/library", {
+      cache: 'no-store',
+      headers: libEtag ? {'If-None-Match': libEtag} : {}});
     if (response.status === 429){
       const note = $('#libcooldown');
       if (note) note.hidden = false;
       return false;
     }
-    if (!response.ok) return false;
-    const data = await response.json();
-    lib = data.tracks || [];
-    libAll = data.all_tracks || lib;
-    artistArt = data.artist_art || {};
-    libPlaylists = data.playlists || [];
-    const selected = $("#libplaylist").value;
-    $("#libplaylist").innerHTML = '<option value="">All library</option>' +
-      libPlaylists.map(p => `<option value="${p.id}">${esc(p.title)}</option>`).join('');
-    $("#libplaylist").value = selected;
-    const note = $('#libcooldown');
-    if (note) note.hidden = true;
+    if (response.status === 304){
+      unchanged = true;
+    } else {
+      if (!response.ok) return false;
+      const stamp = response.headers.get('ETag');
+      if (stamp) libEtag = stamp;
+      const data = await response.json();
+      lib = data.tracks || [];
+      libAll = data.all_tracks || lib;
+      artistArt = data.artist_art || {};
+      libPlaylists = data.playlists || [];
+      const selected = $("#libplaylist").value;
+      $("#libplaylist").innerHTML = '<option value="">All library</option>' +
+        libPlaylists.map(p => `<option value="${p.id}">${esc(p.title)}</option>`).join('');
+      $("#libplaylist").value = selected;
+      const note = $('#libcooldown');
+      if (note) note.hidden = true;
+    }
     await loadListeningSaves();
     await loadSocialIndex();
   } catch (_) { return false; }
   // This runs on a three-second poll. Replacing the list under a selection being dragged
   // out of it destroys the selection mid-gesture, which is what made a title on an album
   // or song page impossible to select. The data above is still adopted; the paint waits
-  // for the next poll, once nothing is selected — clicking anywhere collapses it.
-  if (!libraryTextSelected()) renderLibrary();
+  // for the next poll, once nothing is selected — clicking anywhere collapses it. An
+  // unchanged library has nothing new to paint.
+  if (!unchanged && !libraryTextSelected()) renderLibrary();
   await applyDeepLink();
   restoreNowState().catch(() => {});
   return true;
