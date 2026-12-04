@@ -68,7 +68,12 @@ def browser(handler, store, security):
     if urlparse(handler.path).path.startswith('/api/listening/preferences') \
             or urlparse(handler.path).path in ('/api/listening/pin-order', '/api/listening/eq',
                                                '/api/listening/playback',
+                                               '/api/listening/ui', '/api/listening/theme',
                                                '/api/listening/cues'):
+        # `ui` and `theme` are handled by preferences.browser too, and were missing from this
+        # list: the page saved its view pointer and its colours into a 404 on every navigation
+        # and every theme save, so the theme dialog reported a failure and nothing persisted
+        # beyond sessionStorage. A path added to preferences.browser belongs here as well.
         import preferences
         return preferences.browser(handler, store, security)
     schema(store, security)

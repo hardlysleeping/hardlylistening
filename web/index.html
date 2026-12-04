@@ -6733,11 +6733,19 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
   try {
     const mine = sessionStorage.getItem('hl.nav');
     if (mine) applyRestored(JSON.parse(mine));
-    else if (typeof api === 'function') api('/api/listening/ui').then(r => {
-      applyRestored(r && r.state);
-      if (window.PreferenceUI && typeof PreferenceUI.applyServerPins === 'function')
-        PreferenceUI.applyServerPins(r && r.state);
-    }).catch(() => {});
+    else {
+      // Read, not `api()` — that helper is POST-only, and asking by POST here meant the
+      // server echoed an empty body back, so the saved view and the server's pins were
+      // never restored on a device that had not seen them yet.
+      fetch('/api/listening/ui', {cache: 'no-store'})
+        .then(r => r.ok ? r.json() : null)
+        .then(r => {
+          applyRestored(r && r.state);
+          if (window.PreferenceUI && typeof PreferenceUI.applyServerPins === 'function')
+            PreferenceUI.applyServerPins(r && r.state);
+        })
+        .catch(() => {});
+    }
   } catch (_) {}
   window.addEventListener('resize', placeNav);
   new MutationObserver(placeNav).observe(document.documentElement, {attributes: true, attributeFilter: ['class']});

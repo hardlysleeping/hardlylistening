@@ -97,9 +97,17 @@ def schema(store):
 
 def ui_schema(store):
     """One small row per member: which view they were on and how far down."""
+    # `member_id` is the member's hex id (a TEXT), so an INTEGER primary key rejected every
+    # save with "datatype mismatch" — the view pointer could never be stored. A database that
+    # still carries the old declaration is rebuilt: no row in it can be valid, because the
+    # only writer was the insert that raised.
+    declared = store.conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='listening_ui'").fetchone()
+    if declared and 'INTEGER PRIMARY KEY' in (declared[0] or ''):
+        store.conn.execute('DROP TABLE listening_ui')
     store.conn.execute(
         'CREATE TABLE IF NOT EXISTS listening_ui('
-        ' member_id INTEGER PRIMARY KEY, state TEXT NOT NULL, updated REAL NOT NULL)')
+        ' member_id TEXT PRIMARY KEY, state TEXT NOT NULL, updated REAL NOT NULL)')
     store.conn.commit()
 
 
@@ -142,7 +150,10 @@ def set_ui_state(store, uid, body):
             ' ON CONFLICT(member_id) DO UPDATE SET state=excluded.state, updated=excluded.updated',
             (uid, encoded, time.time()))
         store.conn.commit()
-    return body
+    # The whole state, not just the keys that were sent: a caller that POSTs a partial write
+    # (or an empty one) asked what the row now says, and echoing the request made that read
+    # answer "nothing saved" to a page that had just saved.
+    return merged
 
 
 def public_favorites(store):

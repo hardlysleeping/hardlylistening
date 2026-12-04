@@ -57,6 +57,28 @@ class ListeningHTTP(unittest.TestCase):
     def save(self, kind, identity, saved=True):
         self.assertEqual(self.api('saves', {'kind': kind, 'id': identity, 'saved': saved})[0], 200)
 
+    def test_ui_and_theme_are_routed_and_persist(self):
+        """The paths the page saves its view pointer and colours to.
+
+        Both were handled by `preferences.browser` but missing from the forward list in
+        `listening.browser`, so every navigation and every theme save answered 404: the
+        theme dialog reported a failure and the view was only ever kept in sessionStorage.
+        Nothing tested the wiring, which is how it went unnoticed.
+        """
+        code, body = self.api('ui', {'view': 'library', 'libview': 'albums'})
+        self.assertEqual((code, body['state']['view']), (200, 'library'))
+        # A partial write keeps the keys it did not send.
+        self.assertEqual(self.api('ui', {'pins': 1})[1]['state'],
+                         {'view': 'library', 'libview': 'albums', 'pins': 1})
+        code, body = self.api('ui')
+        self.assertEqual((code, body['state']['view'], body['state']['pins']), (200, 'library', 1))
+        self.assertEqual(self.api('ui', {'nope': 1})[0], 400)
+
+        theme = {'base': '#101014', 'accent': '#58d3a8', 'trim': '#343641'}
+        self.assertEqual(self.api('theme', theme)[0], 200)
+        self.assertEqual(self.api('theme')[1]['theme'], theme)
+        self.assertEqual(self.api('theme', {'base': 'red'})[0], 400)
+
     def test_scope_snapshot_guessed_ids_and_no_admin_bypass(self):
         self.assertEqual(self.response('search3')['searchResult3']['song'], [])
         self.save('track', self.ids[0])
