@@ -72,6 +72,27 @@ class Pages:
         store, _ = boot()
         if path == "/api/state":
             from repo import service as repo_service
+            # This is polled every 1.5 s and, compressed, is still ~230 KB — a tab left open
+            # spends most of a phone's link on answers that did not change. The stamp is the
+            # store's write counter (any job update, pick, follow or setting moves it) plus
+            # SQLite's `data_version` for writes from another connection. Two things are not
+            # covered by writes and are in the stamp by hand: the member (the payload carries
+            # subscriptions, `can_remove` and the viewer block, so one member's stamp must
+            # never validate another's copy) and free disk to a tenth of a GB, which the
+            # near-full banner prints. While a download is live the queue's own progress moves
+            # without a write, so those polls are always answered in full.
+            live = bool(queue() and queue().current)
+            stamp = '"%s-%d-%d-%s"' % (
+                (self.member or {}).get("id", "-"),
+                store.conn.total_changes,
+                store.conn.execute("PRAGMA data_version").fetchone()[0],
+                round(db.disk_free_gb(store.setting("root")), 1))
+            if not live and (self.headers.get("If-None-Match") or "").strip() == stamp:
+                self.send_response(304)
+                self.send_header("ETag", stamp)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             snapshot = repo_service.snapshot(store)
             # The snapshot's own list is the raw table, so it has no idea who owns
             # what. The UI adopts this on every poll: handing it the bare rows is
@@ -101,7 +122,7 @@ class Pages:
                 playlist['can_remove'] = admin or bool(
                     self.member and (owners.get(playlist['id']) == self.member['id']
                                      or security().owner_of(store, 'playlist', playlist['id']) == self.member['id']))
-            self.json(snapshot)
+            self.json(snapshot, extra_headers={"ETag": stamp})
             return
         if path == "/api/health":
             self.json({"ok": True, "version": db.VERSION})

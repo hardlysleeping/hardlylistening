@@ -1544,6 +1544,8 @@ function renderLogs(logs){
 }
 
 let last = null;
+// The stamp of the state already painted, so an unchanged poll costs a header, not 230 KB.
+let stateEtag = "";
 function paintFeedCount(st){
   const n = st.feed_new || 0;
   $("#feedcount").textContent = n ? `(${n})` : "";
@@ -1559,13 +1561,25 @@ function refresh(){
 async function refreshSnapshot(){
   let st;
   try {
-    const response = await fetch("/api/state", {cache: 'no-store'});
-    const payload = await response.json().catch(() => ({}));
-    if (response.status === 401 && /sign in required/i.test(payload.error || '')){
-      location.replace("/login"); return false;
+    // Unchanged state comes back as 304: the answer would be the bytes already on screen.
+    // The rest of this function still runs, against the snapshot it holds — every paint
+    // below is idempotent, and the queue is patched by signature, so nothing flickers and
+    // nothing stops updating. Only the download-in-progress case is always sent in full.
+    const response = await fetch("/api/state", {
+      cache: 'no-store',
+      headers: stateEtag ? {'If-None-Match': stateEtag} : {}});
+    if (response.status === 304 && last){
+      st = last;
+    } else {
+      const payload = await response.json().catch(() => ({}));
+      if (response.status === 401 && /sign in required/i.test(payload.error || '')){
+        location.replace("/login"); return false;
+      }
+      if (!response.ok || !payload.stats) return false;
+      const stamp = response.headers.get('ETag');
+      if (stamp) stateEtag = stamp;
+      st = payload;
     }
-    if (!response.ok || !payload.stats) return false;
-    st = payload;
   }
   catch(e){ return false; }
   last = st;
