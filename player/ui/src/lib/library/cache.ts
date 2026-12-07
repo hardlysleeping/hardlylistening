@@ -12,6 +12,55 @@
 
 import type { Album, AlbumListType, Artist, Playlist, SearchResults, Song } from "../subsonic";
 
+/**
+ * One thing that was opened, with its contents.
+ *
+ * The walls are only half an offline library: an album card's play, queue and keep buttons all
+ * ask the server for the album's tracks first, so without this a wall you can read but not touch
+ * is what a phone in a tunnel gets. Capped, because this is a browse record and not the
+ * catalogue — the catalogue is `albums`, `artists` and `playlists` above.
+ */
+export interface Details {
+  albums: Record<string, Album>;
+  artists: Record<string, Artist>;
+  playlists: Record<string, Playlist>;
+}
+
+/** How many opened items of each kind are kept. Two hundred albums is a few hundred kilobytes
+ *  and covers what a person actually revisits; the cap exists so the file cannot grow without
+ *  end, because nothing else prunes it. */
+export const DETAIL_LIMIT = 200;
+
+export function emptyDetails(): Details {
+  return { albums: {}, artists: {}, playlists: {} };
+}
+
+/**
+ * Remember one opened item, evicting the oldest when the cap is reached.
+ *
+ * Insertion order is the record: a plain object keeps string keys in the order they were added,
+ * so the front is the least recently *added*. Re-remembering something moves it to the back,
+ * which makes this least-recently-opened without a counter or a timestamp.
+ */
+export function rememberDetail<T>(
+  map: Record<string, T>,
+  id: string,
+  value: T,
+  limit = DETAIL_LIMIT,
+): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const [key, held] of Object.entries(map)) {
+    if (key !== id) out[key] = held;
+  }
+  out[id] = value;
+  const keys = Object.keys(out);
+  for (let index = 0; index < keys.length - limit; index += 1) {
+    const key = keys[index];
+    if (key !== undefined) delete out[key];
+  }
+  return out;
+}
+
 /** The shape written to disk. `version` is the contract: an unknown version is discarded. */
 export interface Snapshot {
   version: 1;
@@ -24,6 +73,10 @@ export interface Snapshot {
   songs: Song[];
   starred: SearchResults;
   starredIds: string[];
+  /** Opened items, for the screens the walls lead to. Absent in a snapshot written before it
+   *  existed, which is why it is optional rather than version 2: discarding a snapshot would
+   *  throw away a catalogue that an offline launch has no way to fetch again. */
+  details?: Details;
 }
 
 /** The one command surface this needs, so a test can pass a fake. */
@@ -82,7 +135,28 @@ export function readSnapshot(raw: string | null): Snapshot | null {
     songs,
     starred,
     starredIds,
+    details: readDetails(value["details"]),
   };
+}
+
+/** The opened items, tolerant of a snapshot written before this existed and of a damaged map. */
+export function readDetails(raw: unknown): Details {
+  const details = emptyDetails();
+  if (typeof raw !== "object" || raw === null) return details;
+  const value = raw as Record<string, unknown>;
+  const take = <T>(kind: "albums" | "artists" | "playlists"): Record<string, T> => {
+    const held = value[kind];
+    if (typeof held !== "object" || held === null || Array.isArray(held)) return {};
+    const out: Record<string, T> = {};
+    for (const [id, entry] of Object.entries(held as Record<string, unknown>)) {
+      if (typeof entry === "object" && entry !== null) out[id] = entry as T;
+    }
+    return out;
+  };
+  details.albums = take<Album>("albums");
+  details.artists = take<Artist>("artists");
+  details.playlists = take<Playlist>("playlists");
+  return details;
 }
 
 /**

@@ -736,6 +736,10 @@
     <button type="button" class="chip small" onclick={retry}>Try again</button>
   {/if}
 
+  {#if library.detailFromDevice}
+    <p class="hint" role="status">From this device — the server did not answer, so this is the copy that was already here.</p>
+  {/if}
+
   {#if detail}
     {#if library.album}
       {@const album = library.album}

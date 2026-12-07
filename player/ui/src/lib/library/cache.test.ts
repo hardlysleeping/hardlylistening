@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { applyAlbumPages, readSnapshot } from "./cache";
+import { applyAlbumPages, emptyDetails, readDetails, readSnapshot, rememberDetail } from "./cache";
 import type { Album } from "../subsonic";
 
 function album(id: string): Album {
@@ -79,5 +79,46 @@ describe("applyAlbumPages", () => {
     const cached = [album("1")];
     expect(applyAlbumPages(cached, [])).toBe(cached);
     expect(applyAlbumPages(cached, [[]])).toBe(cached);
+  });
+});
+describe("the browse record", () => {
+  it("is empty for a snapshot written before it existed", () => {
+    const raw = JSON.stringify({ version: 1, albums: [], artists: [], playlists: [] });
+    expect(readSnapshot(raw)?.details).toEqual(emptyDetails());
+    expect(readDetails(undefined)).toEqual(emptyDetails());
+    expect(readDetails("nonsense")).toEqual(emptyDetails());
+  });
+
+  it("keeps what was opened, so the next launch can open it too", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      albums: [],
+      details: { albums: { "al-1": { id: "al-1", name: "Held", song: [{ id: "s1" }] } } },
+    });
+    const details = readSnapshot(raw)?.details;
+    expect(details?.albums["al-1"]?.name).toBe("Held");
+    expect(details?.albums["al-1"]?.song?.map((song) => song.id)).toEqual(["s1"]);
+    expect(details?.artists).toEqual({});
+  });
+
+  it("drops entries that are not objects", () => {
+    const details = readDetails({ albums: { good: { id: "good" }, bad: 7, worse: null } });
+    expect(Object.keys(details.albums)).toEqual(["good"]);
+  });
+});
+
+describe("rememberDetail", () => {
+  it("adds, and moves a re-opened entry to the back", () => {
+    let map: Record<string, { id: string }> = {};
+    map = rememberDetail(map, "a", { id: "a" }, 3);
+    map = rememberDetail(map, "b", { id: "b" }, 3);
+    map = rememberDetail(map, "a", { id: "a", name: "again" } as { id: string }, 3);
+    expect(Object.keys(map)).toEqual(["b", "a"]);
+  });
+
+  it("evicts the least recently opened when the cap is reached", () => {
+    let map: Record<string, { id: string }> = {};
+    for (const id of ["a", "b", "c"]) map = rememberDetail(map, id, { id }, 2);
+    expect(Object.keys(map)).toEqual(["b", "c"]);
   });
 });

@@ -11,7 +11,19 @@
  */
 
 import type { Album, AlbumListType, Artist, MusicServer, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
-import { applyAlbumPages, clearSnapshot, loadSnapshot, saveSnapshot, type Invoke, type Snapshot } from "./cache";
+import { SubsonicError } from "../subsonic";
+import {
+  applyAlbumPages,
+  clearSnapshot,
+  emptyDetails,
+  loadSnapshot,
+  readDetails,
+  rememberDetail,
+  saveSnapshot,
+  type Details,
+  type Invoke,
+  type Snapshot,
+} from "./cache";
 
 const PAGE_SIZE = 50;
 
@@ -76,10 +88,15 @@ export class Library {
   syncing = $state(false);
   /** When the snapshot on screen was written. Zero when it came from the network. */
   savedAt = $state(0);
+  /** True when the screen that is open came from this device, not from an answer just now. */
+  detailFromDevice = $state(false);
 
   #server: MusicServer | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
+  #details: Details = emptyDetails();
+  /** A pending write of the browse record. Opening five albums in a row is one write, not five. */
+  #savePending: ReturnType<typeof setTimeout> | null = null;
   #offset = 0;
   #listType: AlbumListType = "alphabeticalByName";
   #lastPageIds = "";
@@ -108,6 +125,9 @@ export class Library {
     this.fromDevice = false;
     this.syncing = false;
     this.savedAt = 0;
+    this.detailFromDevice = false;
+    this.#details = emptyDetails();
+    this.#cancelSave();
   }
 
   /** A person removed this account: its catalogue must not outlive it on the device. */
@@ -130,6 +150,7 @@ export class Library {
     this.error = null;
     this.fromDevice = false;
     this.savedAt = 0;
+    this.detailFromDevice = false;
   }
 
   /* ---- what this device remembers --------------------------------------------------------- */
@@ -156,6 +177,8 @@ export class Library {
       this.starredIds = new Set(snapshot.starredIds);
       this.fromDevice = true;
       this.savedAt = snapshot.savedAt;
+      // What was open before is openable again without a single request.
+      this.#details = readDetails(snapshot.details);
       // The wall's own covers come from the disk copy where there is one.
       void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
     }
@@ -263,6 +286,7 @@ export class Library {
       songs: this.songs,
       starred: this.starred,
       starredIds: [...this.starredIds],
+      details: this.#details,
     };
   }
 
@@ -447,10 +471,20 @@ export class Library {
       this.album = album;
       this.artist = null;
       this.playlist = null;
+      this.detailFromDevice = false;
+      this.#remember("albums", id, album);
       return album;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "That album did not open";
-      return null;
+      const held = this.#held<Album>("albums", error, id);
+      if (!held) {
+        this.error = error instanceof Error ? error.message : "That album did not open";
+        return null;
+      }
+      this.album = held;
+      this.artist = null;
+      this.playlist = null;
+      this.detailFromDevice = true;
+      return held;
     } finally {
       this.loadingDetail = false;
     }
@@ -465,10 +499,20 @@ export class Library {
       this.artist = artist;
       this.album = null;
       this.playlist = null;
+      this.detailFromDevice = false;
+      this.#remember("artists", id, artist);
       return artist;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "That artist did not open";
-      return null;
+      const held = this.#held<Artist>("artists", error, id);
+      if (!held) {
+        this.error = error instanceof Error ? error.message : "That artist did not open";
+        return null;
+      }
+      this.artist = held;
+      this.album = null;
+      this.playlist = null;
+      this.detailFromDevice = true;
+      return held;
     } finally {
       this.loadingDetail = false;
     }
@@ -483,10 +527,20 @@ export class Library {
       this.playlist = playlist;
       this.album = null;
       this.artist = null;
+      this.detailFromDevice = false;
+      this.#remember("playlists", id, playlist);
       return playlist;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "That playlist did not open";
-      return null;
+      const held = this.#held<Playlist>("playlists", error, id);
+      if (!held) {
+        this.error = error instanceof Error ? error.message : "That playlist did not open";
+        return null;
+      }
+      this.playlist = held;
+      this.album = null;
+      this.artist = null;
+      this.detailFromDevice = true;
+      return held;
     } finally {
       this.loadingDetail = false;
     }
@@ -496,6 +550,51 @@ export class Library {
     this.album = null;
     this.artist = null;
     this.playlist = null;
+    this.detailFromDevice = false;
+  }
+
+  /**
+   * The copy of one opened item this device holds, if the failure was the network.
+   *
+   * A refusal stays a refusal: a `SubsonicError` is the server answering "no" — wrong
+   * credentials, no such album — and showing a stale copy over it would tell the person their
+   * library is fine when the server just said it is not. Everything else means the answer never
+   * arrived, which is exactly the case the device copy exists for.
+   */
+  #held<T>(kind: "albums" | "artists" | "playlists", error: unknown, id: string): T | null {
+    if (error instanceof SubsonicError) return null;
+    const map = this.#details[kind] as Record<string, T>;
+    return map[id] ?? null;
+  }
+
+  /** Keep one opened item for the next launch. */
+  #remember<T>(kind: "albums" | "artists" | "playlists", id: string, value: T): void {
+    // Copies of the same album arrive as fresh objects with fresh track arrays; only the newest
+    // is worth the space.
+    this.#details = { ...this.#details, [kind]: rememberDetail(this.#details[kind] as Record<string, T>, id, value) };
+    this.#queueSave();
+  }
+
+  /**
+   * Write soon, not per open.
+   *
+   * The snapshot is the whole catalogue, so a write is a megabyte of JSON for a large library.
+   * Opening an album, backing out and opening the next one would be a write each time; coalescing
+   * them into one costs at most a few hundred milliseconds of remembered browsing, and the app
+   * being killed inside that window loses one album's entry, not its catalogue.
+   */
+  #queueSave(): void {
+    if (this.#savePending || !this.#accountId) return;
+    this.#savePending = setTimeout(() => {
+      this.#savePending = null;
+      void this.save();
+    }, 400);
+  }
+
+  #cancelSave(): void {
+    if (!this.#savePending) return;
+    clearTimeout(this.#savePending);
+    this.#savePending = null;
   }
 
   /* ---- writing a playlist --------------------------------------------------------------- */

@@ -9,6 +9,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Library } from "./store.svelte";
 import type { Album, Artist, MusicServer, Playlist, SearchResults } from "../subsonic";
+import { SubsonicError } from "../subsonic";
 
 function album(id: string): Album {
   return { id, name: `Album ${id}` };
@@ -340,5 +341,111 @@ describe("the library opens from this device", () => {
     expect(await library.rememberCover("al-1", 300)).toBe("https://music.example/cover?id=al-1&size=300");
     await vi.waitFor(() => expect(library.covers["al-1"]).toBe("http://127.0.0.1:9/art/al-1-1-300.img"));
     expect(calls.some((call) => call.command === "art_keep")).toBe(true);
+  });
+});
+
+/* ---- the screens behind the walls ----------------------------------------------------------
+ *
+ * A wall you can read but not touch is not an offline library: every album card's play, queue
+ * and keep button asks for the album's tracks first. These tests are about that second hop.
+ */
+
+describe("opening one thing with no server", () => {
+  const saved = {
+    version: 1,
+    savedAt: 9,
+    listType: "alphabeticalByName",
+    albums: [album("al-1")],
+    albumsDone: false,
+    artists: [],
+    playlists: [],
+    songs: [],
+    starred: EMPTY_RESULTS,
+    starredIds: [],
+    details: {
+      albums: { "al-1": { id: "al-1", name: "Held Album", song: [{ id: "s1", title: "One" }, { id: "s2", title: "Two" }] } },
+      artists: {},
+      playlists: {},
+    },
+  };
+
+  function deviceWith(snapshot: unknown | null) {
+    const calls: { command: string; args: Record<string, unknown> | undefined }[] = [];
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args });
+      if (command === "cache_get") return snapshot === null ? null : JSON.stringify(snapshot);
+      return null;
+    });
+    return { invoke, calls };
+  }
+
+  it("opens the copy this device holds when nothing answers", async () => {
+    const server = fake({
+      album: vi.fn(async () => {
+        throw new Error("Could not reach https://music.example.com");
+      }),
+    });
+    const { invoke } = deviceWith(saved);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    // `refresh: false` keeps the fake free of the sync; the snapshot still has to be read, so
+    // it is read here the way resume would read it.
+    await library.resume();
+
+    const open = await library.openAlbum("al-1");
+    expect(open?.name).toBe("Held Album");
+    expect(open?.song?.map((song) => song.id)).toEqual(["s1", "s2"]);
+    expect(library.album?.name).toBe("Held Album");
+    expect(library.detailFromDevice).toBe(true);
+    expect(library.error).toBeNull();
+  });
+
+  it("still reports a refusal from the server", async () => {
+    const server = fake({
+      album: vi.fn(async () => {
+        throw new SubsonicError(70, "Album not found", "getAlbum");
+      }),
+    });
+    const { invoke } = deviceWith(saved);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    await library.resume();
+
+    const open = await library.openAlbum("al-1");
+    expect(open).toBeNull();
+    expect(library.album).toBeNull();
+    expect(library.error).toBe("Album not found");
+    expect(library.detailFromDevice).toBe(false);
+  });
+
+  it("has nothing to fall back to for an album it never opened", async () => {
+    const server = fake({
+      album: vi.fn(async () => {
+        throw new Error("Could not reach https://music.example.com");
+      }),
+    });
+    const { invoke } = deviceWith(saved);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    await library.resume();
+
+    expect(await library.openAlbum("al-2")).toBeNull();
+    expect(library.error).toBe("Could not reach https://music.example.com");
+  });
+
+  it("remembers what it opened, and writes it once for a run of opens", async () => {
+    const server = fake({ album: vi.fn(async (id: string) => ({ ...album(id), name: `Full ${id}`, song: [] }) as Album) });
+    const { invoke, calls } = deviceWith(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+
+    await library.openAlbum("al-1");
+    await library.openAlbum("al-2");
+
+    expect(Object.keys(library.snapshot().details?.albums ?? {}).sort()).toEqual(["al-1", "al-2"]);
+    await vi.waitFor(() => expect(calls.filter((call) => call.command === "cache_put")).toHaveLength(1));
+    const put = calls.find((call) => call.command === "cache_put");
+    const written = JSON.parse(String(put?.args?.["value"]));
+    expect(written.details.albums["al-1"].name).toBe("Full al-1");
   });
 });
