@@ -32,6 +32,9 @@ use crate::keep;
 use crate::subsonic::{self, Failure, Registry};
 
 /// The one key the page writes today. Named rather than inlined so the folder is readable.
+/// It lives only for the tests: the commands take the key from the caller, because a cache that
+/// can hold one thing is a cache that has to grow a new command the day it holds two.
+#[cfg(test)]
 pub const SNAPSHOT: &str = "library";
 
 /// Artwork is a small file on a bad connection, not a song: sixty seconds is generous and it
