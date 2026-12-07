@@ -390,6 +390,12 @@
      "Show more" disappears and nothing is left to press. This is the one control that asks again. */
   function retry(): void {
     library.error = null;
+    // A screen that failed to open is retried as itself. Reloading the wall behind it would
+    // answer a sentence about an album with a list.
+    if (library.failedDetail) {
+      void library.retryFailed();
+      return;
+    }
     if (tab === "albums") void library.loadAlbums({ reset: true });
     if (tab === "songs") void library.loadSongs();
     if (tab === "artists") void library.loadArtists();

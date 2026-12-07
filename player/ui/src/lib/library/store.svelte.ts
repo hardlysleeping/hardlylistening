@@ -90,6 +90,9 @@ export class Library {
   savedAt = $state(0);
   /** True when the screen that is open came from this device, not from an answer just now. */
   detailFromDevice = $state(false);
+  /** The album, artist or playlist whose open failed, so "Try again" can retry that and not
+   *  something else. Null when nothing is pending. */
+  failedDetail = $state<{ kind: "album" | "artist" | "playlist"; id: string } | null>(null);
 
   #server: MusicServer | null = null;
   #invoke: Invoke | null = null;
@@ -126,6 +129,7 @@ export class Library {
     this.syncing = false;
     this.savedAt = 0;
     this.detailFromDevice = false;
+    this.failedDetail = null;
     this.#details = emptyDetails();
     this.#cancelSave();
   }
@@ -472,18 +476,21 @@ export class Library {
       this.artist = null;
       this.playlist = null;
       this.detailFromDevice = false;
+      this.failedDetail = null;
       this.#remember("albums", id, album);
       return album;
     } catch (error) {
       const held = this.#held<Album>("albums", error, id);
       if (!held) {
         this.error = error instanceof Error ? error.message : "That album did not open";
+        this.failedDetail = { kind: "album", id };
         return null;
       }
       this.album = held;
       this.artist = null;
       this.playlist = null;
       this.detailFromDevice = true;
+      this.failedDetail = null;
       return held;
     } finally {
       this.loadingDetail = false;
@@ -500,18 +507,21 @@ export class Library {
       this.album = null;
       this.playlist = null;
       this.detailFromDevice = false;
+      this.failedDetail = null;
       this.#remember("artists", id, artist);
       return artist;
     } catch (error) {
       const held = this.#held<Artist>("artists", error, id);
       if (!held) {
         this.error = error instanceof Error ? error.message : "That artist did not open";
+        this.failedDetail = { kind: "artist", id };
         return null;
       }
       this.artist = held;
       this.album = null;
       this.playlist = null;
       this.detailFromDevice = true;
+      this.failedDetail = null;
       return held;
     } finally {
       this.loadingDetail = false;
@@ -528,22 +538,36 @@ export class Library {
       this.album = null;
       this.artist = null;
       this.detailFromDevice = false;
+      this.failedDetail = null;
       this.#remember("playlists", id, playlist);
       return playlist;
     } catch (error) {
       const held = this.#held<Playlist>("playlists", error, id);
       if (!held) {
         this.error = error instanceof Error ? error.message : "That playlist did not open";
+        this.failedDetail = { kind: "playlist", id };
         return null;
       }
       this.playlist = held;
       this.album = null;
       this.artist = null;
       this.detailFromDevice = true;
+      this.failedDetail = null;
       return held;
     } finally {
       this.loadingDetail = false;
     }
+  }
+
+  /** Open again the screen that failed, for the "Try again" under its sentence. */
+  async retryFailed(): Promise<boolean> {
+    const failed = this.failedDetail;
+    if (!failed) return false;
+    this.failedDetail = null;
+    this.error = null;
+    if (failed.kind === "album") return (await this.openAlbum(failed.id)) !== null;
+    if (failed.kind === "artist") return (await this.openArtist(failed.id)) !== null;
+    return (await this.openPlaylist(failed.id)) !== null;
   }
 
   closeDetail(): void {
@@ -551,6 +575,7 @@ export class Library {
     this.artist = null;
     this.playlist = null;
     this.detailFromDevice = false;
+    this.failedDetail = null;
   }
 
   /**

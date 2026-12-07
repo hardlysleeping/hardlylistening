@@ -418,6 +418,27 @@ describe("opening one thing with no server", () => {
     expect(library.detailFromDevice).toBe(false);
   });
 
+  it("retries the screen that failed, not the wall behind it", async () => {
+    let attempt = 0;
+    const server = fake({
+      album: vi.fn(async (id: string) => {
+        attempt += 1;
+        if (attempt === 1) throw new Error("Could not reach https://music.example.com");
+        return { ...album(id), name: "Answered", song: [] } as Album;
+      }),
+    });
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", refresh: false });
+
+    expect(await library.openAlbum("al-7")).toBeNull();
+    expect(library.failedDetail).toEqual({ kind: "album", id: "al-7" });
+
+    expect(await library.retryFailed()).toBe(true);
+    expect(library.album?.name).toBe("Answered");
+    expect(library.failedDetail).toBeNull();
+    expect(library.error).toBeNull();
+  });
+
   it("has nothing to fall back to for an album it never opened", async () => {
     const server = fake({
       album: vi.fn(async () => {
