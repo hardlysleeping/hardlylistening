@@ -18,11 +18,12 @@ from __future__ import annotations
 import base64
 import os
 import random
+import re
 import secrets
 import subprocess
 import time
 
-from paths import CACHE_DIR
+from paths import ARTIST_ART_DIR, CACHE_DIR
 from security import Denied
 
 #: Encodes produced for clients that cannot play the stored file. Bounded and pruned by
@@ -31,6 +32,32 @@ CACHE = CACHE_DIR / 'transcode'
 
 BLANK_PNG = base64.b64decode(
     b'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==')
+
+#: Where the server's own artist pictures live, as the site writes them
+#: (`httpd/get.py` answers this route to a signed-in browser only).
+LOCAL_ART_PREFIX = '/api/artist/art/'
+
+
+def local_art(url):
+    """The bytes of a picture this server stores itself, or `None` for anything else.
+
+    A stored artist picture has two shapes: a provider URL (SoundCloud, Apple Music) that a
+    client can redirect to, and `/api/artist/art/<digest>`, which is a file in
+    `ARTIST_ART_DIR` behind a route that requires a browser session. A Subsonic client has
+    no cookie, so those bytes are handed over here instead of redirecting it at a door it
+    cannot open.
+    """
+    if not str(url or '').startswith(LOCAL_ART_PREFIX):
+        return None
+    digest = url[len(LOCAL_ART_PREFIX):]
+    if not re.fullmatch(r'[a-f0-9]{24}', digest or ''):
+        return None
+    for suffix, ctype in (('png', 'image/png'), ('jpg', 'image/jpeg'), ('jpeg', 'image/jpeg'),
+                          ('gif', 'image/gif'), ('webp', 'image/webp')):
+        target = ARTIST_ART_DIR / ('%s.%s' % (digest, suffix))
+        if target.is_file():
+            return target.read_bytes(), ctype
+    return None
 
 MUSIC_TYPES = {'mp3': 'audio/mpeg', 'm4a': 'audio/mp4', 'aac': 'audio/aac', 'flac': 'audio/flac',
                'ogg': 'audio/ogg', 'opus': 'audio/ogg', 'wav': 'audio/wav', 'aiff': 'audio/aiff',
@@ -630,6 +657,10 @@ def handle(endpoint, params, multi, ctx):
                 if found is not None:
                     art = ctx['art'].get(found['albumId'])
         if art:
+            stored = local_art(art)
+            if stored is not None:
+                handler._send(200, stored[0], stored[1])
+                return None
             handler.send_response(302)
             handler.send_header('Location', art)
             handler.send_header('Cache-Control', 'public, max-age=86400')

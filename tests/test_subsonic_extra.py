@@ -43,6 +43,28 @@ class SubsonicSurface(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(headers.get('Content-Type', '').startswith('image/'))
 
+    def test_artist_cover_art_is_its_first_album_cover(self):
+        """The site shows a stored artist picture, then that artist's first album cover
+        (`web/js/library.js`). A Subsonic client asks for the artist's own `coverArt`, so
+        the same picture has to answer under the artist id."""
+        artist = self.response('getIndexes')['indexes']['index'][0]['artist'][0]
+        self.assertEqual(artist['coverArt'], artist['id'])
+        with self.store.lock:
+            self.store.conn.execute('UPDATE tracks SET artwork=? WHERE artist_name=?',
+                                    ('https://art.example/cover.jpg', artist['name']))
+            self.store.conn.commit()
+        code, headers, _ = self.rest('getCoverArt', id=artist['id'])
+        self.assertEqual(code, 302)
+        self.assertEqual(headers.get('Location'), 'https://art.example/cover.jpg')
+
+    def test_only_this_server_answered_artist_pictures_are_served_locally(self):
+        """A stored artist picture behind a browser-only route is handed over as bytes;
+        provider URLs still redirect, and a bad id never reaches the filesystem."""
+        import subsonic
+        self.assertIsNone(subsonic.local_art('https://art.example/cover.jpg'))
+        self.assertIsNone(subsonic.local_art('/api/artist/art/short'))
+        self.assertIsNone(subsonic.local_art('/api/artist/art/ffffffffffffffffffffffff'))
+
     def test_indexes_and_music_directory(self):
         artists = self.response('getIndexes')['indexes']['index'][0]['artist']
         self.assertTrue(artists)

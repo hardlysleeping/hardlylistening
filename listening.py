@@ -341,6 +341,19 @@ def rest(handler, store, security):
                                                    'albumCount': 0, 'coverArt': s['artistId']})
             for a in albums.values():
                 artists[a['artistId']]['albumCount'] += 1
+            # Artist pictures, in the site's own order: the stored picture first, then that
+            # artist's first album cover (`web/js/library.js` — `artistArt[key] || art`).
+            # A Subsonic client asks for an artist's `coverArt`, which is the artist id, so
+            # the picture is filed under that id for `getCoverArt` to find.
+            from library import artist_art
+            stored_art = store.artist_art_map()
+            for artist_id, artist in artists.items():
+                pictured = stored_art.get(artist_art.name_key(artist['name']), '')
+                if not pictured:
+                    pictured = next((artwork[a['id']] for a in albums.values()
+                                     if a['artistId'] == artist_id and a['id'] in artwork), '')
+                if pictured:
+                    artwork[artist_id] = pictured
             import preferences
             preferences.schema(store)
             playlists = service.playlists(store, uid)

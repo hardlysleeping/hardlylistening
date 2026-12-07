@@ -41,6 +41,14 @@ pub const SNAPSHOT: &str = "library";
 /// stops a dead socket holding a queue open.
 const ART_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The smallest file that can honestly be a cover.
+///
+/// The server used to answer a 70-byte 1×1 PNG for any artist id whose picture it could not
+/// resolve. That is not a picture, and keeping it here made the blank permanent: `art_cached`
+/// answered from disk for ever, so a server fix could never reach the wall. Anything under this
+/// is treated as "no artwork" on the way in and on the way out.
+const ART_MIN_BYTES: u64 = 1024;
+
 fn root(app: &AppHandle) -> Result<PathBuf, Failure> {
     let data = app
         .path()
@@ -154,6 +162,20 @@ pub fn cache_clear(app: AppHandle, account_id: String) -> Result<(), Failure> {
 
 /* ---- the artwork ------------------------------------------------------------------- */
 
+/// The size of a cover this device holds, or `None` when there is nothing worth serving.
+///
+/// A placeholder kept by an older build (see `ART_MIN_BYTES`) is removed here rather than
+/// answered: the page then asks again, and a server that has since learned the artist's picture
+/// finally reaches the wall.
+fn held_art(path: &Path) -> Option<u64> {
+    let len = std::fs::metadata(path).ok()?.len();
+    if len < ART_MIN_BYTES {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    Some(len)
+}
+
 /// The address of artwork this device already holds, or `None`.
 ///
 /// Answers synchronously from one `stat`, so the wall can ask for every cover on screen without
@@ -166,9 +188,7 @@ pub fn art_cached(app: AppHandle, cover_art: String, size: u32) -> Option<String
     let size = size.clamp(32, 2048);
     let name = art_name(&cover_art, size);
     let path = art_dir(&root(&app).ok()?).join(&name);
-    if !path.exists() {
-        return None;
-    }
+    held_art(&path)?;
     loopback(&app, &name)
 }
 
@@ -215,6 +235,11 @@ pub async fn art_keep(
         })?;
         if bytes.is_empty() {
             return Err(Failure::transport("The server sent no artwork for that cover"));
+        }
+        if (bytes.len() as u64) < ART_MIN_BYTES {
+            // A placeholder, not a picture (see `ART_MIN_BYTES`). Refused rather than kept, so
+            // the failure is the page's `onerror` today instead of a permanent blank cover.
+            return Err(Failure::transport("The server sent a placeholder, not artwork"));
         }
         let part = dir.join(format!("{name}.part"));
         std::fs::write(&part, &bytes).map_err(|error| {
@@ -287,6 +312,22 @@ mod tests {
         std::fs::write(&path, b"\xFF\xD8\xFFfake-jpeg").expect("written");
         assert!(path.exists());
         assert_eq!(path.parent().expect("parent"), dir);
+    }
+
+    #[test]
+    fn a_placeholder_kept_by_an_older_build_is_dropped_not_served() {
+        // The blank 1×1 PNG the server used to answer for an artist id is 70 bytes. Held on
+        // disk it made the blank permanent; it is removed on the way out so the page asks again.
+        let dir = scratch("placeholder");
+        let blank = dir.join("ar_1-300.img");
+        std::fs::write(&blank, b"\x89PNG\r\n\x1a\n").expect("written");
+        assert_eq!(held_art(&blank), None);
+        assert!(!blank.exists(), "the placeholder is gone, not answered");
+
+        let real = dir.join("ar_2-300.img");
+        std::fs::write(&real, vec![0u8; 4096]).expect("written");
+        assert_eq!(held_art(&real), Some(4096));
+        assert!(real.exists(), "a real cover stays");
     }
 
     #[test]
