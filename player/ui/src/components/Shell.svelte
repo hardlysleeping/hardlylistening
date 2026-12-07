@@ -37,9 +37,11 @@
     appearance: Appearance;
     who: string;
     released: string;
+    /** No server this launch: the library on screen is what this device remembers. */
+    offline?: boolean;
   }
 
-  let { library, player, keep, onsignout, serverLabel, appearance, who, released }: Props = $props();
+  let { library, player, keep, onsignout, serverLabel, appearance, who, released, offline = false }: Props = $props();
 
   let settingsOpen = $state(false);
 
@@ -575,6 +577,9 @@
     onsignout={onsignout}
   />
 
+  {#if offline}
+    <p class="hint" role="status">No connection. Showing what this device has — kept songs still play.</p>
+  {/if}
   {#if keep.error}<p class="hint" role="status">{keep.error}</p>{/if}
 
   <div class="libbar">

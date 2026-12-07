@@ -264,3 +264,94 @@ describe("a session without the native commands", () => {
     expect(store.get).toHaveBeenCalledWith(id);
   });
 });
+describe("a launch with no connection", () => {
+  it("opens on the library this device holds instead of a sign-in wall", async () => {
+    storedAccount({
+      version: 1,
+      activeId: "acc-1",
+      accounts: [
+        {
+          id: "acc-1",
+          server: "https://music.example.com",
+          username: "alex",
+          label: "music.example.com",
+          form: "token",
+          added: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+    });
+
+    const store = fakeVault();
+    await store.vault.put("acc-1", "hunter2");
+
+    const snapshot = JSON.stringify({
+      version: 1,
+      savedAt: 11,
+      listType: "alphabeticalByName",
+      albums: [{ id: "c1", name: "Cached Album" }],
+      albumsDone: false,
+      artists: [],
+      playlists: [],
+      songs: [],
+      starred: { artists: [], albums: [], songs: [] },
+      starredIds: [],
+    });
+
+    const { invoke } = fakeInvoke((command) => {
+      if (command === "cache_get") return snapshot;
+      // The server is unreachable, not refusing: a transport failure, not a Subsonic error.
+      if (command === "subsonic_request") throw new Error("Could not reach the server");
+      return undefined;
+    });
+
+    const library = new Library();
+    const session = new Session(new PlayerStore(engine), { vault: store.vault, invoke, library });
+
+    await session.restore();
+
+    expect(session.status).toBe("ready");
+    expect(session.offline).toBe(true);
+    await vi.waitFor(() => expect(library.albums.map((entry) => entry.id)).toEqual(["c1"]));
+
+    // Back to the browser's own store for the rest of the file.
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+    };
+  });
+
+  it("still refuses when the server answers and says no", async () => {
+    storedAccount({
+      version: 1,
+      activeId: "acc-2",
+      accounts: [
+        {
+          id: "acc-2",
+          server: "https://music.example.com",
+          username: "alex",
+          label: "music.example.com",
+          form: "token",
+          added: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+    });
+
+    const store = fakeVault();
+    await store.vault.put("acc-2", "hunter2");
+    const { invoke } = fakeInvoke((command) => (command === "subsonic_request" ? refused(40) : undefined));
+
+    const library = new Library();
+    const session = new Session(new PlayerStore(engine), { vault: store.vault, invoke, library });
+
+    await session.restore();
+
+    // A wrong password is a real problem and must not be dressed up as "offline".
+    expect(session.offline).toBe(false);
+    expect(session.status).toBe("error");
+
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+    };
+  });
+});

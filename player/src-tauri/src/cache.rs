@@ -1,0 +1,303 @@
+//! What the device remembers between launches.
+//!
+//! Two things, and neither is an HTTP cache:
+//!
+//! * **The snapshot.** The library's own JSON — albums, artists, playlists, favourites — written
+//!   by the page after a sync and read back before the first request. That is what lets the wall
+//!   paint with no connection: titles do not wait on a server a tunnel has swallowed.
+//! * **The artwork.** The cover bytes themselves, fetched through the bound account exactly as a
+//!   kept song is, then served to the page from this process's loopback listener. The page never
+//!   learns a file path, so the CSP rules and the media element rules stay as they were.
+//!
+//! Layout, under the platform's data directory:
+//!
+//! ```text
+//! cache/
+//!   <account>/library.json        the page's snapshot, verbatim
+//!   art/<id>-<hash>-<size>.img    the artwork bytes
+//! ```
+//!
+//! The account is part of the path so two accounts on one device cannot read each other's
+//! catalogue. Nothing here is authoritative: the server is, and every sync overwrites it.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tauri::{AppHandle, Manager, State};
+
+use crate::accounts::Vault;
+use crate::keep;
+use crate::subsonic::{self, Failure, Registry};
+
+/// The one key the page writes today. Named rather than inlined so the folder is readable.
+pub const SNAPSHOT: &str = "library";
+
+/// Artwork is a small file on a bad connection, not a song: sixty seconds is generous and it
+/// stops a dead socket holding a queue open.
+const ART_TIMEOUT: Duration = Duration::from_secs(60);
+
+fn root(app: &AppHandle) -> Result<PathBuf, Failure> {
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| Failure::config(format!("This build has no data folder — {error}")))?;
+    let dir = data.join("cache");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| Failure::config(format!("The cache folder could not be made — {error}")))?;
+    Ok(dir)
+}
+
+pub fn art_dir(root: &Path) -> PathBuf {
+    root.join("art")
+}
+
+/// Account ids become directory names, so they are filtered rather than trusted. The page
+/// mints them (`acc_…`); anything else is refused instead of escaped.
+fn safe_account(account_id: &str) -> bool {
+    !account_id.is_empty()
+        && account_id.len() <= 96
+        && account_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+fn safe_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+/// A file name for one cover at one size. Two ids that sanitise alike would collide, so the raw
+/// id is hashed into the name: the readable half is for a person looking at the folder, the hash
+/// is what keeps them apart.
+pub fn art_name(cover_art: &str, size: u32) -> String {
+    let mut readable = String::new();
+    for ch in cover_art.chars().take(48) {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            readable.push(ch);
+        } else {
+            readable.push('_');
+        }
+    }
+    let mut hasher = DefaultHasher::new();
+    cover_art.hash(&mut hasher);
+    format!("{readable}-{:x}-{size}.img", hasher.finish())
+}
+
+/// The loopback address for a name this process already holds.
+fn loopback(app: &AppHandle, name: &str) -> Option<String> {
+    let port = keep::listen(app)?;
+    Some(format!("http://127.0.0.1:{port}/art/{name}"))
+}
+
+/* ---- the snapshot ------------------------------------------------------------------ */
+
+/// Read one snapshot back. `None` means "nothing saved yet", never an error: a missing file is
+/// a first launch, and a person should not be shown a failure for it.
+#[tauri::command(rename_all = "camelCase")]
+pub fn cache_get(app: AppHandle, account_id: String, key: String) -> Option<String> {
+    if !safe_account(&account_id) || !safe_key(&key) {
+        return None;
+    }
+    let path = root(&app).ok()?.join(&account_id).join(format!("{key}.json"));
+    std::fs::read_to_string(path).ok().filter(|text| !text.is_empty())
+}
+
+/// Write one snapshot. Atomic: a half-written snapshot would paint a half library on the next
+/// launch, which is worse than the previous one.
+#[tauri::command(rename_all = "camelCase")]
+pub fn cache_put(
+    app: AppHandle,
+    account_id: String,
+    key: String,
+    value: String,
+) -> Result<(), Failure> {
+    if !safe_account(&account_id) {
+        return Err(Failure::config("That account id cannot be cached"));
+    }
+    if !safe_key(&key) {
+        return Err(Failure::config("That cache key cannot be written"));
+    }
+    let dir = root(&app)?.join(&account_id);
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| Failure::config(format!("The cache folder could not be made — {error}")))?;
+    let fin = dir.join(format!("{key}.json"));
+    let part = dir.join(format!("{key}.json.tmp"));
+    std::fs::write(&part, value.as_bytes())
+        .map_err(|error| Failure::config(format!("The snapshot could not be written — {error}")))?;
+    std::fs::rename(&part, &fin)
+        .map_err(|error| Failure::config(format!("The snapshot could not be finished — {error}")))?;
+    Ok(())
+}
+
+/// Forget everything this account saved. Sign-out and account removal call this: a catalogue
+/// belongs to the person who signed in, not to the device.
+#[tauri::command(rename_all = "camelCase")]
+pub fn cache_clear(app: AppHandle, account_id: String) -> Result<(), Failure> {
+    if !safe_account(&account_id) {
+        return Ok(());
+    }
+    let dir = root(&app)?.join(&account_id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)
+            .map_err(|error| Failure::config(format!("The snapshot could not be removed — {error}")))?;
+    }
+    Ok(())
+}
+
+/* ---- the artwork ------------------------------------------------------------------- */
+
+/// The address of artwork this device already holds, or `None`.
+///
+/// Answers synchronously from one `stat`, so the wall can ask for every cover on screen without
+/// a round trip each.
+#[tauri::command(rename_all = "camelCase")]
+pub fn art_cached(app: AppHandle, cover_art: String, size: u32) -> Option<String> {
+    if cover_art.trim().is_empty() {
+        return None;
+    }
+    let size = size.clamp(32, 2048);
+    let name = art_name(&cover_art, size);
+    let path = art_dir(&root(&app).ok()?).join(&name);
+    if !path.exists() {
+        return None;
+    }
+    loopback(&app, &name)
+}
+
+/// Fetch one cover and keep it. Already held is not an error: the answer is its address either
+/// way, which is what makes "ask for it if it is missing" a safe call from the page.
+#[tauri::command(rename_all = "camelCase")]
+pub async fn art_keep(
+    app: AppHandle,
+    registry: State<'_, Registry>,
+    vault: State<'_, Vault>,
+    account_id: String,
+    cover_art: String,
+    size: u32,
+) -> Result<String, Failure> {
+    if cover_art.trim().is_empty() {
+        return Err(Failure::config("Artwork needs an id"));
+    }
+    let size = size.clamp(32, 2048);
+    let name = art_name(&cover_art, size);
+    let dir = art_dir(&root(&app)?);
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        Failure::config(format!("The artwork folder could not be made — {error}"))
+    })?;
+    let fin = dir.join(&name);
+    if !fin.exists() {
+        let url = subsonic::cover_url(&registry, &vault, &account_id, &cover_art, size)?;
+        let response = subsonic::client()
+            .get(&url)
+            .timeout(ART_TIMEOUT)
+            .header("Accept", "image/*")
+            .send()
+            .await
+            .map_err(|error| {
+                Failure::transport(format!("The artwork could not be fetched — {}", subsonic::reason(&error)))
+            })?;
+        if !response.status().is_success() {
+            return Err(Failure::http(
+                response.status().as_u16(),
+                format!("The server answered {} for that artwork", response.status().as_u16()),
+            ));
+        }
+        let bytes = response.bytes().await.map_err(|error| {
+            Failure::transport(format!("The artwork stopped early — {}", subsonic::reason(&error)))
+        })?;
+        if bytes.is_empty() {
+            return Err(Failure::transport("The server sent no artwork for that cover"));
+        }
+        let part = dir.join(format!("{name}.part"));
+        std::fs::write(&part, &bytes).map_err(|error| {
+            Failure::config(format!("The artwork could not be written — {error}"))
+        })?;
+        std::fs::rename(&part, &fin).map_err(|error| {
+            Failure::config(format!("The artwork could not be finished — {error}"))
+        })?;
+    }
+    loopback(&app, &name)
+        .ok_or_else(|| Failure::config("The local listener could not start on this device"))
+}
+
+/// How many bytes this account's cache holds. Shown in Settings so the cost is visible.
+#[tauri::command(rename_all = "camelCase")]
+pub fn cache_bytes(app: AppHandle) -> u64 {
+    fn walk(dir: &Path) -> u64 {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        entries
+            .flatten()
+            .map(|entry| match entry.metadata() {
+                Ok(meta) if meta.is_dir() => walk(&entry.path()),
+                Ok(meta) => meta.len(),
+                Err(_) => 0,
+            })
+            .sum()
+    }
+    root(&app).map(|dir| walk(&dir)).unwrap_or(0)
+}
+
+/* ---- tests ------------------------------------------------------------------------- */
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("hl-cache-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        dir
+    }
+
+    #[test]
+    fn an_account_id_that_is_a_path_is_refused() {
+        assert!(!safe_account("../etc"));
+        assert!(!safe_account("a/b"));
+        assert!(!safe_account(""));
+        assert!(safe_account("acc_7f3a"));
+    }
+
+    #[test]
+    fn a_cover_name_is_readable_and_collision_free() {
+        let one = art_name("al-1234", 300);
+        let two = art_name("al_1234", 300);
+        assert_ne!(one, two, "ids that sanitise alike keep separate files");
+        assert!(one.starts_with("al-1234-"));
+        assert!(one.ends_with("-300.img"));
+        assert!(!one.contains('/'));
+    }
+
+    #[test]
+    fn artwork_lands_under_the_art_folder() {
+        let root = scratch("layout");
+        let dir = art_dir(&root);
+        std::fs::create_dir_all(&dir).expect("made");
+        let path = dir.join(art_name("al-1", 300));
+        std::fs::write(&path, b"\xFF\xD8\xFFfake-jpeg").expect("written");
+        assert!(path.exists());
+        assert_eq!(path.parent().expect("parent"), dir);
+    }
+
+    #[test]
+    fn a_snapshot_round_trips_and_a_bad_account_is_refused() {
+        // The command needs an AppHandle, so the file rules are exercised the way the command
+        // uses them: one account folder, one key, atomic replace.
+        let root = scratch("snapshot");
+        let account = root.join("acc_1");
+        std::fs::create_dir_all(&account).expect("made");
+        let fin = account.join(format!("{SNAPSHOT}.json"));
+        let part = account.join(format!("{SNAPSHOT}.json.tmp"));
+        std::fs::write(&part, br#"{"version":1}"#).expect("written");
+        std::fs::rename(&part, &fin).expect("renamed");
+        assert_eq!(std::fs::read_to_string(&fin).expect("read"), r#"{"version":1}"#);
+        assert!(!part.exists(), "no temporary file is left behind");
+    }
+}

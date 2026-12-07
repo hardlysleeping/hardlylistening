@@ -11,10 +11,28 @@
  */
 
 import type { Album, AlbumListType, Artist, MusicServer, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
+import { applyAlbumPages, clearSnapshot, loadSnapshot, saveSnapshot, type Invoke, type Snapshot } from "./cache";
 
 const PAGE_SIZE = 50;
 
+/** How far one background sync will page. Far past any catalogue this player has seen; the
+ *  number exists so a server that never says "no more" cannot spin forever. */
+const MAX_SYNC_PAGES = 400;
+
+/** Pages between snapshot writes. Writing after every page would rewrite a megabyte of JSON
+ *  dozens of times for a large catalogue, and the page in hand is already on screen. */
+const SAVE_EVERY = 10;
+
 export type LibraryView = "albums" | "artists" | "playlists" | "favorites" | "search";
+
+/** Where the snapshot lives. Absent in a browser, where there is no device folder. */
+export interface AttachOptions {
+  accountId?: string;
+  invoke?: Invoke | null;
+  /** `false` binds the server without starting the refresh. A preview that seeds its own
+   *  library, and the contract test that counts what one page costs, both need that. */
+  refresh?: boolean;
+}
 
 export class Library {
   albums = $state<Album[]>([]);
@@ -52,14 +70,28 @@ export class Library {
   /** Starred song ids, as a Set the rows can ask in O(1). */
   starredIds = $state<Set<string>>(new Set());
 
+  /** True while the wall is showing the last sync from this device rather than a fresh answer. */
+  fromDevice = $state(false);
+  /** True while a background refresh is running. The wall stays usable throughout. */
+  syncing = $state(false);
+  /** When the snapshot on screen was written. Zero when it came from the network. */
+  savedAt = $state(0);
+
   #server: MusicServer | null = null;
+  #invoke: Invoke | null = null;
+  #accountId = "";
   #offset = 0;
   #listType: AlbumListType = "alphabeticalByName";
   #lastPageIds = "";
 
-  attach(server: MusicServer): void {
+  attach(server: MusicServer, options: AttachOptions = {}): void {
     this.#server = server;
+    this.#invoke = options.invoke ?? null;
+    this.#accountId = options.accountId ?? "";
     this.#reset();
+    // Paint from this device, then ask the server. Both, in that order, always: the order is
+    // what makes the app open with a library instead of an empty wall.
+    if (options.refresh !== false) void this.resume();
   }
 
   get ready(): boolean {
@@ -69,8 +101,18 @@ export class Library {
   /** Sign-out. `attach` is the only way in, so this is the only way back out. */
   detach(): void {
     this.#server = null;
+    this.#invoke = null;
+    this.#accountId = "";
     this.#reset();
     this.error = null;
+    this.fromDevice = false;
+    this.syncing = false;
+    this.savedAt = 0;
+  }
+
+  /** A person removed this account: its catalogue must not outlive it on the device. */
+  async forget(accountId: string): Promise<void> {
+    await clearSnapshot(this.#invoke, accountId);
   }
 
   #reset(): void {
@@ -86,12 +128,159 @@ export class Library {
     this.lastQuery = "";
     this.results = { artists: [], albums: [], songs: [] };
     this.error = null;
+    this.fromDevice = false;
+    this.savedAt = 0;
+  }
+
+  /* ---- what this device remembers --------------------------------------------------------- */
+
+  /**
+   * Paint the last sync, then refresh it.
+   *
+   * The snapshot is what the wall shows before the network says anything — the difference
+   * between an app that opens in a tunnel and an app that apologises in one. The refresh that
+   * follows is what turns it into the current library, and it is deliberately not awaited.
+   */
+  async resume(): Promise<void> {
+    if (!this.#server) return;
+    const snapshot = await loadSnapshot(this.#invoke, this.#accountId);
+    if (snapshot && this.#server && this.albums.length === 0) {
+      this.albums = snapshot.albums;
+      // The refresh decides this again: a snapshot saying "no more pages" would hide new albums.
+      this.albumsDone = false;
+      this.#listType = snapshot.listType;
+      this.artists = snapshot.artists;
+      this.playlists = snapshot.playlists;
+      this.songs = snapshot.songs;
+      this.starred = snapshot.starred;
+      this.starredIds = new Set(snapshot.starredIds);
+      this.fromDevice = true;
+      this.savedAt = snapshot.savedAt;
+      // The wall's own covers come from the disk copy where there is one.
+      void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
+    }
+    void this.sync();
+  }
+
+  /**
+   * Walk the catalogue and write what it finds.
+   *
+   * This is the whole of "grab everything new on open": pages from the top until the server says
+   * there are no more, painted as they arrive and saved in batches. A catalogue that fits in one
+   * page costs one request; a large one finishes in the background while the wall is usable.
+   */
+  async sync(): Promise<void> {
+    if (!this.#server || this.syncing) return;
+    this.syncing = true;
+    try {
+      await this.#syncAlbums();
+      await this.#syncSides();
+      this.error = null;
+      this.fromDevice = false;
+    } catch (error) {
+      // No connection is not a failure when the last sync is already on the wall. It is only an
+      // error when there is nothing to show and nothing to fall back to.
+      if (!this.albums.length && !this.artists.length && !this.playlists.length) {
+        this.error = error instanceof Error ? error.message : "The library did not load";
+      }
+    } finally {
+      this.syncing = false;
+      await this.save();
+    }
+  }
+
+  async #syncAlbums(): Promise<void> {
+    if (!this.#server) return;
+    const pages: Album[][] = [];
+    let offset = 0;
+    let lastIds = "";
+    let done = false;
+    for (let page = 0; page < MAX_SYNC_PAGES && !done; page += 1) {
+      const answer = await this.#server.albums({
+        type: this.#listType,
+        offset,
+        size: PAGE_SIZE,
+      });
+      if (!answer.albums.length) {
+        done = true;
+        break;
+      }
+      // Some servers ignore `offset`; a page of the same ids is the end of the list.
+      const ids = answer.albums.map((album) => album.id).join(",");
+      if (ids === lastIds) {
+        done = true;
+        break;
+      }
+      lastIds = ids;
+      pages.push(answer.albums);
+      offset = answer.offset + answer.albums.length;
+      done = !answer.maybeMore;
+      this.albums = applyAlbumPages(this.albums, pages);
+      this.#offset = offset;
+      this.#lastPageIds = lastIds;
+      this.albumsDone = done;
+      if (page % SAVE_EVERY === SAVE_EVERY - 1) await this.save();
+    }
+    if (pages.length) {
+      void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
+    }
+  }
+
+  /** Artists, playlists, favourites and the song pool: one call each, none of them fatal. */
+  async #syncSides(): Promise<void> {
+    const server = this.#server;
+    if (!server) return;
+    const [artists, playlists, starred] = await Promise.all([
+      server.artists().catch(() => null),
+      server.playlists().catch(() => null),
+      server.starred().catch(() => null),
+    ]);
+    if (artists) this.artists = artists;
+    if (playlists) this.playlists = playlists;
+    if (starred) {
+      this.starred = starred;
+      this.starredIds = new Set(starred.songs.map((song) => song.id));
+    }
+    if (!this.songs.length) {
+      try {
+        this.songs = await server.randomSongs(500);
+      } catch {
+        /* an empty pool is what the Songs view already says */
+      }
+    }
+  }
+
+  /** Everything this store is holding, in the shape `cache.ts` writes. */
+  snapshot(): Snapshot {
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      listType: this.#listType,
+      albums: this.albums,
+      albumsDone: this.albumsDone,
+      artists: this.artists,
+      playlists: this.playlists,
+      songs: this.songs,
+      starred: this.starred,
+      starredIds: [...this.starredIds],
+    };
+  }
+
+  /** Write the snapshot. Silent when this build has nowhere to put it. */
+  async save(): Promise<void> {
+    if (!this.#accountId) return;
+    const snapshot = this.snapshot();
+    this.savedAt = snapshot.savedAt;
+    await saveSnapshot(this.#invoke, this.#accountId, snapshot);
   }
 
   /* ---- album pages ---------------------------------------------------------------------- */
 
   async loadAlbums(options: { reset?: boolean; type?: AlbumListType } = {}): Promise<void> {
     if (!this.#server || this.loadingAlbums) return;
+    // A refresh already walking the catalogue owns the pages; asking for one beside it would
+    // mix two offsets into one list.
+    if (this.syncing) return;
     if (options.reset) {
       this.albums = [];
       this.#offset = 0;
@@ -142,14 +331,55 @@ export class Library {
     }
   }
 
-  /** Remember a cover address once per `coverArt` id. */
+  /**
+   * Remember a cover address once per `coverArt` id: the copy on this device when there is one,
+   * otherwise the server's address — and the bytes are fetched behind that answer so the next
+   * open has them on disk. Cover art is what makes a wall readable with no connection.
+   */
   async rememberCover(id: string | undefined, size = 300): Promise<string | null> {
     if (!id) return null;
     const known = this.covers[id];
     if (known) return known;
+    const held = await this.#artHeld(id, size);
+    if (held) {
+      this.#setCover(id, held);
+      return held;
+    }
     const url = await this.serverCover(id, size);
-    if (url) this.covers = { ...this.covers, [id]: url };
+    if (url) {
+      this.#setCover(id, url);
+      void this.#artKeep(id, size);
+    }
     return url;
+  }
+
+  /** The address of artwork this device already holds, if any. Synchronous on the Rust side. */
+  async #artHeld(id: string, size: number): Promise<string | null> {
+    const invoke = this.#invoke;
+    if (!invoke) return null;
+    try {
+      const url = await invoke("art_cached", { coverArt: id, size });
+      return typeof url === "string" && url ? url : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Fetch one cover and keep it. Quiet: the wall already has a picture by the time this runs. */
+  async #artKeep(id: string, size: number): Promise<void> {
+    const invoke = this.#invoke;
+    if (!invoke || !this.#accountId) return;
+    try {
+      const url = await invoke("art_keep", { accountId: this.#accountId, coverArt: id, size });
+      if (typeof url === "string" && url) this.#setCover(id, url);
+    } catch {
+      /* a server that will not serve artwork is answered by the network URL already in place */
+    }
+  }
+
+  #setCover(id: string, url: string): void {
+    if (this.covers[id] === url) return;
+    this.covers = { ...this.covers, [id]: url };
   }
 
   /** Fill the map for a list of ids in one pass, newest budget first. */

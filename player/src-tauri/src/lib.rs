@@ -15,6 +15,7 @@
 //! closing it is the mobile build's job — it needs Xcode and the Android SDK, not this host.
 
 mod accounts;
+mod cache;
 pub mod keep;
 mod native_audio;
 pub mod native_queue;
@@ -40,6 +41,12 @@ pub fn run() {
         .manage(keep::KeepState::new())
         .manage(keep::Listener::new())
         .invoke_handler(tauri::generate_handler![
+            cache::cache_get,
+            cache::cache_put,
+            cache::cache_clear,
+            cache::cache_bytes,
+            cache::art_cached,
+            cache::art_keep,
             keep::keep_add,
             keep::keep_list,
             keep::keep_remove,

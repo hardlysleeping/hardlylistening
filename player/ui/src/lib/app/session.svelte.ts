@@ -97,8 +97,10 @@ export interface SessionOptions {
 
 /** The slice of `Library` this file needs, so the store stays out of the session's way. */
 export interface LibrarySink {
-  attach(server: SubsonicClient): void;
+  attach(server: SubsonicClient, options?: { accountId?: string; invoke?: InvokeLike | null }): void;
   detach(): void;
+  /** Forget what this device remembers about an account that is being removed. */
+  forget?(accountId: string): Promise<void>;
 }
 
 export class Session {
@@ -108,6 +110,8 @@ export class Session {
   status = $state<SessionStatus>("idle");
   error = $state<string | null>(null);
   vaultMode = $state<VaultMode>("memory");
+  /** True when this session is running on what the device holds: no server, still usable. */
+  offline = $state(false);
 
   #client: SubsonicClient | null = null;
   #vault: Vault;
@@ -131,7 +135,9 @@ export class Session {
    * at all, so a signed-in window can never be half-wired. */
   #attach(client: SubsonicClient, origin: string): void {
     this.#player.attach(client, origin);
-    this.#library?.attach(client);
+    // The library is told which account it belongs to, because that is the folder its snapshot
+    // lives in: two accounts on one device must not share a catalogue.
+    this.#library?.attach(client, { accountId: this.activeId ?? "", invoke: this.#invoke });
   }
 
   /** True when requests go through Rust and the page never sees the server's address. */
@@ -252,14 +258,30 @@ export class Session {
       this.server = await client.ping();
       this.#client = client;
       this.activeId = id;
+      this.offline = false;
       this.#attach(client, record.server);
       this.#write();
       this.status = "ready";
       return true;
     } catch (error) {
-      this.status = "error";
-      this.error = describeError(error);
-      return false;
+      // A refusal is a refusal: the password is wrong, or the server said no, and pretending
+      // otherwise would hide a real problem behind a stale library.
+      if (error instanceof SubsonicError) {
+        this.status = "error";
+        this.error = describeError(error);
+        return false;
+      }
+      // No connection is not a sign-out. The catalogue this device holds is still the
+      // catalogue, and the songs kept on it still play; only the server is missing. Attaching
+      // anyway is the difference between an app that opens offline and one that refuses to.
+      this.#client = client;
+      this.activeId = id;
+      this.offline = true;
+      this.error = null;
+      this.#attach(client, record.server);
+      this.#write();
+      this.status = "ready";
+      return true;
     }
   }
 
@@ -295,6 +317,8 @@ export class Session {
     await this.#vault.forget(id);
     await this.#unbind(id);
     this.records = this.records.filter((record) => record.id !== id);
+    // The catalogue this account left on the device goes with it.
+    void this.#library?.forget?.(id);
     if (this.activeId === id) {
       this.#client = null;
       this.server = null;
@@ -313,6 +337,7 @@ export class Session {
     this.#player.detach();
     this.server = null;
     this.activeId = null;
+    this.offline = false;
     this.status = "idle";
     this.error = null;
     this.#write();

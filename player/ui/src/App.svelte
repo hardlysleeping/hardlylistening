@@ -266,6 +266,7 @@
       who={session.active?.username || session.active?.label || "You"}
       released={`v${APP_VERSION}`}
       serverLabel={session.active?.label ?? "Server"}
+      offline={session.offline}
       onsignout={() => void session.signOut()}
     />
     <CompactPlayer

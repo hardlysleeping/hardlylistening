@@ -261,8 +261,9 @@ pub fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<(String, Stri
 }
 
 /// Answer one request from one connection, then close it. The page's `<audio>` sends a `GET`
-/// with an optional `Range`; everything else is a bad request rather than a guess.
-pub fn answer(stream: &mut TcpStream, dir: &Path) -> std::io::Result<()> {
+/// with an optional `Range`; an `<img>` asks for `/art/<name>` and gets the whole file. Anything
+/// else is a bad request rather than a guess.
+pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result<()> {
     let Some((request, headers)) = read_request(stream) else {
         return reply(stream, 400, "Bad Request", &[], b"", None);
     };
@@ -278,6 +279,24 @@ pub fn answer(stream: &mut TcpStream, dir: &Path) -> std::io::Result<()> {
         .split(['?', '#'])
         .next()
         .unwrap_or("");
+
+    if let Some(name) = id.strip_prefix("art/") {
+        // A name is one file this process wrote, never a path from the page.
+        if name.is_empty() || name.contains('/') || name.contains("..") {
+            return reply(stream, 400, "Bad Request", &[], b"", None);
+        }
+        let Ok(bytes) = std::fs::read(art.join(name)) else {
+            return reply(stream, 404, "Not Found", &[], b"", None);
+        };
+        let kind = sniff_image(&bytes);
+        let headers = vec![(
+            "Cache-Control".to_string(),
+            "max-age=31536000, immutable".to_string(),
+        )];
+        let body: &[u8] = if method == "HEAD" { b"" } else { &bytes };
+        return reply(stream, 200, "OK", &headers, body, Some((kind, bytes.len() as u64)));
+    }
+
     let index = Index::load(dir);
     let Some(row) = index.get(id).filter(|row| safe_id(&row.id)) else {
         return reply(stream, 404, "Not Found", &[], b"", None);
@@ -350,6 +369,22 @@ pub fn answer(stream: &mut TcpStream, dir: &Path) -> std::io::Result<()> {
                 None,
             )
         }
+    }
+}
+
+/// What an artwork file is, from its first bytes. The folder stores bytes, not a media type,
+/// and guessing from the extension would be guessing about a name this module made up.
+fn sniff_image(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        "image/jpeg"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "image/png"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/jpeg"
     }
 }
 
@@ -441,7 +476,7 @@ struct Progress {
 }
 
 /// The folder this build keeps songs in: the platform's data directory, then `kept/`.
-fn dir_for(app: &AppHandle) -> Result<PathBuf, Failure> {
+pub(crate) fn dir_for(app: &AppHandle) -> Result<PathBuf, Failure> {
     let data = app
         .path()
         .app_data_dir()
@@ -628,25 +663,34 @@ pub fn keep_source(app: AppHandle, song_id: String) -> Option<String> {
     if !dir.join(file_name(&row.id, &row.suffix)).exists() {
         return None;
     }
-    let port = listen(&app, dir)?;
+    let port = listen(&app)?;
     Some(format!("http://127.0.0.1:{port}/{}", row.id))
 }
 
 /// Start the loopback listener once, and remember its port.
-pub fn listen(app: &AppHandle, dir: PathBuf) -> Option<u16> {
+///
+/// One listener, two folders: a kept song is `/42`, cached artwork is `/art/<name>`. Both are
+/// the page's own machine and both answer without a credential.
+pub fn listen(app: &AppHandle) -> Option<u16> {
     let state = app.try_state::<Listener>()?;
     let mut port = state.0.lock().ok()?;
     if let Some(port) = *port {
         return Some(port);
     }
+    let data = app.path().app_data_dir().ok()?;
+    let kept = keep_dir(&data);
+    let art = crate::cache::art_dir(&data.join("cache"));
+    std::fs::create_dir_all(&kept).ok();
+    std::fs::create_dir_all(&art).ok();
     let listener = TcpListener::bind("127.0.0.1:0").ok()?;
     let bound = listener.local_addr().ok()?.port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
-            let dir = dir.clone();
+            let kept = kept.clone();
+            let art = art.clone();
             std::thread::spawn(move || {
-                let _ = answer(&mut stream, &dir);
+                let _ = answer(&mut stream, &kept, &art);
             });
         }
     });
@@ -774,6 +818,32 @@ mod tests {
     }
 
     #[test]
+    fn cached_artwork_is_served_beside_the_kept_songs() {
+        // The page's `<img>` asks the same listener the `<audio>` does: `/art/<name>` is a
+        // different folder, not a different server, and it answers with the bytes' own type.
+        let dir = temp_dir("art-served");
+        let art = dir.join("art");
+        std::fs::create_dir_all(&art).expect("the art folder");
+        let bytes: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        std::fs::write(art.join("al-1-9-300.img"), bytes).expect("written");
+
+        let answer = serve_one(
+            dir.clone(),
+            "GET /art/al-1-9-300.img HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "got: {answer}");
+        assert!(answer.contains("Content-Type: image/png"), "got: {answer}");
+        assert!(answer.contains(&format!("Content-Length: {}", bytes.len())), "got: {answer}");
+
+        // A name is never a path: a traversal attempt is a bad request, not a file.
+        let refused = serve_one(
+            dir.clone(),
+            "GET /art/../index.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        assert!(refused.starts_with("HTTP/1.1 400"), "got: {refused}");
+    }
+
+    #[test]
     fn the_keep_folder_sits_under_the_data_directory() {
         assert_eq!(keep_dir(Path::new("/data")), PathBuf::from("/data/kept"));
     }
@@ -783,9 +853,11 @@ mod tests {
     fn serve_one(dir: PathBuf, request: &str) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let port = listener.local_addr().expect("an address").port();
+        let art = dir.join("art");
+        let _ = std::fs::create_dir_all(&art);
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("a connection");
-            let _ = answer(&mut stream, &dir);
+            let _ = answer(&mut stream, &dir, &art);
         });
         let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connected");
         client.write_all(request.as_bytes()).expect("sent");

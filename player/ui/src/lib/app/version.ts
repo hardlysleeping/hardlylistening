@@ -6,4 +6,4 @@
  * certificate fix or the one before it. `tests/test_player_shell.py` keeps this in step with
  * `src-tauri/tauri.conf.json` and `ui/package.json`, which is what the bundle is stamped with.
  */
-export const APP_VERSION = "0.2.0";
+export const APP_VERSION = "0.3.0";

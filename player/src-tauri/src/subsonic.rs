@@ -328,20 +328,32 @@ pub async fn subsonic_cover(
     cover_art_id: String,
     size: u32,
 ) -> Result<String, Failure> {
+    cover_url(&registry, &vault, &account_id, &cover_art_id, size)
+}
+
+/// The credentialed address for one cover. One place, so the page's `<img>` and the cache that
+/// fetches the same bytes cannot disagree about how the request is authenticated.
+pub(crate) fn cover_url(
+    registry: &Registry,
+    vault: &Vault,
+    account_id: &str,
+    cover_art_id: &str,
+    size: u32,
+) -> Result<String, Failure> {
     if cover_art_id.trim().is_empty() {
         return Err(Failure::config("Artwork needs an id"));
     }
     let params = vec![
-        ("id".to_string(), cover_art_id),
+        ("id".to_string(), cover_art_id.to_string()),
         ("size".to_string(), size.max(32).min(2048).to_string()),
     ];
     address::params_ok(&params).map_err(Failure::config)?;
 
     let bound = registry
-        .bound(&account_id)
+        .bound(account_id)
         .ok_or_else(|| Failure::config("That account is not connected"))?;
     let secret = vault
-        .get(&account_id)
+        .get(account_id)
         .ok_or_else(|| Failure::config("The keychain has no password for that account"))?;
     Ok(address::request_url(
         &bound,

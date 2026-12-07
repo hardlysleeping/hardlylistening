@@ -52,14 +52,14 @@ function assertOnly(server: MusicServer & Record<string, ReturnType<typeof vi.fn
 describe("the library loads lazily", () => {
   it("asks for nothing when it is merely attached", () => {
     const server = fake();
-    new Library().attach(server);
+    new Library().attach(server, { refresh: false });
     assertOnly(server, []);
   });
 
   it("asks for one page of albums, and only that page", async () => {
     const server = fake({ albums: vi.fn(async (options = {}) => page(["a", "b"], options.offset ?? 0, true)) });
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     await library.loadAlbums({ reset: true });
 
@@ -80,7 +80,7 @@ describe("the library loads lazily", () => {
       }),
     });
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     await library.loadAlbums({ reset: true });
     expect(library.albums.map((entry) => entry.id)).toEqual(["a"]);
@@ -96,7 +96,7 @@ describe("the library loads lazily", () => {
   it("treats a repeated page as the end, for servers that ignore offset", async () => {
     const server = fake({ albums: vi.fn(async () => page(["a", "b"], 0, true)) });
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     await library.loadAlbums({ reset: true });
     await library.loadAlbums();
@@ -111,7 +111,7 @@ describe("the library loads lazily", () => {
   it("fetches an album's songs only when the album is opened", async () => {
     const server = fake();
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
     await library.loadAlbums({ reset: true });
 
     expect(server.album).not.toHaveBeenCalled();
@@ -124,7 +124,7 @@ describe("the library loads lazily", () => {
   it("fetches an artist's albums and a playlist's entries only when opened", async () => {
     const server = fake();
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     await library.loadArtists();
     expect(server.artists).toHaveBeenCalledTimes(1);
@@ -144,7 +144,7 @@ describe("the library loads lazily", () => {
   it("asks for favourites and search only when they are used", async () => {
     const server = fake();
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     expect(server.starred).not.toHaveBeenCalled();
     await library.loadStarred();
@@ -160,7 +160,7 @@ describe("the library loads lazily", () => {
   it("reports a failed page without wedging the list", async () => {
     const server = fake({ albums: vi.fn(async () => Promise.reject(new Error("gateway timeout"))) });
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     await library.loadAlbums({ reset: true });
 
@@ -174,7 +174,7 @@ describe("a playlist is the one thing this client writes", () => {
   it("makes one, then opens what the server made", async () => {
     const server = fake();
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     const made = await library.createPlaylist("  Road trip  ");
 
@@ -191,7 +191,7 @@ describe("a playlist is the one thing this client writes", () => {
   it("refuses a name that is only space, and asks the server for nothing", async () => {
     const server = fake();
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
 
     expect(await library.createPlaylist("   ")).toBeNull();
     expect(server.createPlaylist).not.toHaveBeenCalled();
@@ -201,7 +201,7 @@ describe("a playlist is the one thing this client writes", () => {
   it("re-reads the server after an edit, so the screen is never a local guess", async () => {
     const server = fake();
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
     await library.openPlaylist("p1");
     (server.playlist as ReturnType<typeof vi.fn>).mockClear();
     (server.playlists as ReturnType<typeof vi.fn>).mockClear();
@@ -221,7 +221,7 @@ describe("a playlist is the one thing this client writes", () => {
       }),
     });
     const library = new Library();
-    library.attach(server);
+    library.attach(server, { refresh: false });
     await library.openPlaylist("p1");
     const before = library.playlist;
     (server.playlist as ReturnType<typeof vi.fn>).mockClear();
@@ -231,5 +231,114 @@ describe("a playlist is the one thing this client writes", () => {
     // Nothing re-read: a refusal changed nothing, so there is nothing new to show.
     expect(server.playlist).not.toHaveBeenCalled();
     expect(library.playlist).toBe(before);
+  });
+});
+
+/* ---- what this device remembers ------------------------------------------------------------
+ *
+ * The other half of the contract: an attach paints the last sync and then refreshes it. The
+ * assertions are about order and about what reaches the folder, not about markup.
+ */
+
+function device(snapshot: unknown | null) {
+  const calls: { command: string; args: Record<string, unknown> | undefined }[] = [];
+  const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args });
+    if (command === "cache_get") return snapshot === null ? null : JSON.stringify(snapshot);
+    return null;
+  });
+  return { invoke, calls };
+}
+
+function saved(ids: string[]) {
+  return {
+    version: 1,
+    savedAt: 5,
+    listType: "alphabeticalByName",
+    albums: ids.map(album),
+    albumsDone: true,
+    artists: [],
+    playlists: [],
+    songs: [],
+    starred: EMPTY_RESULTS,
+    starredIds: [],
+  };
+}
+
+describe("the library opens from this device", () => {
+  it("paints the saved snapshot, then replaces it with what the server has", async () => {
+    const server = fake({
+      albums: vi.fn(async () => page(["n1", "n2"], 0, false)),
+    });
+    const { invoke } = device(saved(["c1", "c2"]));
+    const library = new Library();
+
+    library.attach(server, { accountId: "acc_1", invoke });
+    await vi.waitFor(() => expect(library.albums.map((entry) => entry.id)).toEqual(["n1", "n2"]));
+    expect(library.syncing).toBe(false);
+    expect(library.fromDevice).toBe(false);
+  });
+
+  it("writes the snapshot after a sync, under the signed-in account", async () => {
+    const server = fake({ albums: vi.fn(async () => page(["n1"], 0, false)) });
+    const { invoke, calls } = device(null);
+    const library = new Library();
+
+    library.attach(server, { accountId: "acc_1", invoke });
+    await vi.waitFor(() => expect(calls.some((call) => call.command === "cache_put")).toBe(true));
+
+    const put = calls.find((call) => call.command === "cache_put");
+    expect(put?.args?.["accountId"]).toBe("acc_1");
+    const written = JSON.parse(String(put?.args?.["value"]));
+    expect(written.albums.map((entry: Album) => entry.id)).toEqual(["n1"]);
+  });
+
+  it("keeps the wall when the refresh fails, and only errors with nothing to show", async () => {
+    const offline = fake({
+      albums: vi.fn(async () => {
+        throw new Error("Could not reach the server");
+      }),
+      artists: vi.fn(async () => {
+        throw new Error("Could not reach the server");
+      }),
+      playlists: vi.fn(async () => {
+        throw new Error("Could not reach the server");
+      }),
+      starred: vi.fn(async () => {
+        throw new Error("Could not reach the server");
+      }),
+    });
+    const { invoke } = device(saved(["c1"]));
+    const library = new Library();
+
+    library.attach(offline, { accountId: "acc_1", invoke });
+    // The snapshot is on the wall first; the failed refresh is what has to leave it alone.
+    await vi.waitFor(() => expect(library.fromDevice).toBe(true));
+    await vi.waitFor(() => expect(library.syncing).toBe(false));
+    expect(library.albums.map((entry) => entry.id)).toEqual(["c1"]);
+    expect(library.error).toBeNull();
+
+    const empty = new Library();
+    empty.attach(offline, {});
+    // With nothing on the device there is nothing to fall back to, so the failure is the screen.
+    await vi.waitFor(() => expect(empty.error).toBe("Could not reach the server"));
+  });
+
+  it("asks the device for artwork before the network, and fetches what is missing", async () => {
+    const server = fake({ cover: vi.fn(async () => "https://music.example/cover?id=al-1&size=300") });
+    const { invoke, calls } = device(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args });
+      if (command === "art_cached") return null;
+      if (command === "art_keep") return "http://127.0.0.1:9/art/al-1-1-300.img";
+      return null;
+    });
+
+    expect(await library.rememberCover("al-1", 300)).toBe("https://music.example/cover?id=al-1&size=300");
+    await vi.waitFor(() => expect(library.covers["al-1"]).toBe("http://127.0.0.1:9/art/al-1-1-300.img"));
+    expect(calls.some((call) => call.command === "art_keep")).toBe(true);
   });
 });
