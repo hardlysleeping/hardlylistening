@@ -168,25 +168,38 @@ export class Library {
    */
   async resume(): Promise<void> {
     if (!this.#server) return;
-    const snapshot = await loadSnapshot(this.#invoke, this.#accountId);
-    if (snapshot && this.#server && this.albums.length === 0) {
-      this.albums = snapshot.albums;
-      // The refresh decides this again: a snapshot saying "no more pages" would hide new albums.
-      this.albumsDone = false;
-      this.#listType = snapshot.listType;
-      this.artists = snapshot.artists;
-      this.playlists = snapshot.playlists;
-      this.songs = snapshot.songs;
-      this.starred = snapshot.starred;
-      this.starredIds = new Set(snapshot.starredIds);
-      this.fromDevice = true;
-      this.savedAt = snapshot.savedAt;
-      // What was open before is openable again without a single request.
-      this.#details = readDetails(snapshot.details);
-      // The wall's own covers come from the disk copy where there is one.
-      void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
-    }
+    await this.restore();
     void this.sync();
+  }
+
+  /**
+   * Put the device's own copy back on an empty wall.
+   *
+   * Called on open, and again when a request empties the wall and then fails — which is what
+   * "Try again" with no connection does to the album list, since a reset clears it before it
+   * asks. Without this, tapping the one button the offline screen offers leaves a blank library
+   * until the app is restarted.
+   */
+  async restore(): Promise<boolean> {
+    if (!this.#server || this.albums.length) return false;
+    const snapshot = await loadSnapshot(this.#invoke, this.#accountId);
+    if (!snapshot || !this.#server) return false;
+    this.albums = snapshot.albums;
+    // The refresh decides this again: a snapshot saying "no more pages" would hide new albums.
+    this.albumsDone = false;
+    this.#listType = snapshot.listType;
+    this.artists = snapshot.artists;
+    this.playlists = snapshot.playlists;
+    this.songs = snapshot.songs;
+    this.starred = snapshot.starred;
+    this.starredIds = new Set(snapshot.starredIds);
+    this.fromDevice = true;
+    this.savedAt = snapshot.savedAt;
+    // What was open before is openable again without a single request.
+    this.#details = readDetails(snapshot.details);
+    // The wall's own covers come from the disk copy where there is one.
+    void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
+    return true;
   }
 
   /**
@@ -341,6 +354,9 @@ export class Library {
     } catch (error) {
       this.error = error instanceof Error ? error.message : "The album list did not load";
       this.albumsDone = true;
+      // A reset cleared the wall before the request that failed, so the device's copy is what
+      // is left to show. An error is not a reason to hand back an empty library.
+      await this.restore();
     } finally {
       this.loadingAlbums = false;
     }

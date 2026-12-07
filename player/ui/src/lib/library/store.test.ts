@@ -454,6 +454,45 @@ describe("opening one thing with no server", () => {
     expect(library.error).toBe("Could not reach https://music.example.com");
   });
 
+  it("keeps the wall on screen when a reset fails with no connection", async () => {
+    // "Try again" on an offline wall resets the album list first, so a failed request used to
+    // leave a blank library — the device copy is what has to come back.
+    let alive = true;
+    const server = fake({
+      albums: vi.fn(async () => {
+        if (!alive) throw new Error("Could not reach https://music.example.com");
+        return page(["al-1"]);
+      }),
+      artists: vi.fn(async () => {
+        if (!alive) throw new Error("Could not reach https://music.example.com");
+        return [] as Artist[];
+      }),
+      playlists: vi.fn(async () => {
+        if (!alive) throw new Error("Could not reach https://music.example.com");
+        return [] as Playlist[];
+      }),
+      starred: vi.fn(async () => {
+        if (!alive) throw new Error("Could not reach https://music.example.com");
+        return EMPTY_RESULTS;
+      }),
+      randomSongs: vi.fn(async () => {
+        if (!alive) throw new Error("Could not reach https://music.example.com");
+        return [];
+      }),
+    });
+    const { invoke } = deviceWith(saved);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    await library.restore();
+    expect(library.albums.map((entry) => entry.id)).toEqual(["al-1"]);
+
+    alive = false;
+    await library.loadAlbums({ reset: true });
+
+    expect(library.albums.map((entry) => entry.id)).toEqual(["al-1"]);
+    expect(library.error).toContain("Could not reach");
+  });
+
   it("remembers what it opened, and writes it once for a run of opens", async () => {
     const server = fake({ album: vi.fn(async (id: string) => ({ ...album(id), name: `Full ${id}`, song: [] }) as Album) });
     const { invoke, calls } = deviceWith(null);
