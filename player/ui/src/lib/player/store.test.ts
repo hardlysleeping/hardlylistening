@@ -8,6 +8,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { PlayerStore } from "./store.svelte";
+import { LYRICS_ENABLED } from "./store.svelte";
 import type { AudioEngine } from "./engine";
 import type { MusicServer, Song } from "../subsonic";
 
@@ -316,7 +317,7 @@ describe("words", () => {
     expect(player.lyricsLine).toBe(-1);
   });
 
-  it("keeps a slow answer for the old track off the new one", async () => {
+  it.runIf(LYRICS_ENABLED)("keeps a slow answer for the old track off the new one", async () => {
     /* Two requests are in flight whenever a listener skips: the words for the song they left
        and the words for the one playing. Painting the first one over the second is the visible
        bug — lyrics that belong to the wrong song, against the wrong clock. */
@@ -356,7 +357,7 @@ describe("words", () => {
     expect(player.lyrics?.line?.[0]?.value).toBe("words for the one playing");
   });
 
-  it("closes when the next track has no words of its own", async () => {
+  it.runIf(LYRICS_ENABLED)("closes when the next track has no words of its own", async () => {
     /* The host hides its overlay on `loadstart`, and for the same reason: the reading belongs
        to the track. Left open across a skip it is an empty panel covering the disc — no lines,
        no status, just a close button — because the words were cleared with the old song. */
@@ -372,7 +373,7 @@ describe("words", () => {
     expect(player.lyrics).toBeNull();
   });
 
-  it("opens only when there is something to read", () => {
+  it.runIf(LYRICS_ENABLED)("opens only when there is something to read", () => {
     const { player } = store(okServer());
 
     player.toggleLyrics();
@@ -388,6 +389,17 @@ describe("words", () => {
 
     player.toggleLyrics();
     expect(player.lyricsOpen).toBe(false);
+  });
+
+  /* Switched off on 2026-12-07 with the button (see `LYRICS_ENABLED`): the point of the switch
+     is that the server is not asked at all, so that it is not paying for words nothing draws.
+     This case turns into the ones above the day the switch goes back to `true`. */
+  it.runIf(!LYRICS_ENABLED)("asks the server for no words at all", async () => {
+    const server = okServer();
+    const { player } = store(server);
+    await player.playQueue([SONG], 0);
+    expect(server.lyrics).not.toHaveBeenCalled();
+    expect(player.lyrics).toBeNull();
   });
 });
 
@@ -576,5 +588,74 @@ describe("the modes come back", () => {
 
     expect(player.shuffle).toBe(false);
     expect(player.repeat).toBe("off");
+  });
+});
+
+describe("ending one song and starting the next", () => {
+  /* The defect this pins: the handover asked the server for an address it had already fetched.
+     On a phone that is not just latency — the track has ended, so no audio is playing while the
+     request is in flight, and a WebView that is not playing audio can be suspended mid-`await`.
+     A queue that stops dead at the end of a song with the screen off is what that looks like. */
+  const pair = [
+    { id: "one", title: "One", duration: 100 },
+    { id: "two", title: "Two", duration: 110 },
+  ];
+
+  it("hands the next song over without asking the server twice", async () => {
+    const server = okServer();
+    const { player, engine } = store(server);
+
+    await player.playQueue(pair, 0);
+    await Promise.resolve();
+    await Promise.resolve();
+    // One address for the song playing and one warmed ahead of it.
+    expect(server.source).toHaveBeenCalledTimes(2);
+
+    await player.next();
+
+    expect(player.track?.id).toBe("two");
+    // The warm copy was used, so nothing was asked for.
+    expect(server.source).toHaveBeenCalledTimes(2);
+    expect(engine.setSource).toHaveBeenLastCalledWith("http://stub/two");
+    expect(engine.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts the next song synchronously, so an eager engine has it before any await", async () => {
+    /* `next()` on the browser path resolves without a microtask once the address is warm: the
+       address is handed over inside the call, which is what leaves nothing for a suspended page
+       to interrupt. A promise that needs settling first would be the bug again. */
+    const server = okServer();
+    const { player, engine } = store(server);
+    await player.playQueue(pair, 0);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    let started = false;
+    (engine.setSource as unknown as { mockImplementation: (fn: () => void) => void })
+      .mockImplementation(() => {
+        started = true;
+      });
+    const pending = player.next();
+    expect(started).toBe(true);
+    await pending;
+  });
+
+  it("still asks when the warm copy belongs to another song", async () => {
+    // Skipping far enough that nothing was warmed must not reuse the wrong address.
+    const server = okServer();
+    const { player, engine } = store(server);
+    const queue = [
+      { id: "a", title: "A", duration: 100 },
+      { id: "b", title: "B", duration: 100 },
+      { id: "c", title: "C", duration: 100 },
+    ];
+    await player.playQueue(queue, 0);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    await player.playQueue(queue, 2);
+
+    expect(player.track?.id).toBe("c");
+    expect(engine.setSource).toHaveBeenLastCalledWith("http://stub/c");
   });
 });

@@ -199,9 +199,22 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   play(): void {
-    // A rejected `play()` is the autoplay policy, not a broken track: the store keeps the queue
-    // and the button stays a play button, which is the honest state.
-    void this.#active.play().catch(() => this.#events.playing(false));
+    /* A rejected `play()` is the autoplay policy, not a broken track: the store keeps the
+       queue and the button stays a play button, which is the honest state. What is not honest
+       is silence about *which* refusal it was — that reads as a track that ended for no
+       reason. In a WebKit WebView the names are specific (`NotAllowedError` is the media
+       policy, `NotSupportedError` an undecodable file), so the refusal reaches the surface. */
+    void this.#active.play().catch((error: unknown) => {
+      const name = error instanceof Error ? error.name : "";
+      this.#events.playing(false);
+      this.#events.error(
+        name === "NotAllowedError"
+          ? "The app was not allowed to start the sound"
+          : name === "NotSupportedError"
+            ? "This file cannot be played in this app"
+            : "The sound did not start",
+      );
+    });
   }
 
   pause(): void {

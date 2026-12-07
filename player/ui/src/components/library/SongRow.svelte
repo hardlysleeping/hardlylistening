@@ -130,14 +130,14 @@
     <button
       type="button"
       class="rowmore"
-      title="Queue next"
-      aria-label="Queue next"
+      title="Play next"
+      aria-label="Play next"
       onclick={(event) => {
         event.stopPropagation();
         onqueue();
       }}
     >
-      {@html SVG.plus(14)}
+      {@html SVG.toNext(16)}
     </button>
     {#if onremove}<button
       type="button"
@@ -163,25 +163,18 @@
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 2px;
     min-width: 0;
   }
 
-  .songrow .rowacts .lsave {
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    min-height: 34px;
-    padding: 0;
-    display: grid;
-    place-items: center;
-  }
-
-  .songrow .rowacts .lremove {
-    width: 30px;
-    height: 30px;
-    min-width: 30px;
-    min-height: 30px;
+  /* One square box per control, so the cluster is one line of glyphs on the row's centre.
+     The host's own buttons disagree (keep, star, play, play-next are 34/30/32/26 here), which
+     is what made the four sit on different axes. */
+  .songrow .rowacts > button {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
     padding: 0;
     display: grid;
     place-items: center;

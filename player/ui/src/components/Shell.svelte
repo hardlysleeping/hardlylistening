@@ -279,6 +279,17 @@
     void player.playQueue(songsToPlay, index);
   }
 
+  /* The header's shuffle, the host's `#btn-shuffle` (`shuffleLibrary()`). The host shuffles
+     "whatever scope is open"; this client has one library, so the scope is the server's own
+     random pool — the same page the Songs view draws — and a press therefore works from every
+     wall, not only from the one whose rows happen to be loaded. */
+  async function shuffleAll(): Promise<void> {
+    await library.loadSongs();
+    const list = library.songs.slice();
+    if (!list.length) return;
+    play(shuffled(list), 0);
+  }
+
   // A real shuffle, not `sort(() => Math.random() - 0.5)`: a comparator that answers randomly is
   // not a comparator, and V8's sort may not even look at every pair.
   function shuffled(tracks: readonly Song[]): Song[] {
@@ -545,6 +556,25 @@
   <header>
     <div class="bar">
       <span class="brand">Hardly<span>Listening</span></span>
+      <!-- The host's header shuffle (`#btn-shuffle` → `shuffleLibrary()`): the one control that
+           starts music without opening a wall first. Same title, same glyph, same place in the
+           bar — before the account chip, after the brand. -->
+      <button
+        type="button"
+        class="iconbtn small"
+        id="btn-shuffle"
+        title="Shuffle your library"
+        aria-label="Shuffle your library"
+        onclick={() => void shuffleAll()}
+      >
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7h4l5 10h4"/>
+          <path d="M3 17h4l1.6-3.2"/>
+          <path d="M14 7h3"/>
+          <path d="M18.5 4.5 21 7l-2.5 2.5"/>
+          <path d="M18.5 14.5 21 17l-2.5 2.5"/>
+        </svg>
+      </button>
       <div class="userwrap">
         <button
           type="button"
@@ -698,7 +728,10 @@
          the seg inside the absolutely-positioned right group pushed it off the screen edge. -->
     <nav class="seg icons" id="layoutseg" aria-label="Layout">
         <button type="button" data-layout="cards" class:on={layout === "cards"} title="Cards" aria-label="Cards" onclick={() => (layout = "cards")}>
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
+          <!-- A card, not a square: one wide tile with a caption line under it reads as "cards"
+               at 16 px, where four rectangles of 8x7 against four of 7x7 did not (they were the
+               same picture at that size). The host's own button below carries the same glyph. -->
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="4" width="17.6" height="11" rx="2"/><path d="M6.4 18.4h11.2"/></svg>
         </button>
         <button type="button" data-layout="grid" class:on={layout === "grid"} title="Covers only" aria-label="Covers only" onclick={() => (layout = "grid")}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>

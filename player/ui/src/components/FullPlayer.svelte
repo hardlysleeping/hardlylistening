@@ -18,6 +18,7 @@
   import Subtitle from "./Subtitle.svelte";
   import LyricsOverlay from "./LyricsOverlay.svelte";
   import { fitMarquee, MARQUEE_FULL } from "../lib/ui/marquee";
+  import { bindSwipe } from "../lib/ui/swipe";
 
   interface Props {
     player: PlayerStore;
@@ -36,7 +37,11 @@
     onalbum?: (id: string, name: string) => void;
   }
 
-  let { player, open, onclose, queueOpen, onqueue, onlyrics, onartist, onalbum }: Props = $props();
+  /* `onlyrics` is deliberately not taken out of the props while lyrics are off
+     (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
+     stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
+     the button when the reading returns. */
+  let { player, open, onclose, queueOpen, onqueue, onartist, onalbum }: Props = $props();
 
   let seeking = $state(false);
   let seekAt = $state(0);
@@ -130,12 +135,151 @@
     player.seekTo(Math.max(0, Math.min(duration, seconds)) / duration);
   }
 
+  /* ---- the record, dragged -------------------------------------------------------------
+   *
+   * The host's gesture on `#pf-disc`, with the host's numbers: read the angle under the
+   * pointer, and turn distance around the record into time at twelve seconds a turn. Nothing
+   * is committed until the hand lets go; the seeks during the drag are throttled to one per
+   * 60 ms, because a seek storm makes playback stutter and the browser starts ignoring most
+   * of them. Playback pauses on the first real movement rather than on a tap, so the seek is
+   * audible immediately instead of fighting the bytes still being played, and only resumes on
+   * release if it was playing.
+   *
+   * Not ported: the host's scratch sounds. They need a decoded copy of the file and an
+   * AudioContext voice reading it backwards; this player has neither, so a drag is silent
+   * until the release. The picture does not claim otherwise — the record simply turns.
+   */
+  const DISC_TURN_SECONDS = 12;
+  const DISC_SEEK_MS = 60;
+  const DISC_SPIN_SECONDS = 1.8;
+
+  let discDrag = $state<{
+    pointer: number;
+    last: number;
+    angle: number;
+    startAngle: number;
+    base: number;
+    target: number;
+    moved: boolean;
+    wasPlaying: boolean;
+  } | null>(null);
+  /** The angle the hand has the record at, or `null` when the animation owns it. */
+  let discAngle = $state<number | null>(null);
+  /** Where the spin restarts, so a release does not snap the record back to zero. */
+  let discDelay = $state(0);
+  let discSeekAt = -Infinity;
+
+  function discPointerAngle(event: PointerEvent): number {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return Math.atan2(
+      event.clientY - (rect.top + rect.height / 2),
+      event.clientX - (rect.left + rect.width / 2),
+    );
+  }
+
+  /** A hand crossing the twelve-o'clock mark must not jump the song 345°. */
+  function wrapAngle(delta: number): number {
+    let wrapped = delta;
+    while (wrapped > Math.PI) wrapped -= 2 * Math.PI;
+    while (wrapped < -Math.PI) wrapped += 2 * Math.PI;
+    return wrapped;
+  }
+
+  function discDown(event: PointerEvent): void {
+    const duration = player.duration;
+    if (event.button > 0 || !Number.isFinite(duration) || duration <= 0) return;
+    const phase = discAngle ?? 0;
+    discDrag = {
+      pointer: event.pointerId,
+      last: discPointerAngle(event),
+      angle: phase,
+      startAngle: phase,
+      base: player.position,
+      target: player.position,
+      moved: false,
+      wasPlaying: player.playing,
+    };
+    discAngle = phase;
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  }
+
+  function discMove(event: PointerEvent): void {
+    const drag = discDrag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    const duration = player.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+    const angle = discPointerAngle(event);
+    const delta = wrapAngle(angle - drag.last);
+    if (!drag.moved && Math.abs(delta) > 0.0005) {
+      drag.moved = true;
+      drag.wasPlaying = player.playing;
+      if (drag.wasPlaying) void player.toggle();
+    }
+    drag.last = angle;
+    drag.angle += delta;
+    discAngle = drag.angle;
+    const turned = ((drag.angle - drag.startAngle) * DISC_TURN_SECONDS) / (2 * Math.PI);
+    const target = Math.max(0, Math.min(duration, drag.base + turned));
+    drag.target = target;
+    if (!drag.moved) return;
+    /* The clock and the seek line read the drag, not the audio, so a scrub shows where it is
+       going before anything is committed — `shownPosition` and the filled track both come
+       from `seekAt`. */
+    seeking = true;
+    seekAt = target / duration;
+    const stamp = performance.now();
+    if (stamp - discSeekAt >= DISC_SEEK_MS) {
+      discSeekAt = stamp;
+      player.seekTo(seekAt);
+    }
+    event.preventDefault();
+  }
+
+  function discUp(event: PointerEvent): void {
+    const drag = discDrag;
+    if (!drag || drag.pointer !== event.pointerId) return;
+    discDrag = null;
+    discSeekAt = -Infinity;
+    const figure = event.currentTarget as HTMLElement;
+    if (figure.hasPointerCapture?.(event.pointerId)) figure.releasePointerCapture(event.pointerId);
+    const duration = player.duration;
+    if (drag.moved && Number.isFinite(duration) && duration > 0) {
+      player.seekTo(Math.max(0, Math.min(duration, drag.target)) / duration);
+    }
+    seeking = false;
+    /* The record resumes from where the sound actually is, not from the angle the hand
+       stopped at: a turn is a fixed number of seconds, so the angle belonging to the
+       committed time is known, and the spin picks up there. */
+    discDelay = Number.isFinite(duration) && duration > 0 ? player.position % DISC_SPIN_SECONDS : 0;
+    discAngle = null;
+    if (drag.moved && drag.wasPlaying && !player.playing) void player.toggle();
+  }
+
   /* The title is measured only while the surface is up: a shut player is `display:none`, and a
      title set through it has no width to compare against. Opening re-runs this, which is the
      moment the box first has a size. */
   $effect(() => {
     if (!open) return;
     fitMarquee(titleEl, title, MARQUEE_FULL);
+  });
+
+  /* The host's gestures on this surface: down closes, left goes to the next song, right to the
+     previous. Each one calls the exact function its button calls — `player.next()` and
+     `player.previous()` are what `#pfnext` and `#pfprev` already run — so a swipe and a press
+     cannot disagree. The gesture starts on the surface, never on a control: the record, the seek
+     bar, the volume slider and every button in the column are ignored, so a drag on a control
+     stays that control's. */
+  $effect(() => {
+    if (!open || !full) return;
+    return bindSwipe(full, (direction) => {
+      if (direction === "down") {
+        onclose();
+        return;
+      }
+      if (direction === "left") void player.next();
+      else if (direction === "right") void player.previous();
+    });
   });
 
   const snap = (value: number) => Math.round(value * 64) / 64;
@@ -218,9 +362,16 @@
             id="pf-disc"
             class="pf-disc"
             class:spinning={player.playing}
+            class:dragging={discDrag !== null}
             role="slider"
             tabindex="0"
             aria-label="Scrub playback position"
+            style:transform={discAngle === null ? undefined : `rotate(${discAngle}rad)`}
+            style:animation-delay={discDelay ? `-${discDelay.toFixed(3)}s` : undefined}
+            onpointerdown={discDown}
+            onpointermove={discMove}
+            onpointerup={discUp}
+            onpointercancel={discUp}
             onkeydown={discKeys}
             aria-valuemin="0"
             aria-valuemax="1000"
@@ -293,6 +444,7 @@
       min="0"
       max="1000"
       value={seekValue}
+      style:--pf-played={`${seekValue / 10}%`}
       aria-label="Seek"
       aria-valuetext={valueText}
       oninput={(event) => {
@@ -313,7 +465,7 @@
     <div class="pf-ctrl">
       <button class="iconbtn small" id="pfshuffle" type="button" title="Shuffle" aria-label="Shuffle" aria-pressed={player.shuffle} class:on={player.shuffle} onclick={() => player.toggleShuffle()}>{@html SVG.shuffle(16)}</button>
       <button class="iconbtn" id="pfprev" type="button" title="Previous" aria-label="Previous" onclick={() => void player.previous()}>{@html SVG.prev(20)}</button>
-      <button class="iconbtn big" id="pfplay" type="button" title={player.playing ? "Pause" : "Play"} aria-label={player.playing ? "Pause" : "Play"} onclick={() => void player.toggle()}>{@html player.playing ? SVG.pause(26) : SVG.play(26)}</button>
+      <button class="iconbtn big" id="pfplay" type="button" style:--pf-progress={String(seekValue / 1000)} title={player.playing ? "Pause" : "Play"} aria-label={player.playing ? "Pause" : "Play"} onclick={() => void player.toggle()}>{@html player.playing ? SVG.pause(26) : SVG.play(26)}</button>
       <button class="iconbtn" id="pfnext" type="button" title="Next" aria-label="Next" onclick={() => void player.next()}>{@html SVG.next(20)}</button>
       <button class="iconbtn small" id="pfrepeat" type="button" title={repeatLabel} aria-label="Repeat" class:on={player.repeat !== "off"} aria-pressed={player.repeat !== "off"} onclick={() => player.cycleRepeat()}>{@html player.repeat === "one" ? SVG.repeatOne(16) : SVG.repeat(16)}</button>
     </div>
@@ -351,7 +503,8 @@
       />
     </div>
     <!-- The reading's own line, under the volume, as in the host: a secondary action, not a
-         fifth control in the foot. -->
+         fifth control in the foot. Switched off (2026-12-07) with the site's copy — see
+         `LYRICS_ENABLED` in `lib/player/store.svelte.ts`; uncomment and flip that switch.
     <div class="pf-lyrics">
       <button
         type="button"
@@ -362,18 +515,15 @@
         title="Lyrics"
         onclick={() => onlyrics()}>Lyrics</button>
     </div>
+    -->
   </div>
 </div>
 
 <style>
-  /* The host's record answers an angular drag; this client never carried that gesture, so the
-     `grab` cursor in `player.css` promised a control the pointer cannot move. The record is still
-     a keyboard slider (`Arrow`, `Shift+Arrow`, `Home`, `End`) and the seek bar under it takes the
-     pointer. `touch-action` stays as it is: it is the disc shell's, and it keeps a swipe on the
-     record from scrolling the page behind it. */
-  #player-full .pf-disc {
-    cursor: default;
-  }
+  /* The record's own `grab`/`grabbing` cursor is `player.css`'s, and it used to be overridden
+     here because this client carried no angular drag — the cursor promised a control the pointer
+     could not move. The drag is ported now (`discDown`/`discMove`/`discUp`), so the override is
+     gone and the record reads as the thing it is: a keyboard slider that also answers a finger. */
 
   /* Under the title, and only when there is something to say: the visual baselines are captured
      without one, so this adds no pixel to the surfaces they pin. */

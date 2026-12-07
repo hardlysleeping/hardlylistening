@@ -180,3 +180,40 @@ describe("the element that is playing", () => {
     expect(first.volume).toBeCloseTo(0.4);
   });
 });
+
+describe("a refusal to start", () => {
+  /* The defect this pins: `play()` rejects for reasons that are not "the file is broken", and a
+     silent catch made all of them look the same — the button went back to play and nothing said
+     why, which on a phone reads as the app pausing a song in the middle of a queue. WebKit names
+     the policy (`NotAllowedError`) separately from the file, so the message can too. */
+  it("names the media policy instead of saying nothing", async () => {
+    const { engine, events, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    first.play.mockRejectedValueOnce(
+      Object.assign(new Error("no gesture"), { name: "NotAllowedError" }),
+    );
+
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(events.playing).toHaveBeenCalledWith(false);
+    expect(events.error).toHaveBeenCalledWith("The app was not allowed to start the sound");
+  });
+
+  it("says the file cannot be played when that is the reason", async () => {
+    const { engine, events, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    first.play.mockRejectedValueOnce(
+      Object.assign(new Error("bad codec"), { name: "NotSupportedError" }),
+    );
+
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(events.error).toHaveBeenCalledWith("This file cannot be played in this app");
+  });
+});

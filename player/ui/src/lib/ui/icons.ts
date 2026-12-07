@@ -15,6 +15,8 @@ export const SVG = {
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="2.6" height="14" rx="1"/><path d="M19 5.9v12.2a1 1 0 0 1-1.55.83l-8.4-6.1a1 1 0 0 1 0-1.66l8.4-6.1A1 1 0 0 1 19 5.9Z"/></svg>`,
   next: (s: number) =>
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><rect x="16.4" y="5" width="2.6" height="14" rx="1"/><path d="M5 5.9v12.2a1 1 0 0 0 1.55.83l8.4-6.1a1 1 0 0 0 0-1.66l-8.4-6.1A1 1 0 0 0 5 5.9Z"/></svg>`,
+  toNext: (s: number) =>
+    `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9M4 12h9M4 18h6"/><path d="M16 12h6M19 9v6"/></svg>`,
   shuffle: (s: number) =>
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>`,
   repeat: (s: number) =>

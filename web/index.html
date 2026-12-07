@@ -335,10 +335,12 @@
     </div>
       <nav class="seg icons" id="layoutseg" aria-label="Layout">
         <button data-layout="cards" onclick="setSongLayout('cards')" title="Cards" aria-label="Cards">
+          <!-- A card, not a square: one wide tile with a caption line under it reads as "cards"
+               at 16 px, where four 8x7 rectangles against four 7x7 squares did not. The app's
+               own button carries the same glyph. -->
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/>
-            <rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/>
-            <rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="4" width="17.6" height="11" rx="2"/>
+            <path d="M6.4 18.4h11.2"/></svg>
         </button>
         <button data-layout="grid" onclick="setSongLayout('grid')" title="Covers only" aria-label="Covers only">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
@@ -418,11 +420,15 @@
       <button class="iconbtn small" id="plvolmore" title="Volume" aria-label="Volume" aria-haspopup="dialog"
         aria-expanded="false" aria-controls="plvolmenu"></button>
     </div>
-    <!-- The bar's right-hand slot. The Lyrics button lives here rather than in the old
-         `.pvol` group: that group held the volume control until the fader moved to the top
-         bar, and it has been hidden in the bar ever since, which is why the button inside it
-         could never be seen (HL-227). -->
+    <!-- The bar's right-hand slot.
+         LYRICS OFF (2026-12-07, owner's call): the reading is not finished enough to earn a
+         permanent button in the bar, so the slot is empty and `web/lyrics.js` returns early.
+         Nothing was deleted — restore this block and delete the guard at the top of that file.
+         The button lived here rather than in the old `.pvol` group: that group held the volume
+         control until the fader moved to the top bar, and it has been hidden in the bar ever
+         since, which is why the button inside it could never be seen (HL-227).
     <div class="pend"><button type="button" id="pllyrics" title="Lyrics and karaoke view" disabled>Lyrics</button></div>
+    -->
 
   </div>
   <span class="ptime" id="pltime">0:00</span>
@@ -527,10 +533,13 @@
     </div>
     <!-- The lyrics reading, under the volume: a secondary action, so it sits below the
          transport rather than in the foot, where a word pill at 55 px read as a fourth
-         button. `web/js/lyrics.js` binds it by id; the bar still forwards to `#pllyrics`. -->
+         button. `web/lyrics.js` binds it by id; the bar still forwards to `#pllyrics`.
+         LYRICS OFF (2026-12-07): hidden for now, not deleted. Restore with the block in the
+         bar and remove the guard at the top of `web/lyrics.js`.
     <div class="pf-lyrics">
       <button type="button" id="pflyrics" disabled>Lyrics</button>
     </div>
+    -->
   </div>
 </div>
 
@@ -4911,7 +4920,10 @@ $("#pfshuffle").onclick = toggleShuffle;
 $("#pfrepeat").onclick = cycleRepeat;
 $("#pfseek").addEventListener("input", e => { paintSeekFill(); seekTo(e.target.value); });
    // the queue opens inside fullscreen, it never closes it  // the queue opens inside fullscreen, it never closes it
-$("#pflyrics").onclick = () => { if ($("#pllyrics")) $("#pllyrics").click(); };
+// LYRICS OFF (2026-12-07): `#pflyrics` is commented out of the markup, so binding it here
+// would throw on `null` and take the rest of this script block down with it — including the
+// bindings below. Restore this line with the two button blocks and the guard in `lyrics.js`.
+// $("#pflyrics").onclick = () => { if ($("#pllyrics")) $("#pllyrics").click(); };
 
 // ---- equalizer -------------------------------------------------------------------
 // Six bands, per member, saved on the server. The audio graph itself lives in the

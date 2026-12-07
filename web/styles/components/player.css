@@ -423,6 +423,13 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
   #player input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#33333f}
   #player input[type=range]::-webkit-slider-thumb{margin-top:-4px}
   #player input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#33333f}
+  /* How far in the song is painted into the scrub's own track, because WebKit has no
+     `::-moz-range-progress` and the thumb alone leaves both halves of the line the same
+     colour. `--seek-fill` is the percentage the playhead has reached, set by the bar from
+     the same reading its clock prints — on the drag as well, so the line answers the finger.
+     Scoped to `.pseek`: the volume slider in the same row keeps its plain track. */
+  #player .pseek::-webkit-slider-runnable-track{background:linear-gradient(90deg,var(--accent) 0 var(--seek-fill,0%),#33333f var(--seek-fill,0%) 100%)}
+  #player .pseek::-moz-range-track{background:linear-gradient(90deg,var(--accent) 0 var(--seek-fill,0%),#33333f var(--seek-fill,0%) 100%)}
   #player .pvol{grid-area:extras;display:flex;align-items:center;gap:8px;width:auto;justify-self:stretch;flex:1 1 auto}
   #player .pvol input{order:2;flex:1 1 auto;width:auto;min-width:0;height:20px;background:transparent}
   /* Mute and the volume popup sit at the end of the transport in that order: mute keeps

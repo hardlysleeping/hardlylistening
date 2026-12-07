@@ -25,6 +25,17 @@ export type RepeatMode = "off" | "all" | "one";
 
 const VOLUME_KEY = "hl.player.volume";
 
+/**
+ * Lyrics are switched off (2026-12-07), on the site and in the player.
+ *
+ * The button took a slot in a bar and a line under the volume, and on a phone that space is
+ * worth more than words almost nothing in the library carries. Nothing was deleted: the
+ * reading, the overlay, the timing maths and both buttons are still here, and this one switch
+ * is what stops the server being asked. Set it to `true` and restore the two commented-out
+ * buttons (`CompactPlayer`'s `.pend`, `FullPlayer`'s `.pf-lyrics`) to bring them back.
+ */
+export const LYRICS_ENABLED = false;
+
 /* The queue, as it was left. Scoped to the server that issued the ids, because a song id is only
  * a name on the server that gave it out; the record is cleared on sign-out for the same reason. */
 const QUEUE_KEY = "hl.player.queue.v1";
@@ -101,6 +112,17 @@ export class PlayerStore {
   #origin = "";
   /** Whether the playing song's bytes were ever asked for. A restored queue has none yet. */
   #loaded = false;
+  /**
+   * The address the standby element is already holding, and the song it belongs to.
+   *
+   * Kept so the end of a track can hand over without asking the server anything. The latency is
+   * the small half of it: between one song ending and the next starting there is no audio
+   * playing, and a WebView that is not playing audio can be suspended in the middle of an
+   * `await` — which is how a queue stops dead at the end of a song with the screen off.
+   */
+  #warm: { id: string; url: string } | null = null;
+  /** The generation of the newest `#preloadNext`, so a look-up for the old next song is dropped. */
+  #preloadSeq = 0;
   /* Reactive, because it is state: `upNext` and `upcoming` are readings of this list, and every
      edit used to change it *alongside* the queue, so a view was re-drawn by the queue's change
      rather than by the order's. The first edit that touches only the order — moving a row — was
@@ -236,6 +258,7 @@ export class PlayerStore {
     this.#order = order as number[];
     this.index = index;
     this.#loaded = false;
+    this.#warm = null;
     this.playing = false;
     const song = index >= 0 ? queue[this.#order[index]!] : undefined;
     if (song) {
@@ -265,6 +288,7 @@ export class PlayerStore {
     this.#engine.setSource(null);
     this.#server = null;
     this.#loaded = false;
+    this.#warm = null;
     this.#order = [];
     this.queue = [];
     this.index = -1;
@@ -535,6 +559,7 @@ export class PlayerStore {
   }
 
   toggleLyrics(): void {
+    if (!LYRICS_ENABLED) return;
     if (!this.lyrics || this.lyrics.line?.length === 0 && !this.lyrics.value) return;
     this.lyricsOpen = !this.lyricsOpen;
   }
@@ -594,15 +619,18 @@ export class PlayerStore {
         if (this.track?.id === song.id) this.cover = null;
       });
 
-    // Lyrics are not part of playing: a server that will not answer still plays the song.
-    void server
-      .lyrics(song.id)
-      .then((lyrics) => {
-        if (this.track?.id === song.id) this.lyrics = lyrics;
-      })
-      .catch(() => {
-        if (this.track?.id === song.id) this.lyrics = null;
-      });
+    // Lyrics are not part of playing: a server that will not answer still plays the song. Off
+    // entirely while `LYRICS_ENABLED` is false — no request, no field to paint.
+    if (LYRICS_ENABLED) {
+      void server
+        .lyrics(song.id)
+        .then((lyrics) => {
+          if (this.track?.id === song.id) this.lyrics = lyrics;
+        })
+        .catch(() => {
+          if (this.track?.id === song.id) this.lyrics = null;
+        });
+    }
   }
 
   /**
@@ -627,6 +655,21 @@ export class PlayerStore {
 
     const server = this.#server;
     if (!server) return;
+
+    /* The address is already on this device, in the standby element. Hand it over without a
+       single `await`: the next song's bytes were fetched ahead of time by `#preloadNext`, with
+       the kept copy preferred exactly as below, so nothing is skipped — and a handover that
+       suspends in the middle is a queue that stops at the end of a song. */
+    const warm = this.#warm;
+    if (warm && warm.id === song.id) {
+      this.#loaded = true;
+      this.#warm = null;
+      this.#engine.setSource(warm.url);
+      this.#engine.play();
+      this.#preloadNext();
+      return;
+    }
+
     try {
       // A kept copy first: it is the same song, already on this device, and it is the only
       // source that works with no network at all.
@@ -666,6 +709,10 @@ export class PlayerStore {
   #preloadNext(): void {
     const engine = this.#engine;
     if (!engine.preload || this.index < 0) return;
+    /* One generation per request. A look-up that was aimed at the old "next song" can come
+       back after a skip and would otherwise hand the standby the wrong address — and, worse
+       now that the start reads that address back, play the wrong song from a warm buffer. */
+    const seq = ++this.#preloadSeq;
 
     const following = this.index + 1;
     const nextIndex = following < this.#order.length
@@ -677,20 +724,28 @@ export class PlayerStore {
     // Nothing follows, or the queue repeats the song already playing: drop any stale copy.
     if (!song || song.id === this.track?.id) {
       engine.preload(null);
+      this.#warm = null;
       return;
     }
 
     void (async () => {
       const local = this.#local ? await this.#local(song.id).catch(() => null) : null;
+      if (seq !== this.#preloadSeq) return;
       if (local) {
+        this.#warm = { id: song.id, url: local };
         engine.preload?.(local);
         return;
       }
       const server = this.#server;
       if (!server) return;
       try {
-        engine.preload?.((await server.source(song.id)).url);
+        const url = (await server.source(song.id)).url;
+        if (seq !== this.#preloadSeq) return;
+        this.#warm = { id: song.id, url };
+        engine.preload?.(url);
       } catch {
+        if (seq !== this.#preloadSeq) return;
+        this.#warm = null;
         engine.preload?.(null);
       }
     })();

@@ -19,6 +19,12 @@
 @variant dark (&:where(.dark, .dark *));
 
 :root {
+	/* No tab bar. The host sheet reserves `--nav-h` for its 48 px bottom tabs, and `#player`
+	   sits at `bottom: calc(var(--nav-h) + var(--safe-b))`, so inheriting the host's 48 px put
+	   the bar 48 px off the page edge with nothing under it. The home-indicator inset is real
+	   and stays. */
+	--nav-h: 0px;
+
 	--base-hue: 265;
 
 	--radius-base: 0.275rem;

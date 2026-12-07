@@ -19,6 +19,12 @@
   const editText = document.getElementById('lyrics-edit-text');
   const editStatus = document.getElementById('lyrics-edit-status');
   const resetButton = document.getElementById('lyrics-edit-reset');
+  /* LYRICS OFF (2026-12-07, owner's call): the reading is not finished enough to earn a
+     permanent button, and both buttons (`#pllyrics` in the bar, `#pflyrics` in the full
+     player) are commented out of `index.html`. With no button there is nothing to open the
+     reading, so nothing here binds and no lyrics file is requested for any track. Deleting
+     this guard — and restoring those two blocks — is the whole of bringing it back. */
+  if (!button) return;
   let data = null, nodes = [], current = -2, request = null, generation = 0;
   const events = ['timeupdate', 'seeking', 'seeked', 'ratechange', 'loadedmetadata'];
   const editable = ['synced', 'plain'];

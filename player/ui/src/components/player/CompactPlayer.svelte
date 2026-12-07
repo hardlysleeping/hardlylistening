@@ -15,6 +15,7 @@
   import type { PlayerStore } from "../../lib/player/store.svelte";
   import Subtitle from "../Subtitle.svelte";
   import { fitMarquee, MARQUEE_BAR } from "../../lib/ui/marquee";
+  import { bindSwipe } from "../../lib/ui/swipe";
 
   interface Props {
     player: PlayerStore;
@@ -33,9 +34,14 @@
     onalbum?: (id: string, name: string) => void;
   }
 
-  let { player, onqueue, onopen, onlyrics, saveSlot = false, onartist, onalbum }: Props = $props();
+  /* `onlyrics` is deliberately not taken out of the props while lyrics are off
+     (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
+     stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
+     the button when the reading returns. */
+  let { player, onqueue, onopen, saveSlot = false, onartist, onalbum }: Props = $props();
 
   let titleEl = $state<HTMLDivElement>();
+  let bar = $state<HTMLDivElement>();
   let canvas: HTMLCanvasElement | undefined = $state();
   let volumeButton: HTMLButtonElement | undefined = $state();
   let volumeMenu: HTMLDivElement | undefined = $state();
@@ -150,6 +156,23 @@
     fitMarquee(titleEl, title, MARQUEE_BAR);
   });
 
+  /* A swipe up on the bar opens the fullscreen player — the host's gesture, which this client
+     never carried, so a bar that looked like the host's only answered a press on the artwork or
+     the title. It calls the same `onopen()` those two do, so there is one way in and no second
+     state. Presses that start on one of the bar's controls are the control's (the gesture
+     ignores buttons, links and inputs), and the bar asks for 18% of the viewport rather than the
+     42% a full-height surface asks for: a bar at the bottom cannot demand half a screen. */
+  $effect(() => {
+    if (!bar) return;
+    return bindSwipe(
+      bar,
+      (direction) => {
+        if (direction === "up") onopen();
+      },
+      { threshold: 0.18 },
+    );
+  });
+
   const repeatLabel = $derived(
     player.repeat === "one" ? "Repeat one" : player.repeat === "all" ? "Repeat queue" : "Repeat off",
   );
@@ -157,6 +180,7 @@
 
 <div
   id="player"
+  bind:this={bar}
   class:on={!!player.track}
   class:has-art={!!player.cover}
   class:loading={player.loading}
@@ -214,6 +238,9 @@
         class:on={volumeOpen}
         onclick={toggleVolume}>{@html SVG.volumeUp(16)}</button>
     </div>
+    <!-- Lyrics are switched off (2026-12-07) — see `LYRICS_ENABLED` in
+         `lib/player/store.svelte.ts`. The button, its handler and the reading are all still
+         here; uncomment this block and flip that switch to bring them back.
     <div class="pend">
       <button
         type="button"
@@ -224,6 +251,7 @@
         aria-disabled={!player.lyrics}
         onclick={() => onlyrics()}>Lyrics</button>
     </div>
+    -->
   </div>
   <span class="ptime" id="pltime">{clock(player.position)}</span>
   <canvas class="plwave-seek" aria-hidden="true" bind:this={canvas}></canvas>
@@ -234,6 +262,7 @@
     min="0"
     max="1000"
     value={seekValue}
+    style:--seek-fill={`${(scrubbing ? scrubAt : progress) * 100}%`}
     aria-label="Seek"
     aria-valuetext={valueText}
     oninput={(event) => {

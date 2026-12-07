@@ -28,6 +28,7 @@ const engine: AudioEngine = {
 };
 
 const { PlayerStore } = await import("./store.svelte");
+const { LYRICS_ENABLED } = await import("./store.svelte");
 
 const timed: Lyrics = {
   synced: true,
@@ -89,7 +90,17 @@ describe("opening the overlay", () => {
     expect(player.lyricsOpen).toBe(false);
   });
 
-  it("opens and closes when the server sent words", () => {
+  /* The button is gone from both surfaces while `LYRICS_ENABLED` is false, so the overlay must
+     stay shut too — one switch, not two behaviours. The cases below describe what happens when
+     it is switched back on, and run only then. */
+  it.runIf(!LYRICS_ENABLED)("stays shut while the reading is switched off", () => {
+    const player = store();
+    player.lyrics = timed;
+    player.toggleLyrics();
+    expect(player.lyricsOpen).toBe(false);
+  });
+
+  it.runIf(LYRICS_ENABLED)("opens and closes when the server sent words", () => {
     const player = store();
     player.lyrics = timed;
     player.toggleLyrics();
