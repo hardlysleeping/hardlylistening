@@ -40,6 +40,18 @@ export class Library {
   lastQuery = $state("");
   starred = $state<SearchResults>({ artists: [], albums: [], songs: [] });
 
+  /** The flat song pool the Songs view draws: one `getRandomSongs` page, which every server
+   *  that speaks the protocol answers. Not the whole catalogue — a page of it, on purpose. */
+  songs = $state<Song[]>([]);
+  loadingSongs = $state(false);
+
+  /** Cover art addresses, by `coverArt` id. The URL carries its own credential, so an `<img>`
+   *  can use it directly; one request per id, remembered for the session. */
+  covers = $state<Record<string, string>>({});
+
+  /** Starred song ids, as a Set the rows can ask in O(1). */
+  starredIds = $state<Set<string>>(new Set());
+
   #server: MusicServer | null = null;
   #offset = 0;
   #listType: AlbumListType = "alphabeticalByName";
@@ -114,6 +126,57 @@ export class Library {
       this.albumsDone = true;
     } finally {
       this.loadingAlbums = false;
+    }
+  }
+
+  /** The Songs view. One page of the server's random pool, kept after the first load. */
+  async loadSongs(): Promise<void> {
+    if (!this.#server || this.loadingSongs || this.songs.length) return;
+    this.loadingSongs = true;
+    try {
+      this.songs = await this.#server.randomSongs(500);
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : "The song list did not load";
+    } finally {
+      this.loadingSongs = false;
+    }
+  }
+
+  /** Remember a cover address once per `coverArt` id. */
+  async rememberCover(id: string | undefined, size = 300): Promise<string | null> {
+    if (!id) return null;
+    const known = this.covers[id];
+    if (known) return known;
+    const url = await this.serverCover(id, size);
+    if (url) this.covers = { ...this.covers, [id]: url };
+    return url;
+  }
+
+  /** Fill the map for a list of ids in one pass, newest budget first. */
+  async rememberCovers(ids: (string | undefined)[], size = 300): Promise<void> {
+    const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    for (const id of wanted.slice(0, 120)) await this.rememberCover(id, size);
+  }
+
+  /** Star or unstar one thing, then paint the answer immediately. */
+  async toggleStar(kind: "song" | "album", id: string): Promise<void> {
+    if (!this.#server) return;
+    const on = kind === "song" ? this.starredIds.has(id) : Boolean(this.album?.starred);
+    try {
+      if (on) await this.#server.unstar(id);
+      else await this.#server.star(id);
+      if (kind === "song") {
+        const next = new Set(this.starredIds);
+        if (on) next.delete(id);
+        else next.add(id);
+        this.starredIds = next;
+        this.songs = this.songs.map((song) => (song.id === id ? { ...song, starred: on ? undefined : new Date().toISOString() } : song));
+      } else if (this.album && this.album.id === id) {
+        this.album = { ...this.album, starred: on ? undefined : new Date().toISOString() };
+      }
+      await this.loadStarred(true);
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : "That star did not stick";
     }
   }
 
@@ -274,10 +337,12 @@ export class Library {
     }
   }
 
-  async loadStarred(): Promise<void> {
+  async loadStarred(refresh = false): Promise<void> {
     if (!this.#server) return;
+    if (this.starred.songs.length && !refresh) return;
     try {
       this.starred = await this.#server.starred();
+    this.starredIds = new Set(this.starred.songs.map((song) => song.id));
     } catch (error) {
       this.error = error instanceof Error ? error.message : "Favourites did not load";
     }

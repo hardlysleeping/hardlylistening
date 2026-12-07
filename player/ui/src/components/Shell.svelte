@@ -1,22 +1,32 @@
 <script lang="ts">
-  /* The library shell: five destinations, one of them open at a time.
+  /* The library, in the host's own chrome.
    *
-   * Albums, Artists, Playlists, Favourites and Search are the whole product. There is no Repo
-   * tab, no download queue, no acquisition, and no source matching — those are the host app's
-   * job, and this client is not that app.
+   * This is the piece that used to be a facsimile: its own `.ps-*` header and tabs, its own idea
+   * of a card and a row. Now the shell renders the host's markup — `#view-library`, `header .bar`,
+   * `.libtop`, `.libbar`, `nav.seg#libviews`, `.liblayout`, `#liblist`, `.songgrid`,
+   * `.songtable`, `.hero` — and the host's stylesheet, which this build imports whole, draws it.
+   * A visual change belongs in `web/styles/`, never here. The containers matter as much as the
+   * class names: `#view-library.detail-open` is what hides the view toolbar on a detail page, and
+   * `#liblist` is what gives `.covername b` and `.hero h3` the display face.
    *
-   * The chrome is this component's own small stylesheet built from the host's tokens
-   * (`--panel`, `--line`, `--accent`), because the host's `#appnav` carries five destinations
-   * that include Repo and Feed and would have to be dismantled anyway. The player surfaces
-   * themselves are the host's, imported whole.
+   * Sections are the protocol's, not the host app's: Albums, Songs, Artists, Playlists and
+   * Favourites are what any OpenSubsonic server can answer. There is no Repo, no Feed and no
+   * download queue on the server — this client plays what the server has and keeps what this
+   * device may hold.
    */
+  import { tick, untrack } from "svelte";
   import type { Library } from "../lib/library/store.svelte";
   import type { PlayerStore } from "../lib/player/store.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
-  import type { Album, Song } from "../lib/subsonic";
-  import AlbumCard from "./AlbumCard.svelte";
+  import type { Appearance } from "../lib/app/appearance.svelte";
+  import Settings from "./Settings.svelte";
+  import type { Album, Artist, Song } from "../lib/subsonic";
+  import { matches, sortAlbums, sortSongs, type SongSortKey, type SortDir } from "../lib/library/sort";
+  import { SVG } from "../lib/ui/icons";
   import Cover from "./Cover.svelte";
-  import TrackList, { type KeepState } from "./TrackList.svelte";
+  import AlbumCard from "./library/AlbumCard.svelte";
+  import SongTable from "./library/SongTable.svelte";
+  import { canBack, canForward, record, rootHistory, type DetailEntry, type NavHistory } from "../lib/app/navstack";
 
   interface Props {
     library: Library;
@@ -24,123 +34,303 @@
     keep: KeepStore;
     onsignout: () => void;
     serverLabel: string;
+    appearance: Appearance;
+    who: string;
+    released: string;
   }
 
-  let { library, player, keep, onsignout, serverLabel }: Props = $props();
+  let { library, player, keep, onsignout, serverLabel, appearance, who, released }: Props = $props();
 
-  type Tab = "albums" | "artists" | "playlists" | "favorites" | "search" | "kept";
+  let settingsOpen = $state(false);
+
+  type Tab = "albums" | "songs" | "artists" | "playlists" | "favorites" | "kept";
 
   let tab = $state<Tab>("albums");
   let query = $state("");
-
-  /* Signing out is one tap away from somebody browsing their library — the server chip is the
-     only control in the header that is not a destination. So it asks: the first tap turns the
-     chip into "Sign out?", the second does it, and ignoring it puts the chip back. The record
-     and its keychain secret survive, which is why the connect screen can offer the account
-     again; this just stops a mis-tap from looking like a lost library. */
-  let confirming = $state(false);
-  let confirmTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function signOutTap(): void {
-    if (!confirming) {
-      confirming = true;
-      if (confirmTimer) clearTimeout(confirmTimer);
-      confirmTimer = setTimeout(() => (confirming = false), 5000);
-      return;
+  let searching = $state(false);
+  let searchInput = $state("");
+  let layout = $state<"cards" | "list" | "grid">("cards");
+  let compact = $state(false);
+  // Items per row: the host's own rule (`songColsDefault`) and its own key (`hl.songCols`), so a
+  // choice made in either app is the choice the other opens with. A phone starts at 2, a desk at
+  // 4 — this file used to start at 2 everywhere, which drew two half-metre covers on a desk.
+  const columnsMax = (): number => (window.matchMedia("(max-width:760px)").matches ? 6 : 12);
+  const rememberedColumns = ((): number => {
+    try {
+      const raw = Number(localStorage.getItem("hl.songCols"));
+      return Number.isInteger(raw) && raw >= 2 ? Math.min(raw, columnsMax()) : 0;
+    } catch {
+      return 0;
     }
-    if (confirmTimer) clearTimeout(confirmTimer);
-    confirmTimer = null;
-    confirming = false;
-    onsignout();
-  }
+  })();
+  let columns = $state(rememberedColumns || (columnsMax() <= 6 ? 2 : 4));
+  // One sort at a time, and its direction. The keys, the labels and the storage are the host's
+  // own (`SORT_KEYS`, `hl.librarySort`), so a choice made in either app is the choice the other
+  // opens with. Votes and tempo are left out because this client has no vote store and no BPM
+  // column to draw — an option that changes nothing is worse than a shorter list.
+  type LibSort = "recent" | "oldest" | "title" | "artist" | "album" | "duration";
+  const SORT_LABELS: Record<LibSort, string> = {
+    recent: "Newest added",
+    oldest: "Oldest added",
+    title: "Title",
+    artist: "Artist",
+    album: "Album",
+    duration: "Time",
+  };
+  const SORT_ORDER: LibSort[] = ["recent", "oldest", "title", "artist", "album", "duration"];
+  const SORT_KEY: Record<LibSort, SongSortKey> = {
+    recent: "added",
+    oldest: "added",
+    title: "title",
+    artist: "artist",
+    album: "album",
+    duration: "duration",
+  };
+  const SORT_DIR: Record<LibSort, SortDir> = {
+    recent: "desc",
+    oldest: "asc",
+    title: "asc",
+    artist: "asc",
+    album: "asc",
+    duration: "asc",
+  };
+  const rememberedSort = ((): LibSort => {
+    try {
+      const raw = localStorage.getItem("hl.librarySort") ?? "";
+      return (SORT_ORDER as string[]).includes(raw) ? (raw as LibSort) : "title";
+    } catch {
+      return "title";
+    }
+  })();
+  let libSort = $state<LibSort>(rememberedSort);
+  let sort = $derived(SORT_KEY[libSort]);
+  let dir = $state<SortDir>(((): SortDir => {
+    try {
+      return localStorage.getItem("hl.librarySortDir") === "desc" ? "desc" : SORT_DIR[rememberedSort];
+    } catch {
+      return SORT_DIR[rememberedSort];
+    }
+  })());
 
-  function signOutKey(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !confirming) return;
-    event.preventDefault();
-    if (confirmTimer) clearTimeout(confirmTimer);
-    confirmTimer = null;
-    confirming = false;
-  }
-
-  /* A load that failed is not the same as a library with nothing in it, and the wall cannot tell
-     the difference by itself: `albumsDone` is set on failure too, so "Show more" disappears and
-     nothing is left to press. This is the one control that asks again. */
-  function retry(): void {
-    library.error = null;
-    if (tab === "albums") void library.loadAlbums({ reset: true });
-    if (tab === "artists") void library.loadArtists();
-    if (tab === "playlists") void library.loadPlaylists();
-    if (tab === "favorites") void library.loadStarred();
-    if (tab === "search" && query.trim()) void library.search(query);
-  }
+  // Grid can be laid out three ways; one button cycles them and the choice is remembered. The
+  // names, the order and the storage key are the host's own (`web/js/library.js`, GRID_STYLES).
+  const GRID_STYLES = ["std", "hex", "mosaic"] as const;
+  type GridStyle = (typeof GRID_STYLES)[number];
+  // The cycle stated as a table rather than index arithmetic, so the type needs no assertion.
+  const NEXT_GRID_STYLE: Record<GridStyle, GridStyle> = { std: "hex", hex: "mosaic", mosaic: "std" };
+  const rememberedGridStyle = ((): GridStyle => {
+    try {
+      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem("hl.gridStyle");
+      return (GRID_STYLES as readonly string[]).includes(raw ?? "") ? (raw as GridStyle) : "std";
+    } catch {
+      return "std";
+    }
+  })();
+  let gridStyle = $state<GridStyle>(rememberedGridStyle);
 
   const detail = $derived(library.album ?? library.artist ?? library.playlist);
+
+  // The host marks the document while its bar is up (`body.hasplayer`), and its own rules lift
+  // the floating Back/Forward over the bar and pad the page under it. Setting the same class is
+  // the whole fix: putting the same numbers in a second stylesheet would drift from the first.
+  $effect(() => {
+    const up = Boolean(player.track);
+    document.body.classList.toggle("hasplayer", up);
+    return () => document.body.classList.remove("hasplayer");
+  });
+
+  // The wash behind the page: the open cover, exactly where the fullscreen player takes its own.
+  // Only a detail page has one; a list keeps the plain surface so the cards stay the subject.
+  const pageArt = $derived.by(() => {
+    const art = library.album ? albumArt(library.album)
+      : library.artist ? library.covers[library.artist.coverArt ?? ""] ?? ""
+      : library.playlist?.entry?.[0]?.coverArt ? library.covers[library.playlist.entry[0].coverArt] ?? ""
+      : "";
+    return art || "";
+  });
+
+  $effect(() => {
+    const root = document.documentElement;
+    if (pageArt) root.style.setProperty("--page-art", `url("${pageArt}")`);
+    else root.style.removeProperty("--page-art");
+  });
+
+  const title = $derived(
+    library.album ? "Album" : library.artist ? "Artist" : library.playlist ? "Playlist" :
+    tab === "albums" ? "Albums" : tab === "songs" ? "Songs" : tab === "artists" ? "Artists" :
+    tab === "playlists" ? "Playlists" : tab === "kept" ? "Kept" : "Favourites",
+  );
+
+  const songs = $derived.by(() => {
+    if (library.album) return library.album.song ?? [];
+    if (library.playlist) return library.playlist.entry ?? [];
+    if (tab === "favorites") return library.starred.songs;
+    if (tab === "songs") return library.songs;
+    if (searching && query.trim()) return library.results.songs;
+    return [];
+  });
+
+  const count = $derived.by(() => {
+    if (library.album) return library.album.song?.length ?? 0;
+    if (library.artist) return library.artist.album?.length ?? 0;
+    if (library.playlist) return library.playlist.entry?.length ?? 0;
+    if (tab === "albums") return library.albums.length;
+    if (tab === "artists") return library.artists.length;
+    if (tab === "playlists") return library.playlists.length;
+    if (tab === "kept") return keep.rows.length;
+    return songs.length;
+  });
 
   function open(next: Tab): void {
     tab = next;
     library.closeDetail();
     if (next === "albums") void library.loadAlbums({ reset: false });
+    if (next === "songs") void library.loadSongs();
     if (next === "artists") void library.loadArtists();
     if (next === "playlists") void library.loadPlaylists();
     if (next === "favorites") void library.loadStarred();
     if (next === "kept") void keep.refresh();
   }
 
-  // The first screen asks for one page of albums. Nothing else is fetched until it is opened.
   $effect(() => {
-    if (library.ready && library.albums.length === 0 && !library.albumsDone) {
-      void library.loadAlbums({ reset: true });
+    if (library.ready && library.albums.length === 0 && !library.albumsDone) void library.loadAlbums({ reset: true });
+  });
+
+  // One cover request per id, for whatever is on screen. The map is what rows and cards read.
+  $effect(() => {
+    const ids = [
+      ...library.albums.map((album) => album.coverArt),
+      ...(library.album?.song ?? []).map((song) => song.coverArt),
+      ...library.songs.map((song) => song.coverArt),
+      ...library.results.albums.map((album) => album.coverArt),
+      ...library.artists.map((artist) => artist.coverArt),
+    ];
+    void library.rememberCovers(ids);
+  });
+
+  // The host's density/compact marks, set on `<html>` exactly as `applySongCols()` does.
+  $effect(() => {
+    const root = document.documentElement;
+    const n = Math.min(Math.max(columns, 2), columnsMax());
+    root.style.setProperty("--song-cols", String(n));
+    root.style.setProperty("--cover-cols", String(n));
+    root.style.setProperty("--hex-cols", String(n));
+    root.dataset.colsTier = n <= 2 ? "duo" : n === 3 ? "trio" : "dense";
+    if (compact) root.dataset.cardstyle = "compact";
+    else delete root.dataset.cardstyle;
+  });
+
+  // Remembered where the host remembers it, so the wall keeps its shape across launches.
+  $effect(() => {
+    try {
+      localStorage.setItem("hl.songCols", String(columns));
+    } catch {
+      /* a window that refuses storage still changes; it just forgets */
     }
   });
 
-  function songs(count: number | undefined): string {
-    const total = count ?? 0;
-    return `${total} song${total === 1 ? "" : "s"}`;
+  // The wall shape has something to act on only where a wall is drawn: the albums view in Grid.
+  // A detail page draws its own list, which is the rule `paintGridStyle()` follows in the host.
+  const gridWall = $derived(!detail && tab === "albums" && layout === "grid");
+
+  const gridLabel = $derived(gridStyle === "std" ? "squares" : gridStyle === "hex" ? "honeycomb" : "mosaic");
+
+  $effect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.gridstyle = gridStyle;
+  });
+
+  // Honeycomb offsets every second row, and which cells fall in an odd row depends on how many
+  // fit across — measured from the rendered wall, as the host's `paintHexRows()` does, rather
+  // than guessed from a fixed ladder of `:nth-child` rules.
+  $effect(() => {
+    if (!gridWall) return;
+    const style = gridStyle;
+    void columns;
+    void tick().then(() => {
+      if (typeof document === "undefined") return;
+      const grid = document.querySelector<HTMLElement>("#liblist .covergrid");
+      if (!grid) return;
+      grid.dataset.style = style;
+      let rowTop: number | null = null;
+      let row = -1;
+      for (const cell of Array.from(grid.children) as HTMLElement[]) {
+        if (cell.offsetTop !== rowTop) {
+          rowTop = cell.offsetTop;
+          row += 1;
+        }
+        cell.classList.toggle("hex-shift", style === "hex" && row % 2 === 1);
+      }
+    });
+  });
+
+  function cycleGridStyle(): void {
+    gridStyle = NEXT_GRID_STYLE[gridStyle];
+    try {
+      localStorage.setItem("hl.gridStyle", gridStyle);
+    } catch {
+      /* a window that refuses storage still cycles; it just forgets */
+    }
   }
 
-  function sing(album: Album): string {
-    const count = album.songCount ?? album.song?.length ?? 0;
-    return `${count} song${count === 1 ? "" : "s"}`;
+  function play(songsToPlay: Song[], index: number): void {
+    void player.playQueue(songsToPlay, index);
   }
 
-  function playList(songs: Song[], index: number): void {
-    void player.playQueue(songs, index);
+  // A real shuffle, not `sort(() => Math.random() - 0.5)`: a comparator that answers randomly is
+  // not a comparator, and V8's sort may not even look at every pair.
+  function shuffled(tracks: readonly Song[]): Song[] {
+    const out = [...tracks];
+    for (let i = out.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j] as Song, out[i] as Song];
+    }
+    return out;
   }
 
-  /* Kept copies.
-   *
-   * The store is the truth about what is held (it re-reads the folder's index after every
-   * change), so the shell asks it rather than keeping a second list. A row reads its own state
-   * rather than the shell deciding per screen, which is why an album's songs and a search
-   * result look the same: they are the same song. */
-  function keepState(id: string): KeepState {
-    if (keep.keeping(id)) return "keeping";
-    return keep.has(id) ? "kept" : null;
+  function queue(song: Song): void {
+    player.enqueue([song], { next: true });
   }
 
-  function keepOne(song: Song | undefined): void {
-    if (song) void keep.keep(song);
+  function download(song: Song): void {
+    if (keep.has(song.id)) void keep.forget(song.id);
+    else void keep.keep(song);
   }
 
-  function keepMany(songs: readonly Song[] | undefined): void {
-    if (songs?.length) void keep.keepAll(songs);
-  }
-
-  /** True while a song in this list is being fetched, so the button can say what is happening. */
-  function keepingAny(songs: readonly Song[] | undefined): boolean {
-    return (songs ?? []).some((song) => keep.keeping(song.id));
+  /** True while a song in this list is being fetched, so a button can say what is happening. */
+  function keepingAny(list: readonly Song[] | undefined): boolean {
+    return (list ?? []).some((song) => keep.keeping(song.id));
   }
 
   /** True when every song in this list is already on this device. */
-  function allKept(songs: readonly Song[] | undefined): boolean {
-    const list = songs ?? [];
-    return list.length > 0 && list.every((song) => keep.has(song.id));
+  function allKept(list: readonly Song[] | undefined): boolean {
+    const songs = list ?? [];
+    return songs.length > 0 && songs.every((song) => keep.has(song.id));
   }
 
-  function keepLabel(songs: readonly Song[] | undefined): string {
-    if (keepingAny(songs)) return "Keeping…";
-    return allKept(songs) ? "Kept on this device" : "Keep for offline";
+  function keepLabel(list: readonly Song[] | undefined): string {
+    if (keepingAny(list)) return "Keeping…";
+    return allKept(list) ? "Kept on this device" : "Keep for offline";
   }
+
+  function keepSongs(list: readonly Song[]): void {
+    void keep.keepAll(list);
+  }
+
+  function keepAlbum(album: Album): void {
+    keepSongs(album.song ?? []);
+  }
+
+  function keptIn(album: Album): number {
+    return (album.song ?? []).filter((song) => keep.has(song.id)).length;
+  }
+
+  /** What the song table reads: a kept copy is a fact about a row, not a screen's decision. */
+  const keepView = $derived({
+    available: keep.ready,
+    has: (id: string) => keep.has(id),
+    stateOf: (id: string) => (keep.keeping(id) ? ("downloading" as const) : null),
+  });
 
   /** A size a person can hold in their head. Approximate on purpose: this is a phone, not `df`. */
   function size(bytes: number): string {
@@ -152,8 +342,7 @@
   /* Playlists are the one thing this client writes, so the controls live where the lists are: a
      name field above the Playlists tab makes one and opens it, and an open playlist carries its
      rename, its add of whatever is playing, and a remove on every row. Every write is answered by
-     re-reading the server, so what is on screen is what the server holds — a locally patched row
-     would disagree with it the first time a write was refused. */
+     re-reading the server, so what is on screen is what the server holds. */
   let newName = $state("");
   let renaming = $state(false);
   let renameTo = $state("");
@@ -187,707 +376,789 @@
     await library.editPlaylist({ removeIndex: index });
   }
 
-  async function openAlbum(id: string): Promise<void> {
-    await library.openAlbum(id);
+  /* The server removes by position in its own list, and this table may be sorted differently, so
+     the row's song is what is asked for and the position is looked up in the server's order. */
+  async function removeSong(song: Song): Promise<void> {
+    const entry = library.playlist?.entry ?? [];
+    const index = entry.findIndex((row) => row.id === song.id);
+    if (index >= 0) await removeAt(index);
+  }
+
+  /* A load that failed is not a library with nothing in it: `albumsDone` is set on failure too, so
+     "Show more" disappears and nothing is left to press. This is the one control that asks again. */
+  function retry(): void {
+    library.error = null;
+    if (tab === "albums") void library.loadAlbums({ reset: true });
+    if (tab === "songs") void library.loadSongs();
+    if (tab === "artists") void library.loadArtists();
+    if (tab === "playlists") void library.loadPlaylists();
+    if (tab === "favorites") void library.loadStarred(true);
+    if (searching && query.trim()) void library.search(query);
   }
 
   async function submitSearch(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!query.trim()) return;
-    tab = "search";
+    const text = searchInput.trim();
+    query = text;
+    if (!text) return;
+    searching = true;
     library.closeDetail();
-    await library.search(query);
+    await library.search(text);
+  }
+
+  const shown = $derived.by(() => {
+    const needle = searching ? query : "";
+    if (!needle) return songs;
+    return songs.filter((song) => matches(song, needle));
+  });
+
+  // The wall and the album list are drawn from the server's own order, so a sort has to be
+  // applied here. Song lists sort themselves (`SongTable`), and nothing else does.
+  const orderedAlbums = $derived(sortAlbums(library.albums, sort, dir));
+
+  function setLibSort(value: LibSort): void {
+    libSort = value;
+    dir = SORT_DIR[value];
+  }
+
+  /* Back / Forward over detail pages, the host's `#floatingnav` in place of a text link.
+   *
+   * Every album, artist or playlist a person opens is one history entry — including an album
+   * opened from inside an artist — so Back retraces the path that got here and Forward replays
+   * it. The list itself is the history's root, which is why the first album is a step away from
+   * it. The rules live in `navstack.ts` so they can be read and tested without a browser. */
+  const detailEntry = $derived<DetailEntry | null>(
+    library.album
+      ? { kind: "album", id: library.album.id }
+      : library.artist
+        ? { kind: "artist", id: library.artist.id }
+        : library.playlist
+          ? { kind: "playlist", id: library.playlist.id }
+          : null,
+  );
+
+  let nav = $state<NavHistory>(rootHistory());
+  // Set while our own Back/Forward is fetching, so the watcher below does not record the move as
+  // a fresh page and grow the history with where we just came from.
+  let navPending = false;
+
+  $effect(() => {
+    const entry = detailEntry;
+    if (navPending) {
+      navPending = false;
+      return;
+    }
+    untrack(() => {
+      nav = record(nav, entry);
+    });
+  });
+
+  const canGoBack = $derived(canBack(nav));
+  const canGoForward = $derived(canForward(nav));
+
+  async function goTo(index: number): Promise<void> {
+    if (index < 0 || index >= nav.entries.length) return;
+    const entry = nav.entries[index] ?? null;
+    navPending = true;
+    try {
+      if (!entry) {
+        library.closeDetail();
+        nav = { ...nav, at: index };
+        return;
+      }
+      // The move is only history once it actually happened: a detail that failed to load leaves
+      // the person where they were rather than pointing the arrows at a page showing nothing.
+      const opened =
+        entry.kind === "album"
+          ? await library.openAlbum(entry.id)
+          : entry.kind === "artist"
+            ? await library.openArtist(entry.id)
+            : await library.openPlaylist(entry.id);
+      if (opened) nav = { ...nav, at: index };
+    } finally {
+      navPending = false;
+    }
+  }
+
+  /** A column header in a song list: the same key again flips the direction, a new key resets it. */
+  function setSort(key: SongSortKey): void {
+    const next: LibSort = key === "added" ? "recent" : key;
+    if (next === libSort) {
+      dir = dir === "asc" ? "desc" : "asc";
+    } else {
+      libSort = next;
+      dir = SORT_DIR[next];
+    }
+  }
+
+  // The sort row is the host's funnel panel: hidden until the funnel asks for it, remembered for
+  // the session, and closed on a detail page by the host's own `detail-open` rule.
+  let filtersOpen = $state(toggleFiltersFromStorage());
+
+  function toggleFiltersFromStorage(): boolean {
+    try {
+      return sessionStorage.getItem("hl.filtersOpen") === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  $effect(() => {
+    document.documentElement.classList.toggle("filters-open", filtersOpen);
+    try {
+      sessionStorage.setItem("hl.filtersOpen", filtersOpen ? "1" : "0");
+    } catch {
+      /* a window that refuses storage still toggles; it just forgets */
+    }
+  });
+
+  $effect(() => {
+    try {
+      localStorage.setItem("hl.librarySort", libSort);
+      localStorage.setItem("hl.librarySortDir", dir);
+    } catch {
+      /* a window that refuses storage still sorts; it just forgets */
+    }
+  });
+
+  function albumArt(album: Album): string {
+    return library.covers[album.coverArt ?? ""] ?? "";
+  }
+
+  function artistAlbums(artist: Artist): Album[] {
+    return artist.album ?? [];
   }
 </script>
 
-<div class="player-shell">
-  <header class="ps-nav">
-    <div class="ps-brand">Hardly<span>Listening</span></div>
-    <!-- Which view is open was carried by the `.on` class alone, which is colour and nothing
-         else: a screen reader heard four buttons with no way to tell which one it was already
-         looking at. `aria-current` is that fact, stated. -->
-    <nav class="ps-tabs" aria-label="Library">
-      <button type="button" class:on={tab === "albums"} aria-current={tab === "albums" ? "page" : undefined} onclick={() => open("albums")}>Albums</button>
-      <button type="button" class:on={tab === "artists"} aria-current={tab === "artists" ? "page" : undefined} onclick={() => open("artists")}>Artists</button>
-      <button type="button" class:on={tab === "playlists"} aria-current={tab === "playlists" ? "page" : undefined} onclick={() => open("playlists")}>Playlists</button>
-      <button type="button" class:on={tab === "favorites"} aria-current={tab === "favorites" ? "page" : undefined} onclick={() => open("favorites")}>Favourites</button>
-      <!-- Six destinations, not five: the kept copies are a place a person goes, not a setting. -->
-      <button type="button" class:on={tab === "kept"} aria-current={tab === "kept" ? "page" : undefined} onclick={() => open("kept")}>Kept</button>
-    </nav>
-    <form class="ps-search" onsubmit={submitSearch}>
-      <input type="search" placeholder="Search" aria-label="Search" autocomplete="off"
-        autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search"
-        bind:value={query} />
-    </form>
-    <button
-      type="button"
-      class="ps-server"
-      class:confirming
-      title={confirming ? "Tap again to sign out" : serverLabel}
-      aria-label={confirming ? `Sign out of ${serverLabel}` : `Signed in to ${serverLabel}. Sign out`}
-      onkeydown={signOutKey}
-      onclick={signOutTap}>
-      {confirming ? "Sign out?" : serverLabel}
-    </button>
+<section id="view-library" class="player-shell" class:detail-open={Boolean(detail)}>
+  <!-- The host's own top bar, not a library row: `header .bar` + `.brand` + `.who`. The chip
+       that opens Settings lives here because `#view-library.detail-open .libtop` hides the view
+       toolbar on a detail page, and a person still needs their account while reading an album. -->
+  <header>
+    <div class="bar">
+      <span class="brand">Hardly<span>Listening</span></span>
+      <div class="userwrap">
+        <button
+          type="button"
+          class="who"
+          title={`${who} · ${serverLabel} — settings`}
+          aria-label={`Signed in as ${who} — open settings`}
+          onclick={() => (settingsOpen = true)}
+        >{who}</button>
+      </div>
+    </div>
   </header>
 
-  <main class="ps-main">
-    {#if library.error}
-      <p class="ps-error" role="status">{library.error}</p>
-      <button type="button" class="ps-more" onclick={retry}>Try again</button>
-    {/if}
+  <div class="libtop">
+    <h2 id="libtitle">{title}</h2>
+    <span class="libcount" id="libcount">{count ? String(count) : ""}</span>
+    <button
+      type="button"
+      id="btn-search"
+      class="iconbtn small"
+      aria-pressed={searching}
+      title="Search"
+      aria-label="Search"
+      onclick={() => (searching = !searching)}
+    >
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
+    </button>
+  </div>
 
-    {#if player.error}
-      <p class="ps-error" role="status">{player.error}</p>
-    {/if}
+  <Settings
+    {appearance}
+    open={settingsOpen}
+    {who}
+    {serverLabel}
+    {released}
+    onclose={() => (settingsOpen = false)}
+    onsignout={onsignout}
+  />
 
-    {#if detail}
-      <button type="button" class="ps-back" onclick={() => library.closeDetail()}>← Back</button>
+  {#if keep.error}<p class="hint" role="status">{keep.error}</p>{/if}
 
-      {#if library.album}
-        {@const album = library.album}
-        <section class="ps-detail">
-          <div class="ps-detail-art">
-            <Cover library={library} coverArt={album.coverArt} label={album.name} size={400} />
+  <div class="libbar">
+    <nav class="seg" id="libviews" aria-label="Library section">
+      <button type="button" data-view="playlists" class:on={tab === "playlists"} title="Playlists" aria-label="Playlists" onclick={() => open("playlists")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M4 11h9"/><path d="M4 16h6"/><circle cx="17.5" cy="17" r="2.5"/><path d="M20 17V8.5l-3 .8"/></svg>
+      </button>
+      <button type="button" data-view="artists" class:on={tab === "artists"} title="Artists" aria-label="Artists" onclick={() => open("artists")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M4.8 20c.7-3.3 3.6-5.6 7.2-5.6s6.5 2.3 7.2 5.6"/></svg>
+      </button>
+      <button type="button" data-view="albums" class:on={tab === "albums"} title="Albums" aria-label="Albums" onclick={() => open("albums")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="2.2"/></svg>
+      </button>
+      <button type="button" data-view="songs" class:on={tab === "songs"} title="Songs" aria-label="Songs" onclick={() => open("songs")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6.5l9-2V16"/><circle cx="6.6" cy="18" r="2.4"/><circle cx="15.6" cy="16" r="2.4"/></svg>
+      </button>
+      <button type="button" data-view="favorites" class:on={tab === "favorites"} title="Favourites" aria-label="Favourites" onclick={() => open("favorites")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></svg>
+      </button>
+      <!-- The kept copies are a place a person goes, not a setting. -->
+      <button type="button" data-view="kept" class:on={tab === "kept"} title="Kept" aria-label="Kept" onclick={() => open("kept")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4.5 19.5h15"/></svg>
+      </button>
+    </nav>
+  </div>
+
+  {#if searching}
+    <div class="searchrow">
+      <form class="searchbox" onsubmit={submitSearch}>
+        <input class="libsearch" placeholder="Search songs, albums, artists" aria-label="Search" bind:value={searchInput} />
+        <button
+          type="button"
+          title="Close search"
+          aria-label="Close search"
+          onclick={() => {
+            searching = false;
+            query = "";
+            searchInput = "";
+          }}
+        >
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </form>
+    </div>
+  {/if}
+
+  <div class="liblayout">
+    <!-- Items per row means nothing in List, Artists or Playlists — the host hides the slider
+         there (`paintDensity()`), so this hides it on the same rule rather than leaving a
+         slider that changes nothing. -->
+    <div class="density" id="densityrow" hidden={!((tab === "albums" || tab === "songs") && layout !== "list")}>
+      <input type="range" id="songcols" min="2" max={columnsMax()} step="1" aria-label="Items per row" bind:value={columns} />
+      <output class="dcolsn" for="songcols">{columns}</output>
+    </div>
+    <div class="libtoolright">
+      <button
+        type="button"
+        id="compactbtn"
+        title="Compact cards"
+        aria-label="Compact cards"
+        aria-pressed={compact}
+        class:on={compact}
+        onclick={() => (compact = !compact)}
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.4" y="4.6" width="4.6" height="4.6" rx="1.2"/><path d="M11.2 6.1h9.4"/><path d="M11.2 8.7h6.2"/><rect x="3.4" y="13.2" width="4.6" height="4.6" rx="1.2"/><path d="M11.2 14.7h9.4"/><path d="M11.2 17.3h6.2"/></svg>
+      </button>
+      <!-- One glyph per wall shape, so the button shows the wall you are looking at. -->
+      <button
+        type="button"
+        id="gridstylebtn"
+        title={`Grid style: ${gridLabel}`}
+        aria-label={`Grid style: ${gridLabel}`}
+        aria-pressed={gridStyle !== "std"}
+        class:on={gridStyle !== "std"}
+        hidden={!gridWall}
+        onclick={cycleGridStyle}
+      >
+        <svg data-grid="std" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="7.2" height="7.2" rx="1.4"/>
+          <rect x="13.3" y="3.5" width="7.2" height="7.2" rx="1.4"/>
+          <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1.4"/>
+          <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="1.4"/>
+        </svg>
+        <svg data-grid="hex" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2.4l3.7 2.15v4.3L12 11.1 8.3 8.85v-4.3z"/>
+          <path d="M7.9 9.9l3.7 2.15v4.3l-3.7 2.15-3.7-2.15v-4.3z"/>
+          <path d="M16.1 9.9l3.7 2.15v4.3l-3.7 2.15-3.7-2.15v-4.3z"/>
+        </svg>
+        <svg data-grid="mosaic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.5" y="3.5" width="9" height="17" rx="1.4"/>
+          <rect x="15.2" y="3.5" width="5.3" height="7.2" rx="1.2"/>
+          <rect x="15.2" y="13.3" width="5.3" height="7.2" rx="1.2"/>
+        </svg>
+      </button>
+      <button
+        type="button"
+        id="filterbtn"
+        class="chip small"
+        aria-expanded={filtersOpen}
+        aria-controls="libfilters"
+        title="Filters"
+        aria-label="Filters"
+        onclick={() => (filtersOpen = !filtersOpen)}
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6.4 7.6V19l-3.2-1.8v-4.6z"/></svg>
+      </button>
+    </div>
+    <!-- The layout seg is `.liblayout`'s own child, not one of `.libtoolright`'s: the host
+         pins the seg to the row's centre and the tool buttons to its right edge, and nesting
+         the seg inside the absolutely-positioned right group pushed it off the screen edge. -->
+    <nav class="seg icons" id="layoutseg" aria-label="Layout">
+        <button type="button" data-layout="cards" class:on={layout === "cards"} title="Cards" aria-label="Cards" onclick={() => (layout = "cards")}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
+        </button>
+        <button type="button" data-layout="grid" class:on={layout === "grid"} title="Covers only" aria-label="Covers only" onclick={() => (layout = "grid")}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>
+        </button>
+        <button type="button" data-layout="list" class:on={layout === "list"} title="List" aria-label="List" onclick={() => (layout = "list")}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+        </button>
+      </nav>
+
+    <!-- The host's sort panel: the funnel shows it, `html.filters-open` is what the stylesheet
+         reads, and the direction button is the same arrow that reverses the order. The host's
+         playlist filter is absent because this client has one library, not a playlist scope. -->
+    <div class="libfilters" id="libfilters" hidden={tab === "playlists"}>
+      <select
+        id="libsort"
+        title="Sort"
+        value={libSort}
+        onchange={(event) => setLibSort(event.currentTarget.value as LibSort)}
+      >
+        {#each SORT_ORDER as key (key)}
+          <option value={key}>{SORT_LABELS[key]}</option>
+        {/each}
+      </select>
+      <button
+        type="button"
+        id="libsortdir"
+        class="chip small"
+        aria-pressed={dir === "desc"}
+        title="Reverse the order"
+        aria-label="Reverse the order"
+        onclick={() => (dir = dir === "asc" ? "desc" : "asc")}
+      >
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V5"/><path d="m6.5 11 5.5-6 5.5 6"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div id="liblist">
+  {#if library.error}
+    <p class="hint" role="status">{library.error}</p>
+    <button type="button" class="chip small" onclick={retry}>Try again</button>
+  {/if}
+
+  {#if detail}
+    {#if library.album}
+      {@const album = library.album}
+      <div class="hero">
+        <div class="hart">
+          {#if albumArt(album)}
+            <img src={albumArt(album)} alt="" />
+          {:else}
+            <Cover {library} coverArt={album.coverArt} label={album.name} />
+          {/if}
+        </div>
+        <div class="hmeta">
+          <div class="kicker">Album</div>
+          <h3>{album.name}</h3>
+          <div class="hsub">
+            {album.artist ?? ""} · {album.song?.length ?? album.songCount ?? 0} songs
+            {#if album.duration}· {Math.round((album.duration ?? 0) / 60)} min{/if}
+            {#if keptIn(album)}· <span class="kept-note">{keptIn(album)} kept</span>{/if}
           </div>
-          <div class="ps-detail-meta">
-            <h2>{album.name}</h2>
-            <p>{album.artist ?? ""}{album.year ? ` · ${album.year}` : ""}</p>
-            <p class="ps-dim">{sing(album)}</p>
-            <div class="ps-actions">
-              <button
-                type="button"
-                class="ps-play"
-                disabled={!album.song?.length}
-                onclick={() => {
-                  const songs = album.song ?? [];
-                  if (songs.length) playList(songs, 0);
-                }}>Play album</button>
-              <!-- Keep the album in one tap: the songs a person listens to offline are albums and
-                   playlists, not single rows, and 12 taps per album is not a feature. -->
-              <button
-                type="button"
-                class="ps-keep"
-                disabled={!album.song?.length || keepingAny(album.song) || allKept(album.song)}
-                onclick={() => keepMany(album.song)}>{keepLabel(album.song)}</button>
-            </div>
-          </div>
-        </section>
-        {#if album.song?.length}
-          <TrackList
-            songs={album.song}
-            currentId={player.track?.id ?? null}
-            playing={player.playing}
-            onplay={(index) => playList(album.song ?? [], index)}
-            onqueue={(index) => {
-              const song = album.song?.[index];
-              if (song) player.enqueue([song], { next: true });
-            }}
-            onkeep={(index) => keepOne(album.song?.[index])}
-            {keepState}
-          />
-        {:else}
-          <p class="ps-dim">This album has no songs on this server.</p>
-        {/if}
-      {:else if library.artist}
-        {@const artist = library.artist}
-        <section class="ps-detail">
-          <div class="ps-detail-meta">
-            <h2>{artist.name}</h2>
-            <p class="ps-dim">{artist.albumCount ?? artist.album?.length ?? 0} albums</p>
-          </div>
-        </section>
-        {#if artist.album?.length}
-          <div class="songgrid">
-            {#each artist.album as album (album.id)}
-              <AlbumCard {library} {album} playing={player.track?.albumId === album.id} onopen={() => void openAlbum(album.id)} />
-            {/each}
-          </div>
-        {:else}
-          <p class="ps-dim">This artist has no albums here.</p>
-        {/if}
-      {:else if library.playlist}
-        {@const playlist = library.playlist}
-        <section class="ps-detail">
-          <div class="ps-detail-meta">
-            <h2>{playlist.name}</h2>
-            <p class="ps-dim">{songs(playlist.songCount ?? playlist.entry?.length)}</p>
+          <div class="hacts">
+            <button type="button" class="runplay" onclick={() => play(album.song ?? [], 0)}>{@html SVG.play(14)} Play</button>
+            <button type="button" class="ghost" onclick={() => play(shuffled(album.song ?? []), 0)}>Shuffle</button>
+            <button type="button" class="ghost" disabled={!album.song?.length || keepingAny(album.song) || allKept(album.song)}
+              onclick={() => keepAlbum(album)}>{keepLabel(album.song)}</button>
             <button
               type="button"
-              class="ps-play"
-              disabled={!playlist.entry?.length}
-              onclick={() => {
-                const songs = playlist.entry ?? [];
-                if (songs.length) playList(songs, 0);
-              }}>Play playlist</button>
-            <div class="ps-edit">
-              <button
-                type="button"
-                disabled={!playlist.entry?.length || keepingAny(playlist.entry) || allKept(playlist.entry)}
-                onclick={() => keepMany(playlist.entry)}>{keepLabel(playlist.entry)}</button>
-              {#if renaming}
-                <form class="ps-rename" onsubmit={saveRename}>
-                  <input
-                    type="text"
-                    bind:value={renameTo}
-                    aria-label="Playlist name"
-                    autocomplete="off"
-                    autocorrect="off"
-                    enterkeyhint="done"
-                  />
-                  <button type="submit" disabled={!renameTo.trim()}>Save</button>
-                  <button type="button" onclick={() => (renaming = false)}>Cancel</button>
-                </form>
-              {:else}
-                <button type="button" onclick={startRename}>Rename</button>
-              {/if}
-              <button
-                type="button"
-                disabled={!player.track}
-                title={player.track ? `Add ${player.track.title}` : "Nothing is playing"}
-                onclick={() => void addPlaying()}>Add the playing song</button>
-            </div>
+              class="ghost {album.starred ? "on" : ""}"
+              onclick={() => void library.toggleStar("album", album.id)}>{album.starred ? "Starred" : "Star"}</button
+            >
           </div>
-        </section>
-        {#if playlist.entry?.length}
-          <TrackList
-            songs={playlist.entry}
-            currentId={player.track?.id ?? null}
-            playing={player.playing}
-            onplay={(index) => playList(playlist.entry ?? [], index)}
-            onqueue={(index) => {
-              const song = playlist.entry?.[index];
-              if (song) player.enqueue([song], { next: true });
-            }}
-            onremove={(index) => void removeAt(index)}
-            onkeep={(index) => keepOne(playlist.entry?.[index])}
-            {keepState}
-          />
-        {:else}
-          <p class="ps-dim">This playlist is empty.</p>
-        {/if}
-      {/if}
-    {:else if tab === "albums"}
+        </div>
+      </div>
+      <div class="detaillist tracklist">
+        <SongTable
+          songs={album.song ?? []}
+          covers={library.covers}
+          currentId={player.track?.id ?? null}
+          playing={player.playing}
+          {sort}
+          {dir}
+          starred={library.starredIds}
+          offline={keepView}
+          onsort={setSort}
+          onplay={(index) => play(sortSongs(album.song ?? [], sort, dir), index)}
+          onqueue={(index) => {const song = sortSongs(album.song ?? [], sort, dir)[index]; if (song) queue(song);}}
+          onstar={(song) => void library.toggleStar("song", song.id)}
+          ondownload={(song) => download(song)}
+        />
+      </div>
+    {:else if library.artist}
+      {@const artist = library.artist}
+      <div class="hero">
+        <div class="hart round"><Cover {library} coverArt={artist.coverArt} label={artist.name} /></div>
+        <div class="hmeta">
+          <div class="kicker">Artist</div>
+          <h3>{artist.name}</h3>
+          <div class="hsub">{artistAlbums(artist).length} albums</div>
+          <div class="hacts">
+            <button type="button" class="runplay" onclick={() => play(artistAlbums(artist).flatMap((album) => album.song ?? []), 0)}>{@html SVG.play(14)} Play</button>
+          </div>
+        </div>
+      </div>
       <div class="songgrid">
-        {#each library.albums as album (album.id)}
-          <AlbumCard {library} {album} playing={player.track?.albumId === album.id} onopen={() => void openAlbum(album.id)} />
+        {#each artistAlbums(artist) as album (album.id)}
+          <AlbumCard
+            {library}
+            {album}
+            art={albumArt(album)}
+            starred={Boolean(album.starred)}
+            onopen={() => void library.openAlbum(album.id)}
+            onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
+            onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
+            onstar={() => void library.toggleStar("album", album.id)}
+            ondownload={() => void library.openAlbum(album.id).then((full) => full && keepAlbum(full))}
+          />
         {/each}
       </div>
-      {#if library.loadingAlbums}
-        <p class="ps-dim">Loading…</p>
-      {:else if !library.albumsDone}
-        <button type="button" class="ps-more" onclick={() => void library.loadAlbums()}>Show more</button>
-      {:else if library.albums.length === 0 && !library.error}
-        <p class="ps-dim">This server has no albums yet.</p>
-      {/if}
-    {:else if tab === "artists"}
-      <div class="ps-rows">
-        {#each library.artists as artist (artist.id)}
-          <button type="button" class="ps-row" onclick={() => void library.openArtist(artist.id)}>
-            <span>{artist.name}</span>
-            <span class="ps-dim">{artist.albumCount ?? ""}</span>
+    {:else if library.playlist}
+      {@const playlist = library.playlist}
+      <div class="hero">
+        <div class="hart"><Cover {library} coverArt={playlist.entry?.[0]?.coverArt} label={playlist.name} /></div>
+        <div class="hmeta">
+          <div class="kicker">Playlist</div>
+          <h3>{playlist.name}</h3>
+          <div class="hsub">{playlist.entry?.length ?? playlist.songCount ?? 0} songs</div>
+          <div class="hacts">
+            <button type="button" class="runplay" onclick={() => play(playlist.entry ?? [], 0)}>{@html SVG.play(14)} Play</button>
+            {#if keep.ready}<button
+              type="button"
+              class="ghost"
+              disabled={!playlist.entry?.length || keepingAny(playlist.entry) || allKept(playlist.entry)}
+              onclick={() => keepSongs(playlist.entry ?? [])}>{keepLabel(playlist.entry)}</button>{/if}
+          </div>
+          <div class="hedit">
+            {#if renaming}
+              <form class="hrename" onsubmit={saveRename}>
+                <input
+                  type="text"
+                  bind:value={renameTo}
+                  aria-label="Playlist name"
+                  autocomplete="off"
+                  autocorrect="off"
+                  enterkeyhint="done"
+                />
+                <button type="submit" disabled={!renameTo.trim()}>Save</button>
+                <button type="button" onclick={() => (renaming = false)}>Cancel</button>
+              </form>
+            {:else}
+              <button type="button" class="ghost" onclick={startRename}>Rename</button>
+            {/if}
+            <button
+              type="button"
+              class="ghost"
+              disabled={!player.track}
+              title={player.track ? `Add ${player.track.title}` : "Nothing is playing"}
+              onclick={() => void addPlaying()}>Add the playing song</button>
+          </div>
+        </div>
+      </div>
+      <div class="detaillist tracklist">
+        <SongTable
+          songs={playlist.entry ?? []}
+          covers={library.covers}
+          currentId={player.track?.id ?? null}
+          playing={player.playing}
+          {sort}
+          {dir}
+          starred={library.starredIds}
+          offline={keepView}
+          onsort={setSort}
+          onplay={(index) => play(sortSongs(playlist.entry ?? [], sort, dir), index)}
+          onqueue={(index) => {const song = sortSongs(playlist.entry ?? [], sort, dir)[index]; if (song) queue(song);}}
+          onstar={(song) => void library.toggleStar("song", song.id)}
+          ondownload={(song) => download(song)}
+          onremove={(index) => {
+            const song = sortSongs(playlist.entry ?? [], sort, dir)[index];
+            if (song) void removeSong(song);
+          }}
+        />
+      </div>
+    {/if}
+  {:else if tab === "albums"}
+    {#if layout === "list"}
+      <div class="songtable">
+        {#each orderedAlbums as album (album.id)}
+          <button type="button" class="songrow albumrow" onclick={() => void library.openAlbum(album.id)}>
+            <div class="idx"></div>
+            <div class="thumb">
+              {#if albumArt(album)}<img src={albumArt(album)} alt="" loading="lazy" />{/if}
+            </div>
+            <div class="st"><span class="sttext"><b>{album.name}</b></span></div>
+            <div class="sartist">{album.artist ?? ""}</div>
+            <div class="salbum">{album.songCount ?? ""} songs</div>
+            <div class="votes"></div>
+            <div class="sdur">{album.year ?? ""}</div>
+            <span class="send"></span>
           </button>
         {/each}
       </div>
-      {#if library.loadingArtists}
-        <p class="ps-dim">Loading…</p>
-      {:else if library.artists.length === 0 && !library.error}
-        <p class="ps-dim">This server has no artists yet.</p>
-      {/if}
-    {:else if tab === "playlists"}
-      <form class="ps-new" onsubmit={makePlaylist}>
-        <input
-          type="text"
-          bind:value={newName}
-          placeholder="New playlist"
-          aria-label="New playlist name"
-          autocomplete="off"
-          autocorrect="off"
-          enterkeyhint="done"
-        />
-        <button type="submit" disabled={!newName.trim()}>Create</button>
-      </form>
-      <div class="ps-rows">
-        {#each library.playlists as playlist (playlist.id)}
-          <button type="button" class="ps-row" onclick={() => void library.openPlaylist(playlist.id)}>
-            <span>{playlist.name}</span>
-            <span class="ps-dim">{playlist.songCount ?? 0}</span>
+    {:else}
+      <div class={layout === "grid" ? "covergrid" : "songgrid"} data-style={gridStyle}>
+        {#each orderedAlbums as album (album.id)}
+          {#if layout === "grid"}
+            <button
+              type="button"
+              class="covercell"
+              data-id={album.id}
+              title={album.name}
+              aria-label={`${album.name} — open`}
+              onclick={() => void library.openAlbum(album.id)}
+            >
+              {#if albumArt(album)}<img class="coverart" src={albumArt(album)} alt="" loading="lazy" />{/if}
+              <span class="covername"><b>{album.name}</b></span>
+            </button>
+          {:else}
+            <AlbumCard
+              {library}
+              {album}
+              art={albumArt(album)}
+              starred={Boolean(album.starred)}
+              onopen={() => void library.openAlbum(album.id)}
+              onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
+              onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
+              onstar={() => void library.toggleStar("album", album.id)}
+              ondownload={() => void library.openAlbum(album.id).then((full) => full && keepAlbum(full))}
+            />
+          {/if}
+        {/each}
+      </div>
+    {/if}
+    {#if library.loadingAlbums}
+      <p class="hint">Loading…</p>
+    {:else if !library.albumsDone}
+      <button type="button" class="chip small" onclick={() => void library.loadAlbums()}>Show more</button>
+    {/if}
+  {:else if tab === "songs" || tab === "favorites" || (searching && query)}
+    <div class="detaillist tracklist">
+      <SongTable
+        songs={shown}
+        covers={library.covers}
+        currentId={player.track?.id ?? null}
+        playing={player.playing}
+        {sort}
+        {dir}
+        starred={library.starredIds}
+        offline={keepView}
+        empty={searching ? "No songs match that." : tab === "favorites" ? "Nothing is starred on this server yet." : "No songs here."}
+        onsort={setSort}
+        onplay={(index) => play(sortSongs(shown, sort, dir), index)}
+        onqueue={(index) => {const song = sortSongs(shown, sort, dir)[index]; if (song) queue(song);}}
+        onstar={(song) => void library.toggleStar("song", song.id)}
+        ondownload={(song) => download(song)}
+      />
+    </div>
+    {#if searching && library.results.albums.length}
+      <h3 class="kicker">Albums</h3>
+      <div class="songgrid">
+        {#each library.results.albums as album (album.id)}
+          <AlbumCard
+            {library}
+            {album}
+            art={albumArt(album)}
+            onopen={() => void library.openAlbum(album.id)}
+            onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
+            onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
+            onstar={() => void library.toggleStar("album", album.id)}
+            ondownload={() => void library.openAlbum(album.id).then((full) => full && keepAlbum(full))}
+          />
+        {/each}
+      </div>
+    {/if}
+    {#if searching && library.results.artists.length}
+      <h3 class="kicker">Artists</h3>
+      <div class="songgrid">
+        {#each library.results.artists as artist (artist.id)}
+          <button type="button" class="songcard acard" onclick={() => void library.openArtist(artist.id)}>
+            <div class="thumb"><Cover {library} coverArt={artist.coverArt} label={artist.name} /></div>
+            <div class="st"><span class="sttext"><b>{artist.name}</b></span></div>
+            <div class="sartist">{artist.albumCount ?? artist.album?.length ?? 0} albums</div>
           </button>
         {/each}
       </div>
-      {#if library.loadingPlaylists}
-        <p class="ps-dim">Loading…</p>
-      {:else if library.playlists.length === 0 && !library.error}
-        <p class="ps-dim">This server has no playlists yet.</p>
-      {/if}
-    {:else if tab === "favorites"}
-      {#if library.starred.songs.length}
-        <TrackList
-          songs={library.starred.songs}
-          currentId={player.track?.id ?? null}
-          playing={player.playing}
-          onplay={(index) => playList(library.starred.songs, index)}
-          onkeep={(index) => keepOne(library.starred.songs[index])}
-          {keepState}
-        />
-      {/if}
-      {#if library.starred.albums.length}
-        <h3 class="ps-h3">Albums</h3>
-        <div class="songgrid">
-          {#each library.starred.albums as album (album.id)}
-            <AlbumCard {library} {album} playing={player.track?.albumId === album.id} onopen={() => void openAlbum(album.id)} />
-          {/each}
-        </div>
-      {/if}
-      {#if library.starred.artists.length}
-        <h3 class="ps-h3">Artists</h3>
-        <div class="ps-rows">
-          {#each library.starred.artists as artist (artist.id)}
-            <button type="button" class="ps-row" onclick={() => void library.openArtist(artist.id)}>
-              <span>{artist.name}</span>
-              <span class="ps-dim">{artist.albumCount ?? ""}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-      {#if !library.starred.songs.length && !library.starred.albums.length && !library.starred.artists.length && !library.error}
-        <p class="ps-dim">Nothing is starred on this server yet.</p>
-      {/if}
-    {:else if tab === "search"}
-      {#if library.lastQuery && (library.results.artists.length || library.results.albums.length || library.results.songs.length)}
-        <h3 class="ps-h3">Results for <span class="ps-term">{library.lastQuery}</span></h3>
-      {/if}
-      {#if library.results.artists.length}
-        <h3 class="ps-h3">Artists</h3>
-        <div class="ps-rows">
-          {#each library.results.artists as artist (artist.id)}
-            <button type="button" class="ps-row" onclick={() => void library.openArtist(artist.id)}>
-              <span>{artist.name}</span>
-              <span class="ps-dim">{artist.albumCount ?? ""}</span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-      {#if library.results.albums.length}
-        <h3 class="ps-h3">Albums</h3>
-        <div class="songgrid">
-          {#each library.results.albums as album (album.id)}
-            <AlbumCard {library} {album} playing={player.track?.albumId === album.id} onopen={() => void openAlbum(album.id)} />
-          {/each}
-        </div>
-      {/if}
-      {#if library.results.songs.length}
-        <h3 class="ps-h3">Songs</h3>
-        <TrackList
-          songs={library.results.songs}
-          currentId={player.track?.id ?? null}
-          playing={player.playing}
-          onplay={(index) => playList(library.results.songs, index)}
-          onkeep={(index) => keepOne(library.results.songs[index])}
-          {keepState}
-        />
-      {/if}
-      {#if !library.results.artists.length && !library.results.albums.length && !library.results.songs.length && !library.error}
-        <p class="ps-dim">
-          {library.lastQuery ? `No results for “${library.lastQuery}”.` : "No results."}
+    {/if}
+  {:else if tab === "artists"}
+    <div class="songgrid">
+      {#each library.artists as artist (artist.id)}
+        <button type="button" class="songcard acard" onclick={() => void library.openArtist(artist.id)}>
+          <div class="thumb"><Cover {library} coverArt={artist.coverArt} label={artist.name} /></div>
+          <div class="st"><span class="sttext"><b>{artist.name}</b></span></div>
+          <div class="sartist">{artist.albumCount ?? artist.album?.length ?? 0} albums</div>
+        </button>
+      {/each}
+    </div>
+  {:else if tab === "playlists"}
+    <form class="newlist" onsubmit={makePlaylist}>
+      <input
+        type="text"
+        bind:value={newName}
+        placeholder="New playlist"
+        aria-label="New playlist name"
+        autocomplete="off"
+        autocorrect="off"
+        enterkeyhint="done"
+      />
+      <button type="submit" class="chip small" disabled={!newName.trim()}>Create</button>
+    </form>
+    <div class="songtable">
+      {#each library.playlists as playlist (playlist.id)}
+        <button type="button" class="songrow albumrow" onclick={() => void library.openPlaylist(playlist.id)}>
+          <div class="idx"></div>
+          <div class="thumb"></div>
+          <div class="st"><span class="sttext"><b>{playlist.name}</b></span></div>
+          <div class="sartist">Playlist</div>
+          <div class="salbum">{playlist.songCount ?? 0} songs</div>
+          <div class="votes"></div>
+          <div class="sdur"></div>
+          <span class="send"></span>
+        </button>
+      {/each}
+    </div>
+  {:else if tab === "kept"}
+    {#if keep.error}
+      <!-- A shell without the keep commands says so, rather than drawing an empty folder that
+           looks like a person kept nothing. -->
+      <p class="hint">{keep.error}</p>
+    {:else if keep.rows.length}
+      <div class="kepthead">
+        <p class="hint">
+          {keep.rows.length} song{keep.rows.length === 1 ? "" : "s"} · {size(keep.bytes)} on this device
         </p>
-      {/if}
-    {:else if tab === "kept"}
-      {#if keep.error}
-        <!-- A shell without the keep commands says so, rather than drawing an empty folder that
-             looks like a person kept nothing. -->
-        <p class="ps-dim">{keep.error}</p>
-      {:else if keep.rows.length}
-        <div class="ps-kept-head">
-          <p class="ps-dim">
-            {keep.rows.length} song{keep.rows.length === 1 ? "" : "s"} · {size(keep.bytes)} on this device
-          </p>
-          <button type="button" class="ps-more" onclick={() => void keep.clear()}>Remove all</button>
-        </div>
-        <TrackList
+        <button type="button" class="chip small" onclick={() => void keep.clear()}>Remove all</button>
+      </div>
+      <div class="detaillist tracklist">
+        <SongTable
           songs={keep.rows}
           currentId={player.track?.id ?? null}
           playing={player.playing}
-          onplay={(index) => playList(keep.rows, index)}
-          onqueue={(index) => {
-            const song = keep.rows[index];
-            if (song) player.enqueue([song], { next: true });
-          }}
+          {sort}
+          {dir}
+          canStar={false}
+          empty="No songs are kept on this device."
+          onsort={setSort}
+          onplay={(index) => play(sortSongs(keep.rows, sort, dir), index)}
+          onqueue={(index) => {const song = sortSongs(keep.rows, sort, dir)[index]; if (song) queue(song);}}
+          onstar={() => {}}
+          ondownload={(song) => void keep.forget(song.id)}
           onremove={(index) => {
-            const id = keep.rows[index]?.id;
-            if (id) void keep.forget(id);
+            const song = sortSongs(keep.rows, sort, dir)[index];
+            if (song) void keep.forget(song.id);
           }}
         />
-      {:else}
-        <p class="ps-dim">
-          No songs are kept on this device yet. Open an album or a playlist and choose
-          “Keep for offline”.
-        </p>
-      {/if}
+      </div>
+    {:else}
+      <p class="hint">
+        No songs are kept on this device yet. Open an album or a playlist and choose
+        “Keep for offline”.
+      </p>
     {/if}
-  </main>
-</div>
+  {/if}
+  </div>
+
+  <!-- The host's floating pair. Each button appears only where there is somewhere to go, so an
+       empty pair never floats over the wall. -->
+  {#if canGoBack || canGoForward}
+    <div id="floatingnav" class="floatingnav">
+      <button type="button" id="navback" title="Back" aria-label="Back" onclick={() => void goTo(nav.at - 1)}>‹</button>
+      <button type="button" id="navfwd" title="Forward" aria-label="Forward" onclick={() => void goTo(nav.at + 1)}>›</button>
+    </div>
+  {/if}
+</section>
 
 <style>
-  /* The player's own chrome. Tokens come from the host's `tokens.css`, so it is the same
-     palette, the same radii and the same type; only the arrangement is this shell's. */
+  /* The host draws the library; this shell only has to not get in its way. The one thing the
+     host's page gives itself and a component root does not is a page column, so that is here. */
+  /* No bottom padding here: the host's own `body:has(#player.on)` rule reserves the bar's
+     height, and a second reserve under it left 300 px of empty page below the last card. */
   .player-shell {
-    min-height: 100vh;
-    padding: 0 16px 140px;
+    width: 100%;
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 8px 14px 0;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 10px;
   }
 
-  .ps-nav {
-    position: sticky;
-    top: 0;
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    flex-wrap: wrap;
-    padding: 12px 0;
-    background: linear-gradient(180deg, var(--bg) 70%, transparent);
-    backdrop-filter: blur(10px);
-  }
-
-  .ps-brand {
-    font-weight: 700;
-    letter-spacing: -0.02em;
-  }
-
-  .ps-brand span {
+  .kept-note {
     color: var(--accent);
   }
 
-  .ps-tabs {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-
-  .ps-tabs button {
-    border: 1px solid var(--line);
-    background: var(--panel);
-    color: var(--text);
-    border-radius: 999px;
-    padding: 7px 14px;
-    font-size: 13px;
+  .albumrow {
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
     cursor: pointer;
   }
 
-  .ps-tabs button.on {
-    border-color: var(--accent);
-    color: var(--accent);
+  .albumrow:hover {
+    background: var(--panel);
   }
 
-  .ps-search {
-    margin-left: auto;
+  .covercell img.coverart {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+    display: block;
   }
 
-  .ps-search input {
-    width: 200px;
-    max-width: 45vw;
+  /* `.hero .hart` is the host's own 208 px / 132 px (player.css): an override here was making
+     the detail cover smaller than the host's at both widths. */
+  .hart.round {
+    border-radius: 50%;
+    overflow: hidden;
+  }
+
+  /* The playlist's own writes, under its Play and Keep row: rename and "add the playing song". */
+  .hedit,
+  .hrename,
+  .newlist,
+  .kepthead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .hedit {
+    margin-top: 8px;
+  }
+
+  .newlist {
+    margin-bottom: 10px;
+  }
+
+  .newlist input,
+  .hrename input {
+    min-width: 0;
+    flex: 1 1 12rem;
     padding: 8px 12px;
     border-radius: 999px;
     border: 1px solid var(--line);
     background: var(--panel);
     color: var(--text);
+    font: inherit;
+    font-size: 14px;
   }
 
-  .ps-server {
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    border: 1px solid var(--line);
-    background: none;
-    color: var(--dim);
-    border-radius: 999px;
-    padding: 7px 12px;
-    font-size: 12px;
-    cursor: pointer;
-  }
-
-  /* The second tap is the one that signs out, so it has to look different from the first. */
-  .ps-server.confirming {
-    border-color: var(--danger, #ff7a7a);
-    color: var(--danger, #ff7a7a);
-    max-width: none;
-  }
-
-  .ps-main {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    /* `main` in the host's layout is a block: `max-width:1000px; margin:0 auto` centres it and it
-       still fills the page. Here it is a flex item, and auto cross-axis margins cancel the
-       stretch — so it shrink-to-fits. With `repeat(4, minmax(0,1fr))` album columns that inner
-       min-content is 0, and every card collapsed to a sliver. The width is this shell's job. */
-    width: 100%;
-    min-width: 0;
-  }
-
-  .ps-dim {
-    color: var(--dim);
-    font-size: 13px;
-  }
-
-  .ps-error {
-    color: var(--danger, #ff7a7a);
-    font-size: 13px;
-  }
-
-  .ps-more {
-    align-self: center;
-    border: 1px solid var(--line);
-    background: var(--panel);
-    color: var(--text);
-    border-radius: 999px;
-    padding: 9px 20px;
-    cursor: pointer;
-  }
-
-  .ps-back {
-    align-self: flex-start;
-    border: 0;
-    background: none;
-    color: var(--dim);
-    cursor: pointer;
-    padding: 4px 0;
-  }
-
-  .ps-detail {
-    display: flex;
-    gap: 20px;
-    align-items: flex-end;
-  }
-
-  .ps-detail-art {
-    width: 180px;
-    flex: 0 0 auto;
-  }
-
-  .ps-detail-meta h2 {
-    margin: 0 0 6px;
-    font-size: 24px;
-  }
-
-  .ps-detail-meta p {
-    margin: 0 0 4px;
-  }
-
-  .ps-play {
-    margin-top: 10px;
-    border: 0;
-    background: var(--accent);
-    color: #08110d;
-    font-weight: 700;
-    border-radius: 999px;
-    padding: 9px 20px;
-    cursor: pointer;
-  }
-
-  /* An album with nothing in it has a Play button that would do nothing, so it says so by
-     looking inert rather than by promising a queue. */
-  .ps-play:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  /* Play and Keep sit side by side under the album's title: one starts the music, the other makes
-     it work with no signal. Keep wraps below Play before either shrinks. */
-  .ps-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 10px;
-  }
-
-  .ps-actions .ps-play {
-    margin-top: 0;
-  }
-
-  .ps-keep {
-    border: 1px solid var(--line);
-    background: var(--panel);
-    color: var(--text);
-    border-radius: 999px;
-    padding: 9px 18px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .ps-keep:hover:not(:disabled) {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .ps-keep:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  /* What this device holds, and the one control that empties it. */
-  .ps-kept-head {
-    display: flex;
-    align-items: center;
+  .kepthead {
     justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  /* Making a playlist is one row: the field takes the width, the button keeps its own, so a long
-     name never pushes Create off the edge. The field is 16px because anything smaller makes a
-     phone zoom the page the moment it is focused. */
-  .ps-new {
-    display: flex;
-    gap: 8px;
-  }
-
-  .ps-new input,
-  .ps-rename input {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: 16px;
-    padding: 9px 12px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--panel);
-    color: var(--text);
-  }
-
-  .ps-new button,
-  .ps-rename button,
-  .ps-edit > button {
-    flex: 0 0 auto;
-    border: 1px solid var(--line);
-    background: var(--panel);
-    color: var(--text);
-    border-radius: 999px;
-    padding: 9px 16px;
-    cursor: pointer;
-  }
-
-  .ps-new button:disabled,
-  .ps-rename button:disabled,
-  .ps-edit > button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  /* The playlist's own two controls, under Play: they edit the list on this screen, so they sit
-     below it rather than in the header with the destination tabs. */
-  .ps-edit {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
-  }
-
-  .ps-rename {
-    display: flex;
-    flex: 1 1 100%;
-    gap: 8px;
-  }
-
-  .ps-rows {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .ps-row {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    background: none;
-    color: var(--text);
-    padding: 12px 4px;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .ps-row:hover {
-    background: var(--panel);
-  }
-
-  /* The host's base sheet sets `white-space: nowrap` on every button, which is right for a chip
-     and wrong for a row whose label is whatever the server called the artist: a long name ran
-     past the card and pushed the album count off the edge. The name truncates and keeps its
-     column; the count keeps its own. */
-  .ps-row > span:first-child {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .ps-row > span:last-child {
-    flex: 0 0 auto;
-  }
-
-  .ps-h3 {
-    margin: 8px 0 0;
-    font-size: 13px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--dim);
-  }
-
-  /* The term is what somebody typed, not a section label: it keeps its own case. */
-  .ps-h3 .ps-term {
-    text-transform: none;
-    letter-spacing: 0;
-    color: var(--text);
-  }
-
-  /* The host sizes this grid from its density control (`--song-cols`: 2 on a phone, 4 on a
-     desktop). The player has no such control, so it takes the same defaults — without them the
-     grid falls back to 4 columns at any width, which at 390 px leaves each title as "N…". */
-  .ps-main .songgrid {
-    --song-cols: 2;
-  }
-
-  @media (min-width: 761px) {
-    .ps-main .songgrid {
-      --song-cols: 4;
-    }
+    margin-bottom: 8px;
   }
 
   @media (max-width: 700px) {
-    /* Five destinations at the desktop chip size wrapped onto a second row, which put two bands of
-       chips above the fold on a phone. Tighter chips keep them on one row at 390 and 440; at 320
-       they still wrap, which is the honest outcome there. */
-    .ps-tabs {
-      gap: 4px;
+    .player-shell {
+      padding: 6px 10px 0;
     }
+  }
 
-    .ps-tabs button {
-      padding: 6px 10px;
-      font-size: 12px;
-    }
-
-    .ps-detail {
-      flex-direction: column;
-      align-items: flex-start;
-    }
-
-    .ps-detail-art {
-      width: 140px;
-    }
-
-    .ps-search {
-      margin-left: 0;
-      order: 5;
-      width: 100%;
-    }
-
-    .ps-search input {
-      width: 100%;
-      max-width: none;
+  /* The host reserves 112px for the bar plus the nav band, but on a desk the bar floats 16px
+     above the page edge, so its top edge is 128px up and the last row lost its foot behind it.
+     On a phone the nav band already covers that offset. */
+  @media (min-width: 761px) {
+    .player-shell {
+      padding-bottom: 16px;
     }
   }
 </style>

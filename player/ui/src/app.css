@@ -6,6 +6,222 @@
  * `web/index.html` — deleting the host page leaves this build untouched.
  *
  * The one rule that follows from this: a visual change belongs in `web/styles/`, never here.
+ *
+ * Order is load-bearing. CSS drops any `@import` that follows a rule, and a framework import
+ * (`@import "tailwindcss"`) expands into rules of its own — which is why the host stylesheet
+ * vanished from the build and the player rendered with no design at all. The host entry point
+ * goes first; Tailwind follows it.
  */
 
-@import "../../../web/styles/app.css";
+@import 'tailwindcss';
+
+/* motion-core:tokens:start */
+@variant dark (&:where(.dark, .dark *));
+
+:root {
+	--base-hue: 265;
+
+	--radius-base: 0.275rem;
+
+	--background-inset: oklch(0.9764 0.0013 var(--base-hue));
+	--background: oklch(1 0 0);
+	--background-muted: oklch(0.956 0.002 var(--base-hue));
+	--fixed-light: oklch(1 0 0);
+	--fixed-dark: oklch(0.183 0.006 var(--base-hue));
+	--foreground: oklch(0.1881 0.006 var(--base-hue));
+	--foreground-muted: oklch(0.5493 0.0081 var(--base-hue));
+	--accent: oklch(0.6996 0.201959 44.4414);
+	--accent-secondary: oklch(0.5096 0.151959 44.4414);
+	--border: oklch(0.4224 0.0013 var(--base-hue) / 0.1);
+
+	--shadow-xs: 0px 1px 1px -0.5px rgba(0, 0, 0, 0.06);
+	--shadow-sm:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06);
+	--shadow-md:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06), 0px 6px 6px -3px rgba(0, 0, 0, 0.06);
+	--shadow-lg:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06),
+		0px 6px 6px -3px rgba(0, 0, 0, 0.06), 0px 12px 12px -6px rgba(0, 0, 0, 0.06);
+	--shadow-xl:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06),
+		0px 6px 6px -3px rgba(0, 0, 0, 0.06),
+		0px 12px 12px -6px rgba(0, 0, 0, 0.06),
+		0px 24px 24px -12px rgba(0, 0, 0, 0.06);
+	--shadow-2xl:
+		0px 1px 1px -0.5px rgba(0, 0, 0, 0.06),
+		0px 3px 3px -1.5px rgba(0, 0, 0, 0.06),
+		0px 6px 6px -3px rgba(0, 0, 0, 0.06),
+		0px 12px 12px -6px rgba(0, 0, 0, 0.06),
+		0px 24px 24px -12px rgba(0, 0, 0, 0.06),
+		0px 48px 48px -24px rgba(0, 0, 0, 0.06);
+}
+
+.dark {
+	--background-inset: oklch(0.2099 0.0039 var(--base-hue));
+	--background: oklch(0.2574 0.0056 var(--base-hue));
+	--background-muted: oklch(0.283 0.0091 var(--base-hue));
+	--foreground: oklch(0.9674 0.0013 var(--base-hue));
+	--foreground-muted: oklch(0.669 0.0107 var(--base-hue));
+	--accent: oklch(0.6996 0.181959 44.4414);
+	--accent-secondary: oklch(0.5096 0.131959 44.4414);
+	--border: oklch(0.999 0.013 var(--base-hue) / 0.05);
+}
+
+@theme {
+	--color-fixed-light: var(--fixed-light);
+	--color-fixed-dark: var(--fixed-dark);
+	--color-background-inset: var(--background-inset);
+	--color-background: var(--background);
+	--color-background-muted: var(--background-muted);
+	--color-foreground: var(--foreground);
+	--color-foreground-muted: var(--foreground-muted);
+	--color-accent: var(--accent);
+	--color-accent-secondary: var(--accent-secondary);
+	--color-border: var(--border);
+
+	--radius-xs: calc(var(--radius-base) * 1);
+	--radius-sm: calc(var(--radius-base) * 2);
+	--radius-md: calc(var(--radius-base) * 3);
+	--radius-lg: calc(var(--radius-base) * 4);
+	--radius-xl: calc(var(--radius-base) * 6);
+	--radius-2xl: calc(var(--radius-base) * 8);
+	--radius-3xl: calc(var(--radius-base) * 12);
+	--radius-4xl: calc(var(--radius-base) * 16);
+	--radius-full: 9999px;
+
+	--shadow-xs: var(--shadow-xs);
+	--shadow-sm: var(--shadow-sm);
+	--shadow-md: var(--shadow-md);
+	--shadow-lg: var(--shadow-lg);
+	--shadow-xl: var(--shadow-xl);
+	--shadow-2xl: var(--shadow-2xl);
+}
+/* motion-core:tokens:end */
+/* ---- this device's theme ---------------------------------------------------------------
+   Lifted from the reader (`hardlyread/src/app.css`): the same light / dark / OLED-black
+   palettes, and the same glass recipe — a thinned surface, a 26 px blur, a sheen and an inner
+   light line. The names are mapped onto this app's tokens (`--bg`, `--panel`, `--panel2`,
+   `--line`, `--text`, `--dim`) so the host's own stylesheet does the repainting and no
+   component knows a theme exists. `data-theme` / `data-glass` are written by
+   `lib/app/appearance.svelte.ts`; nothing else sets them. */
+
+:root[data-theme="light"] {
+  --bg: #fdfdfd;
+  --panel: #f4f4f5;
+  --panel2: #ececf0;
+  --line: #d2d2d8;
+  --text: #0a0a0b;
+  --dim: #55555e;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0c0c0e;
+  --panel: #131316;
+  --panel2: #1b1b21;
+  --line: #3a3a44;
+  --text: #f4f4f7;
+  --dim: #9b9ba6;
+  color-scheme: dark;
+}
+
+/* OLED: true black behind everything, which is what an OLED phone wants at night. */
+:root[data-theme="oled"] {
+  --bg: #000;
+  --panel: #000;
+  --panel2: #0b0b0e;
+  --line: #34343e;
+  --text: #f4f4f7;
+  --dim: #9b9ba6;
+  color-scheme: dark;
+}
+
+:root[data-glass="on"] {
+  --glass-fill: color-mix(in srgb, var(--panel) 62%, transparent);
+  --glass-blur: blur(26px) saturate(190%) brightness(1.04);
+  --glass-edge: color-mix(in srgb, var(--line) 58%, transparent);
+  --glass-sheen: linear-gradient(180deg, #ffffff13, #fff0 44%);
+  --glass-lit: inset 0 1px 0 #ffffff1f, inset 0 -1px 0 #00000029;
+  --glass-shadow: 0 10px 22px -18px #0009;
+}
+
+:root[data-theme="light"][data-glass="on"] {
+  --glass-sheen: linear-gradient(180deg, #ffffff8c, #ffffff1a 44%);
+  --glass-lit: inset 0 1px 0 #ffffffe6, inset 0 -1px 0 #00000012;
+  --glass-shadow: 0 10px 22px -20px #00000059;
+  --glass-fill: color-mix(in srgb, var(--panel) 72%, transparent);
+}
+
+:root[data-glass="on"] .libtop,
+:root[data-glass="on"] nav.seg,
+:root[data-glass="on"] .sheet,
+:root[data-glass="on"] #player.on {
+  background-color: var(--glass-fill);
+  background-image: var(--glass-sheen);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-lit), var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  :root[data-glass="on"] .libtop,
+  :root[data-glass="on"] nav.seg,
+  :root[data-glass="on"] .sheet {
+    background-color: var(--panel);
+  }
+}
+
+/* ---- art behind the page --------------------------------------------------------------
+   The fullscreen player's own treatment, not a copy of the picture: a blurred wash of the
+   cover, a brighter screened second pass masked to two corner blooms, and the plain surface
+   still on top. `--page-art` is written by the shell when an album, artist or playlist is open
+   and removed when it closes; `data-bgart` is the setting. A list view has no art, so the
+   fallback is `none` and the page looks exactly as it did. */
+
+:root[data-bgart="on"] body {
+  background: transparent;
+}
+
+:root[data-bgart="on"] body::before,
+:root[data-bgart="on"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--page-art, none);
+  background-size: cover;
+  background-position: center;
+  z-index: -2;
+}
+
+:root[data-bgart="on"] body::before {
+  filter: blur(54px) saturate(1.2) brightness(0.42);
+  transform: scale(1.08);
+}
+
+/* The blooms are the second pass: the same art, much brighter, screened in at two corners. */
+:root[data-bgart="on"] body::after {
+  filter: blur(78px) saturate(1.35) brightness(1.05);
+  mix-blend-mode: screen;
+  opacity: 0.24;
+  z-index: -1;
+  -webkit-mask-image: radial-gradient(58% 46% at 10% 4%, #000 0, transparent 72%),
+    radial-gradient(52% 44% at 94% 92%, #000 0, transparent 74%);
+  mask-image: radial-gradient(58% 46% at 10% 4%, #000 0, transparent 72%),
+    radial-gradient(52% 44% at 94% 92%, #000 0, transparent 74%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-bgart="on"] body::before {
+    filter: blur(30px) saturate(1.05) brightness(0.34);
+  }
+
+  :root[data-bgart="on"] body::after {
+    display: none;
+  }
+}

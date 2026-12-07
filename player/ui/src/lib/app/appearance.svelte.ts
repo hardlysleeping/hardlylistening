@@ -1,0 +1,105 @@
+/* Appearance, remembered on this device.
+ *
+ * The host paints from custom properties (`--accent`, `--bg`, `--panel` …), so a colour choice is
+ * one property on `<html>` — no second stylesheet and nothing for a component to know about. The
+ * choice belongs to the device, not the account: a phone and a desktop may want different
+ * accents, and signing out must not repaint the login screen.
+ */
+
+export type Accent = "mint" | "violet" | "amber" | "rose" | "ice";
+export type Density = "roomy" | "cozy";
+export type Theme = "system" | "light" | "dark" | "oled";
+
+export const ACCENTS: { id: Accent; name: string; value: string; ink: string }[] = [
+  { id: "mint", name: "Mint", value: "#3ddc97", ink: "#08110d" },
+  { id: "violet", name: "Violet", value: "#9b8cff", ink: "#0b0813" },
+  { id: "amber", name: "Amber", value: "#ffc35c", ink: "#161004" },
+  { id: "rose", name: "Rose", value: "#ff6f91", ink: "#17070c" },
+  { id: "ice", name: "Ice", value: "#5ec8ff", ink: "#04121b" },
+];
+
+const KEY = "hl.player.appearance.v1";
+
+interface Stored {
+  accent: Accent;
+  density: Density;
+  coverRadius: number;
+  theme: Theme;
+  glass: boolean;
+}
+
+function load(): Stored {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Stored> | null;
+    return {
+      accent: ACCENTS.some((entry) => entry.id === raw?.accent) ? (raw!.accent as Accent) : "mint",
+      density: raw?.density === "cozy" ? "cozy" : "roomy",
+      coverRadius: typeof raw?.coverRadius === "number" ? Math.min(Math.max(raw.coverRadius, 0), 22) : 12,
+      theme: (["system", "light", "dark", "oled"] as const).includes(raw?.theme as Theme) ? (raw!.theme as Theme) : "system",
+      glass: raw?.glass !== false,
+    };
+  } catch {
+    return { accent: "mint", density: "roomy", coverRadius: 12, theme: "system", glass: true };
+  }
+}
+
+export class Appearance {
+  accent = $state<Accent>("mint");
+  density = $state<Density>("roomy");
+  coverRadius = $state(12);
+  theme = $state<Theme>("system");
+  glass = $state(true);
+  /** Art behind the page: the open album's or artist's cover, washed out — off means flat. */
+  artBackground = $state(true);
+
+  constructor() {
+    const stored = load();
+    this.accent = stored.accent;
+    this.density = stored.density;
+    this.coverRadius = stored.coverRadius;
+    this.theme = stored.theme;
+    this.glass = stored.glass;
+    this.artBackground = (stored as { artBackground?: boolean }).artBackground !== false;
+  }
+
+  get accentValue(): string {
+    return ACCENTS.find((entry) => entry.id === this.accent)?.value ?? "#3ddc97";
+  }
+
+  get accentInk(): string {
+    return ACCENTS.find((entry) => entry.id === this.accent)?.ink ?? "#08110d";
+  }
+
+  /** Paint the choice. Called on every change and once on mount. */
+  apply(): void {
+    const root = document.documentElement;
+    root.style.setProperty("--accent", this.accentValue);
+    root.style.setProperty("--accent-ink", this.accentInk);
+    root.style.setProperty("--card-radius", `${this.coverRadius}px`);
+    root.dataset.density = this.density;
+    // `system` leaves the attribute off, so the host's own prefers-color-scheme pair decides.
+    if (this.theme === "system") delete root.dataset.theme;
+    else root.dataset.theme = this.theme;
+    root.dataset.glass = this.glass ? "on" : "off";
+    root.dataset.bgart = this.artBackground ? "on" : "off";
+  }
+
+  save(): void {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground }));
+    } catch {
+      /* a full or private store is not a reason to fail a colour change */
+    }
+  }
+
+  set(next: Partial<{ accent: Accent; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean }>): void {
+    if (next.accent) this.accent = next.accent;
+    if (next.density) this.density = next.density;
+    if (typeof next.coverRadius === "number") this.coverRadius = next.coverRadius;
+    if (next.theme) this.theme = next.theme;
+    if (typeof next.glass === "boolean") this.glass = next.glass;
+    if (typeof next.artBackground === "boolean") this.artBackground = next.artBackground;
+    this.apply();
+    this.save();
+  }
+}

@@ -53,6 +53,9 @@ export interface MusicServer {
   /** Rename a playlist, add one song to its end, or remove the song at a position. */
   updatePlaylist(id: Id, change: PlaylistChange): Promise<void>;
 
+  /** One page of the server's song pool — the Songs view. Standard since Subsonic 1.2. */
+  randomSongs(size?: number): Promise<Song[]>;
+
   search(query: string, options?: SearchOptions): Promise<SearchResults>;
 
   star(id: Id): Promise<void>;
@@ -214,6 +217,12 @@ export class SubsonicClient implements MusicServer {
   }
 
   /* ---- playlists ----------------------------------------------------------------------- */
+
+  async randomSongs(size = 500): Promise<Song[]> {
+    const envelope = await this.#call("getRandomSongs", { size });
+    const container = envelope["randomSongs"];
+    return isBag(container) ? toSongs(container["song"]) : [];
+  }
 
   async playlists(): Promise<Playlist[]> {
     const envelope = await this.#call("getPlaylists", {});

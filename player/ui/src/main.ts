@@ -1,4 +1,8 @@
 import { mount } from "svelte";
+// The host app's own stylesheet, as its own module: imported from here rather than from
+// `app.css` because Tailwind expands its import into rules and then drops or mis-resolves the
+// host sheet's own `@import url("./tokens.css") layer(tokens)` lines (see the note in app.css).
+import "../../../web/styles/app.css";
 import "./app.css";
 import App from "./App.svelte";
 

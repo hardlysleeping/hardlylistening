@@ -9,6 +9,9 @@
   import { Session } from "./lib/app/session.svelte";
   import { Library } from "./lib/library/store.svelte";
   import { KeepStore } from "./lib/keep/store.svelte";
+  import { Appearance } from "./lib/app/appearance.svelte";
+  import { APP_VERSION } from "./lib/app/version";
+  import { seedPreviewDetail, seedPreviewLibrary } from "./lib/app/preview-library";
   import { nativeInvoke, type Song } from "./lib/subsonic";
   import { nativeListen } from "./lib/player/native-engine";
   import { useNativeAudioIfPresent } from "./lib/player/select";
@@ -21,7 +24,8 @@
   const params = new URLSearchParams(window.location.search);
   const preview = params.get("preview");
   const isPreview =
-    preview === "compact" || preview === "fullscreen" || preview === "queue" || preview === "lyrics";
+    preview === "compact" || preview === "fullscreen" || preview === "queue" || preview === "lyrics" ||
+    preview === "library";
 
   const player = new PlayerStore();
   // Built before the session: the session binds it, because the moment a client exists is the
@@ -34,6 +38,10 @@
      store the shell lists. In a browser there is no folder and no native command, so it stays
      detached and every song streams, exactly as before. */
   const keep = new KeepStore();
+
+  /* This device's look. Applied once here, then by the settings sheet when it changes. */
+  const appearance = new Appearance();
+  appearance.apply();
 
   // A phone gets the platform's player, so playback survives the lock screen; a browser and a
   // desktop build get the WebView's. Asked once, and the answer decides — see `select.ts`.
@@ -85,6 +93,14 @@
       album: "Album",
       duration: 0,
     } satisfies Song;
+  }
+
+  if (preview === "library") {
+    // The wall needs a server to have answered; this is that answer, fixed. Seeded once here,
+    // before the first render, so the shell never draws its empty state.
+    seedPreviewLibrary(library);
+    // `&detail=album-0` opens the page that would otherwise need a server to fetch.
+    seedPreviewDetail(library, params.get("detail"), params.get("id"));
   }
 
   if (preview === "lyrics") {
@@ -218,6 +234,23 @@
     onqueue={() => (queueOpen ? closeQueue() : openQueue())}
     onlyrics={toggleLyrics}
   />
+{:else if preview === "library"}
+  <Shell
+    {library}
+    {player}
+    {keep}
+    {appearance}
+    who="You"
+    released={`v${APP_VERSION}`}
+    serverLabel="Preview"
+    onsignout={() => {}}
+  />
+  <CompactPlayer
+    {player}
+    onqueue={openQueue}
+    onopen={() => (fullscreen = true)}
+    onlyrics={toggleLyrics}
+  />
 {:else if !ready}
   <Connect {session} />
 {:else}
@@ -229,6 +262,9 @@
       {library}
       {player}
       {keep}
+      {appearance}
+      who={session.active?.username || session.active?.label || "You"}
+      released={`v${APP_VERSION}`}
       serverLabel={session.active?.label ?? "Server"}
       onsignout={() => void session.signOut()}
     />

@@ -1,3 +1,5 @@
+import tailwindcss from "@tailwindcss/vite";
+
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
@@ -7,7 +9,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 // stay a plain static build: there is no server to resolve an absolute path.
 export default defineConfig({
   base: "./",
-  plugins: [svelte()],
+  plugins: [tailwindcss(), svelte()],
   build: {
     outDir: "dist",
     emptyOutDir: true,
