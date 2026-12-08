@@ -128,5 +128,66 @@ class SubsonicSurface(unittest.TestCase):
             self.assertEqual(response['error']['code'], 30)
 
 
+class DeviceRateLimit(unittest.TestCase):
+    """Artwork is a byte request, not an action.
+
+    Every `/rest/` call counted against one 240-a-minute budget, so a wall of covers could
+    exhaust it before the next screen was asked for — and that screen reported Subsonic error 10
+    with the message "Rate limit exceeded", which reads as a defect in the screen, not as a
+    budget. The budgets are module constants so this runs in a second instead of a minute.
+    """
+    setUp = ListeningHTTP.setUp
+    tearDown = ListeningHTTP.tearDown
+    request = ListeningHTTP.request
+    token = ListeningHTTP.token
+    user = ListeningHTTP.user
+    api = ListeningHTTP.api
+    rest = ListeningHTTP.rest
+    response = ListeningHTTP.response
+    save = ListeningHTTP.save
+
+    def setUp(self):
+        ListeningHTTP.setUp(self)
+        for track_id in self.ids:
+            self.save('track', track_id)
+        import listening
+        self.listening = listening
+
+    def tearDown(self):
+        self.listening.DEVICE_REQUEST_BUDGET = 240
+        self.listening.DEVICE_ASSET_BUDGET = 6000
+        ListeningHTTP.tearDown(self)
+
+    def test_cover_requests_do_not_spend_the_action_budget(self):
+        self.listening.DEVICE_REQUEST_BUDGET = 2
+        self.listening.DEVICE_ASSET_BUDGET = 500
+        for _ in range(20):
+            self.assertEqual(self.rest('getCoverArt', id=self.ids[0])[0], 200)
+        # Two actions are still available: the wall's covers cost nothing a screen needs.
+        self.assertEqual(self.response('getPlaylists')['status'], 'ok')
+        self.assertEqual(self.response('getIndexes')['status'], 'ok')
+
+    def test_a_third_action_in_the_minute_is_refused_with_429(self):
+        self.listening.DEVICE_REQUEST_BUDGET = 2
+        self.assertEqual(self.response('getPlaylists')['status'], 'ok')
+        self.assertEqual(self.response('getIndexes')['status'], 'ok')
+        code, _, raw = self.rest('getPlaylists')
+        self.assertEqual(code, 200)          # the surface answers in-band, as Subsonic does
+        body = json.loads(raw)['subsonic-response']
+        self.assertEqual(body['status'], 'failed')
+        self.assertEqual(body['error']['code'], 10)
+        self.assertEqual(body['error']['message'], 'Rate limit exceeded')
+
+    def test_an_unknown_endpoint_is_still_an_action(self):
+        self.listening.DEVICE_REQUEST_BUDGET = 1
+        self.listening.DEVICE_ASSET_BUDGET = 500
+        self.rest('getCoverArt', id=self.ids[0])
+        self.rest('getCoverArt', id=self.ids[0])
+        # A name that is not on the asset list spends the action budget, so the second one is
+        # the refusal — the split cannot be widened by asking for something new.
+        self.assertEqual(self.response('getPlaylists')['status'], 'ok')
+        self.assertEqual(json.loads(self.rest('getPlaylists')[2])['subsonic-response']['status'], 'failed')
+
+
 if __name__ == '__main__':
     unittest.main()

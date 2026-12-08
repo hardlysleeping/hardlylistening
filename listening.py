@@ -21,6 +21,22 @@ from library import folders as library_folders
 from library import playback, saves as library_saves, service
 
 
+# How many `/rest/` requests one device may make in a minute, split by what a request is.
+#
+# Artwork and audio are bytes, not actions: a wall of covers is one request per cover, a player
+# warms the next song ahead of the press, and a seek is another request on the same stream. A
+# single library screen could therefore spend the whole action budget before a person reached
+# their playlists, and the refusal arrived as Subsonic error 10 ("Rate limit exceeded") on a
+# screen that had done nothing wrong. The cookie surface has drawn this line since it grew a
+# budget (`ASSET_BUDGET` in `security.py`, 6000 for `/artwork/` and audio); this is the same
+# line at the same numbers. Module-level so a test can lower them without waiting a minute.
+DEVICE_REQUEST_BUDGET = 240
+DEVICE_ASSET_BUDGET = 6000
+DEVICE_ASSET_ENDPOINTS = frozenset({
+    'getCoverArt', 'getAvatar', 'stream', 'download', 'streamPodcastEpisode', 'getTranscodeStream',
+})
+
+
 def schema(store, security):
     security.schema(store)
     library_saves.schema(store)
@@ -309,7 +325,10 @@ def rest(handler, store, security):
                     or not authorised):
                 raise Denied(401, 'Invalid device credentials')
             uid = device['member_id']
-            security.limit(uid, 'device-requests', 240)
+            if endpoint in DEVICE_ASSET_ENDPOINTS:
+                security.limit(uid, 'device-assets', DEVICE_ASSET_BUDGET)
+            else:
+                security.limit(uid, 'device-requests', DEVICE_REQUEST_BUDGET)
             import subsonic
             import nowplaying
             tracks = catalog(store, uid)
