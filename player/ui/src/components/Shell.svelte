@@ -279,8 +279,17 @@
     }
   }
 
+  /* "Play this album/playlist" builds a queue from what is on screen — the host's `playAlbumAt` and
+     `playPlaylist`, and the only presses it treats that way. */
   function play(songsToPlay: Song[], index: number): void {
     void player.playQueue(songsToPlay, index);
+  }
+
+  /* A row tap is not that press: the song plays and the queue is left as it was (`playSong`).
+     Four walls draw rows, so this is the one place the rule lives. */
+  function playRow(list: readonly Song[], index: number): void {
+    const song = list[index];
+    if (song) void player.playSong(song);
   }
 
   /* The header's shuffle, the host's `#btn-shuffle` (`shuffleLibrary()`). The host shuffles
@@ -851,7 +860,7 @@
           starred={library.starredIds}
           offline={keepView}
           onsort={setSort}
-          onplay={(index) => play(sortSongs(album.song ?? [], sort, dir), index)}
+          onplay={(index) => playRow(sortSongs(album.song ?? [], sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(album.song ?? [], sort, dir)[index]; if (song) queue(song);}}
           onstar={(song) => void library.toggleStar("song", song.id)}
           ondownload={(song) => download(song)}
@@ -938,7 +947,7 @@
           starred={library.starredIds}
           offline={keepView}
           onsort={setSort}
-          onplay={(index) => play(sortSongs(playlist.entry ?? [], sort, dir), index)}
+          onplay={(index) => playRow(sortSongs(playlist.entry ?? [], sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(playlist.entry ?? [], sort, dir)[index]; if (song) queue(song);}}
           onstar={(song) => void library.toggleStar("song", song.id)}
           ondownload={(song) => download(song)}
@@ -1016,7 +1025,7 @@
         offline={keepView}
         empty={searching ? "No songs match that." : tab === "favorites" ? "Nothing is starred on this server yet." : "No songs here."}
         onsort={setSort}
-        onplay={(index) => play(sortSongs(shown, sort, dir), index)}
+        onplay={(index) => playRow(sortSongs(shown, sort, dir), index)}
         onqueue={(index) => {const song = sortSongs(shown, sort, dir)[index]; if (song) queue(song);}}
         onstar={(song) => void library.toggleStar("song", song.id)}
         ondownload={(song) => download(song)}
@@ -1110,7 +1119,7 @@
           canStar={false}
           empty="No songs are kept on this device."
           onsort={setSort}
-          onplay={(index) => play(sortSongs(keep.rows, sort, dir), index)}
+          onplay={(index) => playRow(sortSongs(keep.rows, sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(keep.rows, sort, dir)[index]; if (song) queue(song);}}
           onstar={() => {}}
           ondownload={(song) => void keep.forget(song.id)}

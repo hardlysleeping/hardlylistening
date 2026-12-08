@@ -659,3 +659,43 @@ describe("ending one song and starting the next", () => {
     expect(engine.setSource).toHaveBeenLastCalledWith("http://stub/c");
   });
 });
+
+describe("a row tap", () => {
+  /* The host's rule, quoted in its own source: "Tapping one song plays that song and leaves the
+     queue exactly as it was: a song played from the library sits on top of it, it does not
+     replace it. Only play this album/playlist (`playQueue`) builds a queue." The app replaced the
+     queue with whatever wall was on screen, which is why a press looked like it queued nothing. */
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => ({ id, title: id.toUpperCase(), duration: 100 }));
+
+  it("plays a song that is already queued where it sits, and leaves the rest up next", async () => {
+    const { player, engine } = store(okServer());
+    await player.playQueue([a!, b!, c!], 0);
+
+    await player.playSong(c!);
+
+    expect(player.track?.id).toBe("c");
+    expect(player.upNext).toEqual([]);
+    expect(engine.setSource).toHaveBeenLastCalledWith("http://stub/c");
+  });
+
+  it("puts a song that is not queued on top of the queue instead of replacing it", async () => {
+    const { player } = store(okServer());
+    await player.playQueue([a!, b!], 1);
+
+    await player.playSong(d!);
+
+    expect(player.track?.id).toBe("d");
+    // The queue as it stood follows the song that was pressed, from its start.
+    expect(player.upNext.map((song) => song.id)).toEqual(["a", "b"]);
+  });
+
+  it("starts a queue that was empty, with the pressed song current", async () => {
+    const { player, engine } = store(okServer());
+
+    await player.playSong(a!);
+
+    expect(player.track?.id).toBe("a");
+    expect(engine.setSource).toHaveBeenLastCalledWith("http://stub/a");
+    expect(player.upNext).toEqual([]);
+  });
+});

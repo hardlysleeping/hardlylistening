@@ -336,6 +336,33 @@ export class PlayerStore {
     await this.#start(0);
   }
 
+  /**
+   * Play one song without rebuilding the queue.
+   *
+   * What the host's `playFromLibrary()` does with a row tap, and what this store had wrong:
+   * "Tapping one song plays that song and leaves the queue exactly as it was: a song played from
+   * the library sits on top of it, it does not replace it. Only play this album/playlist
+   * (`playQueue`) builds a queue."
+   *
+   * A song already in the order plays where it sits, so the songs after it stay up next. One
+   * that is not queued becomes the current item and the queue as it stood becomes what follows —
+   * `libIndex = -1` in the host, which is the same statement.
+   */
+  async playSong(song: Song): Promise<void> {
+    const at = this.#order.findIndex((position) => this.queue[position]?.id === song.id);
+    if (at >= 0) {
+      await this.#start(at);
+      return;
+    }
+    // Queued from the start, not from the playhead: the host restarts the queue here, and a
+    // copy that skipped everything already played would be a different queue, not this one.
+    const base = this.queue.length;
+    this.queue.push(song);
+    this.#order = [base, ...this.#order];
+    this.#pushQueue();
+    await this.#start(0);
+  }
+
   /** Add to the end without disturbing what is playing. */
   enqueue(songs: readonly Song[], options: { next?: boolean } = {}): void {
     if (!songs.length) return;
