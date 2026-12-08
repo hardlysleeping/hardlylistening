@@ -253,6 +253,14 @@
     onopen={() => (fullscreen = true)}
     onlyrics={toggleLyrics}
   />
+{:else if session.restoring}
+  <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
+       app it is about to be, so a phone never opens on a login wall it is about to leave; only a
+       session that actually failed falls through to the form below. -->
+  <div class="boot" role="status" aria-live="polite" aria-busy="true">
+    <div class="boot-brand">Hardly<span>Listening</span></div>
+    <p class="boot-note">Opening your library…</p>
+  </div>
 {:else if !ready}
   <Connect {session} />
 {:else}
@@ -299,6 +307,38 @@
 {/if}
 
 <style>
+  /* The boot screen: the same surface as the sign-in card, so a launch does not flash between
+     two backgrounds, and the same wordmark, so it reads as this app opening rather than as a
+     blank page. Nothing moves: the only thing on it is the fact that it is opening. */
+  .boot {
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 24px;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    text-align: center;
+  }
+
+  .boot-brand {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .boot-brand span {
+    color: var(--accent);
+  }
+
+  .boot-note {
+    margin: 0;
+    font-size: 13px;
+    color: var(--dim);
+  }
+
   /* The covered surface. `display: contents` is the point: the wrapper takes part in none of the
      page's boxes, so the shell and the docked bar keep the positions they had, while `inert`
      still applies to everything inside it. */

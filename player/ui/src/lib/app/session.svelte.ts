@@ -122,6 +122,16 @@ export class Session {
   vaultMode = $state<VaultMode>("memory");
   /** True when this session is running on what the device holds: no server, still usable. */
   offline = $state(false);
+  /**
+   * True while a launch is re-connecting the account that was last signed in.
+   *
+   * Without it the window has only `status`, which is `idle` at boot and `connecting` during the
+   * attempt — and the shell draws the sign-in form for anything that is not `ready`. On a phone
+   * through a tunnel that is the first thing a launch shows, every time, even when the session is
+   * about to succeed: a login wall that disappears is still the wrong first screen. The screen
+   * draws the app while this is set, and only a session that really failed lands on the form.
+   */
+  restoring = $state(false);
 
   #client: SubsonicClient | null = null;
   #vault: Vault;
@@ -298,7 +308,12 @@ export class Session {
   /** Reload the page's saved account, if there is one. Called once at boot. */
   async restore(): Promise<void> {
     if (!this.activeId) return;
-    await this.activate(this.activeId);
+    this.restoring = true;
+    try {
+      await this.activate(this.activeId);
+    } finally {
+      this.restoring = false;
+    }
   }
 
   /**

@@ -134,6 +134,55 @@ describe("a session with native networking", () => {
     expect(session.vaultMode).toBe("memory");
   });
 
+  it("keeps the sign-in form off the screen while the saved account is re-connecting", async () => {
+    /* A launch re-connecting a saved account is not a sign-in, and the shell draws its form for
+       anything that is not `ready`. That made every launch open on a login wall — through a
+       tunnel the ping alone is long enough to read it — even when the session was about to
+       succeed. `restoring` is the flag the shell reads instead. */
+    storedAccount({
+      version: 1,
+      activeId: "acc-1",
+      accounts: [
+        {
+          id: "acc-1",
+          server: "https://music.example.com",
+          username: "alex",
+          label: "music.example.com",
+          form: "token",
+          added: "2026-11-01T00:00:00.000Z",
+        },
+      ],
+    });
+
+    let release!: () => void;
+    const answered = new Promise<void>((resolve) => (release = resolve));
+    const { invoke } = fakeInvoke(() => OK);
+    const slow: InvokeLike = async (command, args) => {
+      if (command === "subsonic_request") await answered;
+      return invoke(command, args);
+    };
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke: slow,
+    });
+
+    const boot = session.restore();
+
+    // Mid-boot: the shell draws the app, never the form.
+    expect(session.restoring).toBe(true);
+    expect(session.status).toBe("connecting");
+
+    release();
+    await boot;
+
+    expect(session.restoring).toBe(false);
+    expect(session.status).toBe("ready");
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+    };
+  });
+
   it("binds the account and never reads the secret back", async () => {
     const store = fakeVault();
     const { invoke, calls } = fakeInvoke(() => OK);
