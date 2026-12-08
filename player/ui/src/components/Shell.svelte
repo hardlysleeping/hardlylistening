@@ -33,15 +33,19 @@
     player: PlayerStore;
     keep: KeepStore;
     onsignout: () => void;
+    /** What this device should be called. Local only; see `AccountRecord.name`. */
+    onrename: (name: string) => void;
     serverLabel: string;
     appearance: Appearance;
     who: string;
+    /** The saved display name exactly, or empty; the settings field edits this. */
+    name: string;
     released: string;
     /** No server this launch: the library on screen is what this device remembers. */
     offline?: boolean;
   }
 
-  let { library, player, keep, onsignout, serverLabel, appearance, who, released, offline = false }: Props = $props();
+  let { library, player, keep, onsignout, onrename, serverLabel, appearance, who, name, released, offline = false }: Props = $props();
 
   let settingsOpen = $state(false);
 
@@ -301,8 +305,29 @@
     return out;
   }
 
+  /* The host answers a queue press with a toast (`queueSong()` in `web/index.html`: "Playing
+     next" / "Added to queue"), and that is the whole visible result of the press. Without it the
+     `+` looked broken: the row does not change, the bar does not change, and the only way to
+     confirm would be to open the queue. `#toast` is the host sheet's own element and CSS. */
+  let notice = $state("");
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function say(message: string): void {
+    notice = message;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(() => {
+      notice = "";
+      noticeTimer = null;
+    }, 2600);
+  }
+
+  $effect(() => () => {
+    if (noticeTimer) clearTimeout(noticeTimer);
+  });
+
   function queue(song: Song): void {
     player.enqueue([song], { next: true });
+    say("Playing next");
   }
 
   function download(song: Song): void {
@@ -607,11 +632,15 @@
     {appearance}
     open={settingsOpen}
     {who}
+    {name}
     {serverLabel}
     {released}
     onclose={() => (settingsOpen = false)}
     onsignout={onsignout}
+    {onrename}
   />
+
+  <div id="toast" class:on={!!notice} role="status" aria-live="polite">{notice}</div>
 
   {#if offline}
     <p class="hint" role="status">No connection. Showing what this device has — kept songs still play.</p>

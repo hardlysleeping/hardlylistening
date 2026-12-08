@@ -355,3 +355,64 @@ describe("a launch with no connection", () => {
     };
   });
 });
+
+describe("what this device is called", () => {
+  /* A phone signs in as a device: `username` is `hl_…`, an id the server minted, and the header
+     chip printed it raw ("Signed in as hl_9f2c4a…"). The site can show a member's name because a
+     member is a person; here the name has to be asked for and kept with the account. */
+  function withStoredName(): { written: () => string; session: InstanceType<typeof Session> } {
+    let stored = "";
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () =>
+        JSON.stringify({
+          version: 1,
+          activeId: "acc-1",
+          accounts: [
+            {
+              id: "acc-1",
+              server: "https://music.example.com",
+              username: "hl_9f2c4a1b",
+              label: "music.example.com",
+              form: "password",
+              added: "2026-11-01T00:00:00.000Z",
+            },
+          ],
+        }),
+      setItem: (_key: string, value: string) => {
+        stored = value;
+      },
+    };
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke: null,
+    });
+    return { written: () => stored, session };
+  }
+
+  it("starts empty, so the fallback is the server's own name and not a device id", () => {
+    const { session } = withStoredName();
+    expect(session.active?.username).toBe("hl_9f2c4a1b");
+    expect(session.active?.name).toBeUndefined();
+  });
+
+  it("keeps the trimmed name with the account and writes it where a relaunch reads it", () => {
+    const { session, written } = withStoredName();
+    session.rename("  Dilroop  ");
+
+    expect(session.active?.name).toBe("Dilroop");
+    const saved = JSON.parse(written()) as { accounts: Array<Record<string, unknown>> };
+    expect(saved.accounts[0]?.["name"]).toBe("Dilroop");
+    // The username is untouched: this is a label for the person, not a new login.
+    expect(saved.accounts[0]?.["username"]).toBe("hl_9f2c4a1b");
+  });
+
+  it("forgets the name when the field is cleared, rather than saving an empty one", () => {
+    const { session, written } = withStoredName();
+    session.rename("Dilroop");
+    session.rename("   ");
+
+    expect(session.active?.name).toBeUndefined();
+    const saved = JSON.parse(written()) as { accounts: Array<Record<string, unknown>> };
+    expect(saved.accounts[0]).not.toHaveProperty("name");
+  });
+});

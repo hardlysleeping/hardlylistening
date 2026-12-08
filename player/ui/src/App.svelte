@@ -241,9 +241,11 @@
     {keep}
     {appearance}
     who="You"
+    name=""
     released={`v${APP_VERSION}`}
     serverLabel="Preview"
     onsignout={() => {}}
+    onrename={() => {}}
   />
   <CompactPlayer
     {player}
@@ -263,11 +265,13 @@
       {player}
       {keep}
       {appearance}
-      who={session.active?.username || session.active?.label || "You"}
+      who={session.active?.name || session.active?.label || "You"}
+      name={session.active?.name ?? ""}
       released={`v${APP_VERSION}`}
       serverLabel={session.active?.label ?? "Server"}
       offline={session.offline}
       onsignout={() => void session.signOut()}
+      onrename={(name) => session.rename(name)}
     />
     <CompactPlayer
       {player}

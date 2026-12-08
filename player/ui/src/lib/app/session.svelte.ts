@@ -34,6 +34,15 @@ export interface AccountRecord {
   server: string;
   username: string;
   label: string;
+  /**
+   * What the person wants to be called here, or empty.
+   *
+   * A phone signs in as a *device*: `username` is `hl_…`, an id the server minted, and it was
+   * being printed straight into the header chip ("Signed in as hl_9f2c…"). The site can show a
+   * member's name because a member is a person; this record is a device, so the name has to be
+   * asked for. Kept per account, so a second server keeps its own.
+   */
+  name?: string;
   form: AuthForm;
   added: string;
 }
@@ -45,7 +54,7 @@ interface AccountDocument {
 }
 
 const STORAGE_KEY = "hl.player.accounts";
-const RECORD_FIELDS = ["id", "server", "username", "label", "form", "added"] as const;
+const RECORD_FIELDS = ["id", "server", "username", "label", "name", "form", "added"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -66,6 +75,7 @@ function readRecord(raw: unknown): AccountRecord | null {
     server: out["server"]!,
     username: out["username"]!,
     label: out["label"] ?? out["server"]!,
+    ...(out["name"] ? { name: out["name"] } : {}),
     form: form === "token" || form === "device-invite" || form === "password" ? form : "password",
     added: out["added"] ?? new Date().toISOString(),
   };
@@ -413,6 +423,22 @@ export class Session {
     return /not found|unknown command|no native networking/i.test(said);
   }
 
+  /**
+   * Remember what this device should be called, or forget it when the field is cleared.
+   *
+   * Nothing is sent anywhere: the name is local, and the account keeps working whatever it says.
+   */
+  rename(name: string): void {
+    const record = this.active;
+    if (!record) return;
+    const trimmed = name.trim().slice(0, 40);
+    const next: AccountRecord = { ...record };
+    if (trimmed) next.name = trimmed;
+    else delete next.name;
+    this.records = this.records.map((entry) => (entry.id === record.id ? next : entry));
+    this.#write();
+  }
+
   async #unbind(accountId: string): Promise<void> {
     if (!this.#invoke) return;
     try {
@@ -436,6 +462,7 @@ export class Session {
       server: origin,
       username,
       label: origin.replace(/^https?:\/\//, ""),
+      ...(existing?.name ? { name: existing.name } : {}),
       form,
       added: existing?.added ?? new Date().toISOString(),
     };

@@ -13,14 +13,30 @@
     appearance: Appearance;
     open: boolean;
     who: string;
+    /** The saved name exactly, or empty — what the field edits. `who` carries the fallback. */
+    name: string;
     serverLabel: string;
     released: string;
     onclose: () => void;
     onsignout: () => void;
+    onrename: (name: string) => void;
   }
 
-  let { appearance, open, who, serverLabel, released, onclose, onsignout }: Props = $props();
+  let { appearance, open, who, name, serverLabel, released, onclose, onsignout, onrename }: Props = $props();
   let confirming = $state(false);
+  /* The field commits on blur and on Enter, not per keystroke: a write to the account record on
+     every character would put a dozen entries in the save's history for one name. */
+  let draft = $state("");
+  /* Seeded from the saved name each time the sheet opens, so a name typed and abandoned by
+     closing the sheet is not left in the field the next time it is opened. */
+  $effect(() => {
+    if (open) draft = name;
+  });
+
+  function commitName(): void {
+    if (draft.trim() === name.trim()) return;
+    onrename(draft);
+  }
 
   function choose(accent: Accent): void {
     appearance.set({ accent });
@@ -52,6 +68,33 @@
           <span>{serverLabel}</span>
         </div>
         <span class="ver">{released}</span>
+      </div>
+
+      <!-- The host's own `.field` and `.hint`, so the sheet's input styling is the sheet's. -->
+      <div class="field">
+        <label for="setname">Your name on this device</label>
+        <input
+          type="text"
+          id="setname"
+          class="nametext"
+          maxlength="40"
+          autocorrect="off"
+          autocapitalize="words"
+          enterkeyhint="done"
+          placeholder="Leave empty to show the server's name"
+          bind:value={draft}
+          onblur={commitName}
+          onkeydown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitName();
+            }
+          }}
+        />
+        <p class="hint">
+          A phone signs in as a device, so there is no name to read from the server. This is
+          only what this app calls you, and it is not sent anywhere.
+        </p>
       </div>
 
       <h3>Accent</h3>
@@ -175,6 +218,13 @@
   .who {
     display: grid;
     min-width: 0;
+  }
+
+  /* 16px, not the sheet's inherited size: iOS zooms the whole page when a field under 16px takes
+     focus, and a settings sheet that jumps to 1.4x and does not jump back is worse than a field
+     one size too big. */
+  .nametext {
+    font-size: 16px;
   }
 
   .who b {
