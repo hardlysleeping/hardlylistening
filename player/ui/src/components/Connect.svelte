@@ -146,6 +146,9 @@
   <p class="fine">The server address and username are kept as a plain record.
     {#if session.vaultMode === "keychain"}
       The password goes to the system keychain, and only there.
+    {:else if session.vaultMode === "file"}
+      This build has no keychain it can reach, so the password is kept in this app's own folder
+      on this device, readable only by this app.
     {:else}
       This machine has no keychain this build can reach, so the password is kept in memory for
       this session only — it is never written to disk.

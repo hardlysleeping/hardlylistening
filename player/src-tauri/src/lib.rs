@@ -29,8 +29,16 @@ mod subsonic_url;
 pub fn run() {
     tauri::Builder::default()
         // The secret store exists for the window's lifetime: the keychain when the platform has
-        // one, an in-memory fallback that says so when it does not.
-        .manage(accounts::Vault::open())
+        // one, this app's own folder when the keychain refuses (a re-signed iOS build is the
+        // case that matters), and memory when neither is available. It is built in `setup`
+        // because the folder it may need is the platform's data directory, which only the app
+        // handle knows.
+        .setup(|app| {
+            use tauri::Manager;
+            let data = app.path().app_data_dir().ok();
+            app.manage(accounts::Vault::open(data));
+            Ok(())
+        })
         // The addresses this session has bound, by account id. Empty until a person signs in.
         .manage(subsonic::Registry::new())
         // The order a platform player would obey. Empty on every build today: no platform player

@@ -12,7 +12,7 @@
  * that is P3's, where a device build can verify it.
  */
 
-export type VaultMode = "keychain" | "memory";
+export type VaultMode = "keychain" | "file" | "memory";
 
 export interface Vault {
   readonly mode: VaultMode;
@@ -35,10 +35,19 @@ function tauriInvoke(): InvokeLike | null {
   return typeof invoke === "function" ? invoke : null;
 }
 
-/** A keychain-backed vault when the shell has one; an in-memory vault that reports itself. */
+/** A native vault: the keychain, this app's folder, or memory — whichever the shell settled on. */
 export function openVault(): Vault {
   const invoke = tauriInvoke();
   if (!invoke) return memoryVault();
+
+  /* The shell answers with the backend it really uses, measured by a write-read-delete at
+     startup. Three answers exist and each one is a different promise: `keychain` (the system
+     keeps it), `file` (this app's own folder keeps it, because the keychain refused — the usual
+     case for a re-signed iOS build), `memory` (nothing keeps it past this run). Passing the
+     answer through unmapped is the point: a mode that is rounded to "memory" would tell a phone
+     it has to retype a password the next launch will actually remember. */
+  const backend = (value: unknown): VaultMode =>
+    value === "keychain" ? "keychain" : value === "file" ? "file" : "memory";
 
   return {
     get mode(): VaultMode {
@@ -46,15 +55,13 @@ export function openVault(): Vault {
     },
     async probe() {
       try {
-        const mode = await invoke("accounts_mode");
-        return mode === "keychain" ? "keychain" : "memory";
+        return backend(await invoke("accounts_mode"));
       } catch {
         return "memory";
       }
     },
     async put(accountId, secret) {
-      const mode = await invoke("accounts_put", { account: accountId, secret });
-      return mode === "keychain" ? "keychain" : "memory";
+      return backend(await invoke("accounts_put", { account: accountId, secret }));
     },
     async get(accountId) {
       const value = await invoke("accounts_secret", { account: accountId });

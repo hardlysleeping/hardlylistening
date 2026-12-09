@@ -260,8 +260,36 @@ Still claims until a device proves them:
 1. **The in-memory branch keeps the password for the session.** It is exercised as a store, but
    what a person experiences after a restart — sign in again — is only inferable.
 2. **iOS and Android.** `apple-native` is assumed to cover iOS; Android has no backend in
-   `keyring`, so it must fall back to memory. Both are claims about a crate that has not been
-   compiled for either target, and the fallback on a phone is what the screen would say.
+   `keyring`, so it must fall back. Both are claims about a crate that has not been compiled for
+   either target.
 3. **Re-signing.** A macOS/iOS build that changes its code signature loses the Keychain's trust
    in the entry, which shows up as an empty read, not an error. The `get` path treats that as
    "nothing stored", which is the right behaviour and an untested one.
+
+## The folder backend (decided 2026-12-09, Q10 = A)
+
+A re-signed IPA cannot be relied on to keep keychain entitlements, and the failure is silent: the
+probe refuses, and every launch asks for the password again. So `Vault` has a second backend
+between the keychain and memory.
+
+`Vault::open(data_dir)` settles the mode at startup, in that order, each step a real round trip:
+
+1. **keychain** — the existing write/read/delete probe against `keyring`.
+2. **file** — the platform's app data folder, `secrets/`: folder 0700, one `0600` file per
+   account, named by the account id (`[A-Za-z0-9_-]` only, so an id cannot become a path),
+   written to a temporary file and renamed into place so a half-written secret never reads as a
+   wrong password. Probed the same way: write, read back, delete.
+3. **memory** — only when there is no data folder or it refuses a write. A `file` write that
+   fails falls back to memory for that sign-in and reports `memory`, so a failed put never fails
+   a sign-in.
+
+The mode is reported to the page verbatim (`keychain` / `file` / `memory`) and the connect screen
+prints the matching sentence, so a phone is never told to retype a password the next launch will
+remember, and never told a password is safe when it is not. On iOS the container is already
+private to the sandbox and covered by the platform's file protection; the unix modes state the
+same rule a second time. `open()` runs in `Builder::setup` because the folder comes from
+`app.path().app_data_dir()`, and the page cannot run before setup returns.
+
+Tests: `accounts.rs` covers the id check, the 0600 mode, read-back and forget of the folder
+store; `player/ui/src/lib/accounts/vault.test.ts` covers the mode mapping (a `file` answer is
+never rounded to `memory`).
