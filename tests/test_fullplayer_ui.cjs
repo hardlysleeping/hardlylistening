@@ -40,7 +40,7 @@ const playerScript = html.slice(html.indexOf('// -------------------------------
         const $=s=>document.querySelector(s);
         function renderLibrary(){} function commitPlaybackQueue(){} function showToast(){}
         function listeningSaveControl(){return ''}
-        function rememberPlayed(){} function saveNowState(){}
+        function rememberPlayed(){} function saveNowState(){} function applyPlayerArtwork(){}
         function autoDjBpm(){return 0} function autoDjMatch(){} function albumsOf(){return []} function paintPlaybackQueue(){}
         // The page warms covers and reports plays; this harness is about the element's lifecycle.
         window.Image=class{set src(v){}};
