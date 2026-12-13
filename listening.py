@@ -29,8 +29,10 @@ from library import playback, saves as library_saves, service
 # their playlists, and the refusal arrived as Subsonic error 10 ("Rate limit exceeded") on a
 # screen that had done nothing wrong. The cookie surface has drawn this line since it grew a
 # budget (`ASSET_BUDGET` in `security.py`, 6000 for `/artwork/` and audio); this is the same
-# line at the same numbers. Module-level so a test can lower them without waiting a minute.
-DEVICE_REQUEST_BUDGET = 240
+# line. Metadata gets 600 requests per device, matching the browser action budget and
+# leaving room for the player's bounded 400-page background sync plus interactive browsing.
+# Module-level so a test can lower them without waiting a minute.
+DEVICE_REQUEST_BUDGET = 600
 DEVICE_ASSET_BUDGET = 6000
 DEVICE_ASSET_ENDPOINTS = frozenset({
     'getCoverArt', 'getAvatar', 'stream', 'download', 'streamPodcastEpisode', 'getTranscodeStream',
@@ -219,17 +221,20 @@ def lyrics_for(store, track_id):
         return {}
 
 
-def envelope(handler, params, payload=None, error=None):
+def envelope(handler, params, payload=None, error=None, retry_after=None):
     import subsonic
     data = {'status': 'failed' if error else 'ok', 'version': subsonic.PROTOCOL_VERSION,
             'type': subsonic.SERVER_TYPE, 'serverVersion': subsonic.SERVER_VERSION,
             'openSubsonic': True}
     data.update({'error': {'code': error[0], 'message': error[1]}} if error else (payload or {}))
+    headers = {'Retry-After': str(retry_after)} if retry_after is not None else None
+    if error and retry_after is not None:
+        data['error']['retryAfter'] = retry_after
     # A request can be refused before its parameters are parsed, so the error still has to
     # honour the format the client asked for in the query string.
     fmt = params.get('f') or (parse_qs(urlparse(handler.path).query).get('f') or ['xml'])[0]
     if fmt == 'json':
-        handler._send(200, json.dumps({'subsonic-response': data}).encode(), 'application/json')
+        handler._send(200, json.dumps({'subsonic-response': data}).encode(), 'application/json', extra_headers=headers)
     else:
         root = ET.Element('subsonic-response', xmlns='http://subsonic.org/restapi')
         def add(node, value):
@@ -242,7 +247,7 @@ def envelope(handler, params, payload=None, error=None):
                 else:
                     node.set(k, str(v).lower() if isinstance(v, bool) else str(v))
         add(root, data)
-        handler._send(200, ET.tostring(root, encoding='utf-8', xml_declaration=True), 'application/xml; charset=utf-8')
+        handler._send(200, ET.tostring(root, encoding='utf-8', xml_declaration=True), 'application/xml; charset=utf-8', extra_headers=headers)
 
 
 def rest(handler, store, security):
@@ -299,7 +304,6 @@ def rest(handler, store, security):
         if endpoint == 'getTranscodeDecision' and handler.command != 'POST':
             raise Denied(400, 'getTranscodeDecision requires POST with a JSON client profile')
         schema(store, security)
-        security.limit(security.client_ip(handler), 'device-auth', 300)
         with store.lock:
             device = store.conn.execute('''SELECT d.*,m.role FROM listening_devices d JOIN members m ON m.id=d.member_id
               WHERE d.id=?''', (params.get('u', ''),)).fetchone()
@@ -323,12 +327,15 @@ def rest(handler, store, security):
                     authorised = hmac.compare_digest(expected, token.lower())
             if (not device or device['revoked'] or device['role'] not in ('member', 'admin')
                     or not authorised):
+                # Only failed credentials spend this shared IP budget. Charging every
+                # successful cover/stream here silently capped all devices at 300/min.
+                security.limit(security.client_ip(handler), 'device-auth', 300)
                 raise Denied(401, 'Invalid device credentials')
             uid = device['member_id']
             if endpoint in DEVICE_ASSET_ENDPOINTS:
-                security.limit(uid, 'device-assets', DEVICE_ASSET_BUDGET)
+                security.limit(device['id'], 'device-assets', DEVICE_ASSET_BUDGET)
             else:
-                security.limit(uid, 'device-requests', DEVICE_REQUEST_BUDGET)
+                security.limit(device['id'], 'device-requests', DEVICE_REQUEST_BUDGET)
             import subsonic
             import nowplaying
             tracks = catalog(store, uid)
@@ -466,7 +473,7 @@ def rest(handler, store, security):
             envelope(handler, params, payload)
     except Denied as exc:
         code = 40 if exc.code in (401, 403) else 70 if exc.code == 404 else 30 if exc.code == 430 else 10
-        envelope(handler, params, error=(code, exc.message))
+        envelope(handler, params, error=(code, exc.message), retry_after=exc.retry_after)
     except (ValueError, UnicodeError):
         envelope(handler, params, error=(10, 'Invalid parameters'))
     except OSError:

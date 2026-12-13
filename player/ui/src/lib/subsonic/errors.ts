@@ -25,12 +25,21 @@ export const SUBSONIC_ERRORS: Readonly<Record<number, string>> = {
 export class SubsonicError extends Error {
   readonly code: number;
   readonly endpoint: string;
+  readonly retryAfter: number | null;
 
-  constructor(code: number, message: string, endpoint = "") {
+  constructor(code: number, message: string, endpoint = "", retryAfter: number | null = null) {
     super(message);
     this.name = "SubsonicError";
     this.code = code;
     this.endpoint = endpoint;
+    this.retryAfter = retryAfter !== null && Number.isFinite(retryAfter) && retryAfter > 0
+      ? Math.ceil(retryAfter) : null;
+  }
+
+  /** Subsonic has no standard rate-limit code: this server sends code 10 in-band. */
+  get isRateLimit(): boolean {
+    return [0, 10, 429].includes(this.code) &&
+      /\brate[ -]limit(?: exceeded)?\b|\btoo many requests\b/i.test(this.message);
   }
 
   /** Codes that mean "the credential is wrong", the only ones worth returning to the sign-in. */

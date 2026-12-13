@@ -284,9 +284,9 @@ export class Session {
       this.status = "ready";
       return true;
     } catch (error) {
-      // A refusal is a refusal: the password is wrong, or the server said no, and pretending
-      // otherwise would hide a real problem behind a stale library.
-      if (error instanceof SubsonicError) {
+      // Invalid credentials and permanent refusals still require attention. A rate
+      // limit is temporary availability, not a sign-out: kept music must stay usable.
+      if (error instanceof SubsonicError && !error.isRateLimit) {
         this.status = "error";
         this.error = describeError(error);
         return false;

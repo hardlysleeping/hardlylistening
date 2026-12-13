@@ -34,6 +34,7 @@ const MAX_SYNC_PAGES = 400;
 /** Pages between snapshot writes. Writing after every page would rewrite a megabyte of JSON
  *  dozens of times for a large catalogue, and the page in hand is already on screen. */
 const SAVE_EVERY = 10;
+const OFFLINE_SAVE_ERROR = "This device could not save the library for offline use. Check free storage and try again.";
 
 export type LibraryView = "albums" | "artists" | "playlists" | "favorites" | "search";
 
@@ -307,12 +308,16 @@ export class Library {
     };
   }
 
-  /** Write the snapshot. Silent when this build has nowhere to put it. */
+  /** Write the snapshot, keeping the last confirmed timestamp if storage refused the write. */
   async save(): Promise<void> {
-    if (!this.#accountId) return;
+    if (!this.#accountId || !this.#invoke) return;
     const snapshot = this.snapshot();
-    this.savedAt = snapshot.savedAt;
-    await saveSnapshot(this.#invoke, this.#accountId, snapshot);
+    if (await saveSnapshot(this.#invoke, this.#accountId, snapshot)) {
+      this.savedAt = snapshot.savedAt;
+      if (this.error === OFFLINE_SAVE_ERROR) this.error = null;
+    } else {
+      this.error = OFFLINE_SAVE_ERROR;
+    }
   }
 
   /* ---- album pages ---------------------------------------------------------------------- */
@@ -595,7 +600,7 @@ export class Library {
   }
 
   /**
-   * The copy of one opened item this device holds, if the failure was the network.
+   * The copy of one opened item this device holds, if the network is unavailable or throttled.
    *
    * A refusal stays a refusal: a `SubsonicError` is the server answering "no" — wrong
    * credentials, no such album — and showing a stale copy over it would tell the person their
@@ -603,7 +608,7 @@ export class Library {
    * arrived, which is exactly the case the device copy exists for.
    */
   #held<T>(kind: "albums" | "artists" | "playlists", error: unknown, id: string): T | null {
-    if (error instanceof SubsonicError) return null;
+    if (error instanceof SubsonicError && !error.isRateLimit) return null;
     const map = this.#details[kind] as Record<string, T>;
     return map[id] ?? null;
   }
