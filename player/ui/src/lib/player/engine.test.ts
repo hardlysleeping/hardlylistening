@@ -178,6 +178,9 @@ describe("equalizer initialization", () => {
     try {
       const { engine, elements } = harness();
       engine.setSource("https://music.example.com/rest/stream?id=one");
+      const active = elements[0] as FakeAudio;
+      active.currentTime = 42;
+      active.paused = false;
       engine.setEqualizer({ enabled: true, gains: [1, 0, 0, 0, 0, 0], loudness: false });
       engine.setEqualizer({ enabled: true, gains: [4, 0, 0, 0, 0, 0], loudness: false });
       engine.setEqualizer({ enabled: true, gains: [7, 0, 0, 0, 0, 0], loudness: false });
@@ -187,7 +190,14 @@ describe("equalizer initialization", () => {
       await vi.waitFor(() => expect(context.createMediaElementSource).toHaveBeenCalledTimes(2));
 
       expect(filters[0]?.gain.setTargetAtTime).toHaveBeenLastCalledWith(7, 0, 0.015);
-      expect((elements[0] as FakeAudio).crossOrigin).toBe("anonymous");
+      expect(active.crossOrigin).toBe("anonymous");
+
+      engine.setSource("https://music.example.com/rest/stream?id=two");
+      active.currentTime = 0;
+      active.fire("loadedmetadata");
+
+      expect(active.currentTime).toBe(0);
+      expect(active.play).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

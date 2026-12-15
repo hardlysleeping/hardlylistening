@@ -82,6 +82,7 @@ export class WebAudioEngine implements AudioEngine {
   #standby: HTMLAudioElement;
   #events: EngineEvents;
   #lastDuration = 0;
+  #sourceGeneration = 0;
   #equalizer: Equalizer | null = null;
   #equalizerSetup: Promise<void> | null = null;
   #pendingEqualizerSettings: EqualizerSettings | null = null;
@@ -169,6 +170,7 @@ export class WebAudioEngine implements AudioEngine {
 
   setSource(url: string | null): void {
     if (url === null) {
+      this.#sourceGeneration += 1;
       this.#drop(this.#active);
       this.#drop(this.#standby);
       return;
@@ -177,6 +179,7 @@ export class WebAudioEngine implements AudioEngine {
     // The warmed copy: swap rather than load. The element the press lands on has already got
     // its bytes, so `play()` starts from the buffer instead of from a request.
     if (this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
+      this.#sourceGeneration += 1;
       const spent = this.#active;
       this.#active = this.#standby;
       this.#standby = spent;
@@ -185,6 +188,7 @@ export class WebAudioEngine implements AudioEngine {
       this.#drop(spent);
       return;
     }
+    this.#sourceGeneration += 1;
     this.#events.loading(true);
     this.#active.src = url;
     this.#active.load();
@@ -278,12 +282,14 @@ export class WebAudioEngine implements AudioEngine {
         const standbySource = standby.currentSrc || standby.src;
         const position = active.currentTime;
         const wasPlaying = !active.paused;
+        const sourceGeneration = this.#sourceGeneration;
         active.crossOrigin = "anonymous";
         standby.crossOrigin = "anonymous";
         this.#equalizer = new Equalizer([active, standby]);
         this.#equalizer.apply(latest);
         // Reload through the now-authorized WebAudio path and resume at the same playhead.
         active.addEventListener("loadedmetadata", () => {
+          if (sourceGeneration !== this.#sourceGeneration || this.#active !== active) return;
           active.currentTime = position;
           if (wasPlaying) {
             this.#equalizer?.resume();
