@@ -9,8 +9,8 @@
 //! * **The folder is ours.** Files live under the app's own data directory, one per song,
 //!   named by a sanitised id, and the index that describes them is a JSON file beside them.
 //! * **Playback is a loopback URL.** The WebView's `<audio>` needs a URL, not bytes, so a
-//!   listener on `127.0.0.1` serves the file with `Range`, which is what seeking needs. No
-//!   CSP change, no new plugin, no file-path exposure to the page.
+//!   listener on `127.0.0.1` serves the file with `Range`, which is what seeking needs. Every
+//!   URL carries a random per-process capability; no file path is exposed to the page.
 //!
 //! The half that can be tested on a machine without WebKit is here: the index, the naming
 //! rules, the byte arithmetic and a real socket. The Tauri commands below it are glue.
@@ -261,9 +261,9 @@ pub fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<(String, Stri
 }
 
 /// Answer one request from one connection, then close it. The page's `<audio>` sends a `GET`
-/// with an optional `Range`; an `<img>` asks for `/art/<name>` and gets the whole file. Anything
-/// else is a bad request rather than a guess.
-pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result<()> {
+/// with an optional `Range`; an `<img>` asks for `<capability>/art/<name>`. Anything else is
+/// refused rather than guessed.
+pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) -> std::io::Result<()> {
     let Some((request, headers)) = read_request(stream) else {
         return reply(stream, 400, "Bad Request", &[], b"", None);
     };
@@ -273,12 +273,18 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result
     if method != "GET" && method != "HEAD" {
         return reply(stream, 405, "Method Not Allowed", &[], b"", None);
     }
-    // `/42?x` is the same song as `/42`; a query is not part of the name.
-    let id = target
-        .trim_start_matches('/')
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("");
+    // The capability is a random per-process path segment. The wildcard CORS header below is
+    // safe only after the caller has presented it; song ids and artwork names alone are public.
+    let route = target.split(['?', '#']).next().unwrap_or("");
+    let Some(path) = route.strip_prefix('/') else {
+        return reply(stream, 403, "Forbidden", &[], b"", None);
+    };
+    let Some((presented, id)) = path.split_once('/') else {
+        return reply(stream, 403, "Forbidden", &[], b"", None);
+    };
+    if !constant_time_eq(presented.as_bytes(), capability.as_bytes()) {
+        return reply(stream, 403, "Forbidden", &[], b"", None);
+    }
 
     if let Some(name) = id.strip_prefix("art/") {
         // A name is one file this process wrote, never a path from the page.
@@ -370,6 +376,14 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result
             )
         }
     }
+}
+
+/// Compare the fixed-size loopback capability without leaking the first differing byte.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().zip(right).fold(0u8, |diff, (a, b)| diff | (*a ^ *b)) == 0
 }
 
 /// What an artwork file is, from its first bytes. The folder stores bytes, not a media type,
@@ -659,21 +673,27 @@ pub fn keep_clear(app: AppHandle) -> Result<(), Failure> {
 pub fn keep_source(app: AppHandle, song_id: String) -> Option<String> {
     let dir = dir_for(&app).ok()?;
     let index = Index::load(&dir);
-    let row = index.get(&song_id)?;
+    let row = index.get(&song_id).filter(|row| safe_id(&row.id))?;
     if !dir.join(file_name(&row.id, &row.suffix)).exists() {
         return None;
     }
-    let port = listen(&app)?;
-    Some(format!("http://127.0.0.1:{port}/{}", row.id))
+    local_url(&app, &row.id)
+}
+
+/// A loopback resource URL carrying this process's unguessable access capability.
+pub fn local_url(app: &AppHandle, resource: &str) -> Option<String> {
+    let port = listen(app)?;
+    let state = app.try_state::<Listener>()?;
+    Some(format!("http://127.0.0.1:{port}/{}/{resource}", state.capability))
 }
 
 /// Start the loopback listener once, and remember its port.
 ///
-/// One listener, two folders: a kept song is `/42`, cached artwork is `/art/<name>`. Both are
-/// the page's own machine and both answer without a credential.
+/// One listener, two folders: kept songs and cached artwork both require the listener's random
+/// per-process capability, which is returned only to this app's WebView.
 pub fn listen(app: &AppHandle) -> Option<u16> {
     let state = app.try_state::<Listener>()?;
-    let mut port = state.0.lock().ok()?;
+    let mut port = state.port.lock().ok()?;
     if let Some(port) = *port {
         return Some(port);
     }
@@ -684,13 +704,15 @@ pub fn listen(app: &AppHandle) -> Option<u16> {
     std::fs::create_dir_all(&art).ok();
     let listener = TcpListener::bind("127.0.0.1:0").ok()?;
     let bound = listener.local_addr().ok()?.port();
+    let capability = state.capability.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let kept = kept.clone();
             let art = art.clone();
+            let capability = capability.clone();
             std::thread::spawn(move || {
-                let _ = answer(&mut stream, &kept, &art);
+                let _ = answer(&mut stream, &kept, &art, &capability);
             });
         }
     });
@@ -699,11 +721,26 @@ pub fn listen(app: &AppHandle) -> Option<u16> {
 }
 
 /// The listener's port, once one exists.
-pub struct Listener(Mutex<Option<u16>>);
+pub struct Listener {
+    port: Mutex<Option<u16>>,
+    capability: String,
+}
 
 impl Listener {
     pub fn new() -> Listener {
-        Listener(Mutex::new(None))
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes)
+            .expect("the OS must provide randomness for the loopback capability");
+        let digits = b"0123456789abcdef";
+        let mut capability = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            capability.push(digits[(byte >> 4) as usize] as char);
+            capability.push(digits[(byte & 0x0f) as usize] as char);
+        }
+        Listener {
+            port: Mutex::new(None),
+            capability,
+        }
     }
 }
 
@@ -714,6 +751,8 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
+
+    const TEST_CAPABILITY: &str = "test-capability";
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hl-keep-test-{name}-{}", std::process::id()));
@@ -819,7 +858,7 @@ mod tests {
 
     #[test]
     fn cached_artwork_is_served_beside_the_kept_songs() {
-        // The page's `<img>` asks the same listener the `<audio>` does: `/art/<name>` is a
+        // The page's `<img>` asks the same listener the `<audio>` does: `<cap>/art/<name>` is a
         // different folder, not a different server, and it answers with the bytes' own type.
         let dir = temp_dir("art-served");
         let art = dir.join("art");
@@ -829,7 +868,7 @@ mod tests {
 
         let answer = serve_one(
             dir.clone(),
-            "GET /art/al-1-9-300.img HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            "GET /test-capability/art/al-1-9-300.img HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
         );
         assert!(answer.starts_with("HTTP/1.1 200 OK"), "got: {answer}");
         assert!(answer.contains("Content-Type: image/png"), "got: {answer}");
@@ -839,9 +878,17 @@ mod tests {
         // A name is never a path: a traversal attempt is a bad request, not a file.
         let refused = serve_one(
             dir.clone(),
-            "GET /art/../index.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            "GET /test-capability/art/../index.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
         );
         assert!(refused.starts_with("HTTP/1.1 400"), "got: {refused}");
+    }
+
+    #[test]
+    fn loopback_files_require_the_process_capability() {
+        let (dir, _) = kept_file("capability", b"private audio");
+        let refused = serve_one(dir, "GET /wrong-capability/42 HTTP/1.1\r\n\r\n");
+        assert!(refused.starts_with("HTTP/1.1 403 Forbidden"), "got: {refused}");
+        assert!(!refused.ends_with("private audio"), "got: {refused}");
     }
 
     #[test]
@@ -858,7 +905,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&art);
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("a connection");
-            let _ = answer(&mut stream, &dir, &art);
+            let _ = answer(&mut stream, &dir, &art, TEST_CAPABILITY);
         });
         let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connected");
         client.write_all(request.as_bytes()).expect("sent");
@@ -883,7 +930,7 @@ mod tests {
     #[test]
     fn a_whole_file_answers_200_with_its_bytes() {
         let (dir, _) = kept_file("whole", b"0123456789");
-        let raw = serve_one(dir, "GET /42 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/42 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 200 OK\r\n"), "{raw}");
         assert!(raw.contains("Accept-Ranges: bytes"), "{raw}");
         assert!(raw.contains("Content-Length: 10"), "{raw}");
@@ -893,7 +940,7 @@ mod tests {
     #[test]
     fn a_range_answers_206_with_the_part_and_its_total() {
         let (dir, _) = kept_file("part", b"0123456789");
-        let raw = serve_one(dir, "GET /42 HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/42 HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{raw}");
         assert!(raw.contains("Content-Range: bytes 2-4/10"), "{raw}");
         assert!(raw.contains("Content-Length: 3"), "{raw}");
@@ -903,7 +950,7 @@ mod tests {
     #[test]
     fn a_range_past_the_end_answers_416_with_the_real_length() {
         let (dir, _) = kept_file("past", b"0123456789");
-        let raw = serve_one(dir, "GET /42 HTTP/1.1\r\nRange: bytes=99-\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/42 HTTP/1.1\r\nRange: bytes=99-\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"), "{raw}");
         assert!(raw.contains("Content-Range: bytes */10"), "{raw}");
     }
@@ -911,7 +958,7 @@ mod tests {
     #[test]
     fn a_song_that_is_not_kept_answers_404() {
         let (dir, _) = kept_file("missing", b"0123456789");
-        let raw = serve_one(dir, "GET /nope HTTP/1.1\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/nope HTTP/1.1\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 404 Not Found\r\n"), "{raw}");
     }
 }

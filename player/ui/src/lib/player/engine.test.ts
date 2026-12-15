@@ -51,7 +51,7 @@ class FakeAudio {
   }
 }
 
-function harness() {
+function harness(resetOnLoad = false) {
   const elements: FakeAudio[] = [];
   const events = {
     time: vi.fn(),
@@ -64,6 +64,7 @@ function harness() {
     events as unknown as EngineEvents,
     () => {
       const element = new FakeAudio();
+      if (resetOnLoad) element.load.mockImplementation(() => { element.currentTime = 0; element.paused = true; });
       elements.push(element);
       return element as unknown as HTMLAudioElement;
     },
@@ -359,6 +360,35 @@ describe("equalizer initialization", () => {
       expect(active.currentTime).toBe(31);
       expect(active.play).toHaveBeenCalledTimes(2);
       expect(events.error).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the pending ordinary playhead when EQ is re-enabled before metadata", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, elements } = harness(true);
+      const original = elements[0] as FakeAudio;
+      engine.setSource("file:///kept-song.mp3");
+      original.currentTime = 42;
+      original.paused = false;
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+      const ordinary = engine.element as unknown as FakeAudio;
+      expect(ordinary.currentTime).toBe(0);
+      engine.setEqualizer({ enabled: true, gains: [5, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(4));
+
+      ordinary.fire("loadedmetadata");
+      expect(ordinary.currentTime).toBe(42);
+      expect(ordinary.play).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

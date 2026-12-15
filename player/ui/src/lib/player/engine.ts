@@ -98,6 +98,13 @@ export class WebAudioEngine implements AudioEngine {
     position: number;
     generation: number;
   } | null = null;
+  /** Ordinary-element restore still waiting for metadata, kept across a quick EQ re-enable. */
+  #ordinaryRestore: {
+    source: string;
+    standbySource: string | null;
+    position: number;
+    generation: number;
+  } | null = null;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
   constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
@@ -184,6 +191,9 @@ export class WebAudioEngine implements AudioEngine {
     const generation = ++this.#sourceGeneration;
     this.#playIntent = wasPlaying;
     this.#equalizerRestore = null;
+    this.#ordinaryRestore = activeSource && (position > 0 || wasPlaying)
+      ? { source: activeSource, standbySource, position, generation }
+      : null;
     const active = this.#element(this.#makeAudio);
     const standby = this.#element(this.#makeAudio);
     this.#active = active;
@@ -200,6 +210,7 @@ export class WebAudioEngine implements AudioEngine {
       if (position > 0 || wasPlaying) {
         active.addEventListener("loadedmetadata", () => {
           if (generation !== this.#sourceGeneration || this.#active !== active) return;
+          this.#ordinaryRestore = null;
           active.currentTime = position;
           if (this.#playIntent) void active.play().catch(() => {});
         }, { once: true });
@@ -234,6 +245,7 @@ export class WebAudioEngine implements AudioEngine {
         return;
       }
       this.#sourceGeneration += 1;
+      this.#ordinaryRestore = null;
       this.#drop(this.#active);
       this.#drop(this.#standby);
       return;
@@ -248,6 +260,7 @@ export class WebAudioEngine implements AudioEngine {
     // its bytes, so `play()` starts from the buffer instead of from a request.
     if (this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
       this.#sourceGeneration += 1;
+      this.#ordinaryRestore = null;
       const spent = this.#active;
       this.#active = this.#standby;
       this.#standby = spent;
@@ -257,6 +270,7 @@ export class WebAudioEngine implements AudioEngine {
       return;
     }
     this.#sourceGeneration += 1;
+    this.#ordinaryRestore = null;
     this.#events.loading(true);
     this.#active.src = url;
     this.#active.load();
@@ -364,14 +378,17 @@ export class WebAudioEngine implements AudioEngine {
         // A track may change during the probe. Do not enable WebAudio on an unprobed URL;
         // the finally block will start one fresh probe for the current source.
         if (source !== url) return;
-        const standbySource = standby.currentSrc || standby.src;
-        const position = active.currentTime;
+        const ordinaryPending = this.#ordinaryRestore;
+        const sameOrdinaryRestore = ordinaryPending && ordinaryPending.generation === this.#sourceGeneration && ordinaryPending.source === source;
+        const standbySource = sameOrdinaryRestore ? ordinaryPending.standbySource : standby.currentSrc || standby.src;
+        const position = sameOrdinaryRestore ? ordinaryPending.position : active.currentTime;
         const wasPlaying = this.#playIntent || !active.paused;
         // The load below intentionally supersedes any unresolved play() promise on this
         // element. Advance both generations before it can reject with AbortError.
         const sourceGeneration = ++this.#sourceGeneration;
         this.#playRequestGeneration += 1;
         this.#playIntent = wasPlaying;
+        this.#ordinaryRestore = null;
         this.#equalizerRestore = { source, standbySource: standbySource || null, position, generation: sourceGeneration };
         active.crossOrigin = "anonymous";
         standby.crossOrigin = "anonymous";
