@@ -139,8 +139,6 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 
 #player-full.on{display:flex}
 #player-full.drag-preview{display:flex;pointer-events:none;animation:none;will-change:transform}
-#player{touch-action:pan-x}
-#player .pmeta-open,#player #plartwrap{touch-action:pan-x}
 
 @media(prefers-reduced-motion:reduce){
   #player.on,#player-full.on{animation:none}
@@ -536,10 +534,6 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 
 @media(max-width:640px){#player-full .pf-body{gap:14px}}
 
-/* The compact bar owns its vertical gesture: without this the browser treats the drag as a
-   page scroll and cancels the pointer before the swipe threshold is reached. */
-#player{touch-action:none}
-
 /* ---- Fullscreen queue: two moves, one motion -------------------------------
    The record leaves upward (translate + fade, its layout space stays put so nothing
    re-flows), the title and the permanent divider rise to the top edge, and the queue
@@ -862,11 +856,8 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
   #player-full.on{animation:hl-full-rise .26s cubic-bezier(.2,.7,.3,1)}
 }
 
-/* The pull-up belongs to the bar: without this the browser treats a vertical drag as a
-   page scroll / pull-to-refresh and cancels the pointer stream mid-gesture. Horizontal
-   stays native so the scrubber can still be dragged. */
+/* The pull-up belongs to the bar: horizontal stays native for the scrubber. */
 #player{touch-action:pan-x}
-
 #player input[type=range]{touch-action:auto}
 
 /* List rows scroll their cut-off title the same way cards do: the clip stays on the <b>. */
