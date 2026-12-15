@@ -1422,3 +1422,16 @@ body #player.on .plsave .ghost.lsave.armed{
   align-self:flex-end;
   margin:-14px 0 0 0
 }
+
+/* Playlist names remain an open action beside the independent offline download control. */
+.songrow .playlist-open{
+  min-width:0;min-height:44px;border:0;padding:0;background:none;color:inherit;
+  font:inherit;text-align:left;white-space:normal
+}
+
+.songtable .playlist-actions{
+  grid-area:more;display:flex;align-items:center;justify-content:flex-end
+}
+.songtable .playlist-actions > button{
+  min-width:44px;min-height:44px;display:grid;place-items:center
+}

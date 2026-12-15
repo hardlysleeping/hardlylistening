@@ -14,7 +14,6 @@
   interface Props {
     library: Library;
     album: Album;
-    art?: string;
     starred?: boolean;
     keptCount?: number;
     onopen: () => void;
@@ -24,7 +23,7 @@
     ondownload: () => void;
   }
 
-  let { library, album, art = "", starred = false, keptCount = 0, onopen, onplay, onqueue, onstar, ondownload }: Props = $props();
+  let { library, album, starred = false, keptCount = 0, onopen, onplay, onqueue, onstar, ondownload }: Props = $props();
 
   const count = $derived(album.songCount ?? album.song?.length ?? 0);
 
@@ -52,11 +51,7 @@
   }}
 >
   <div class="thumb">
-    {#if art}
-      <img class="acover" src={art} alt="" loading="lazy" draggable="false" />
-    {:else}
-      <Cover {library} coverArt={album.coverArt} label={album.name} />
-    {/if}
+    <Cover {library} coverArt={album.coverArt} label={album.name} />
     {#if keptCount > 0}
       <span class="kept-badge cardmark" title={`${keptCount} kept on this device`}>{keptCount}</span>
     {/if}
@@ -89,8 +84,8 @@
     <button
       type="button"
       class="sdl"
-      title="Keep this album on the device"
-      aria-label="Keep this album on the device"
+      title="Download album for offline"
+      aria-label="Download album for offline"
       onclick={(event) => {
         event.stopPropagation();
         ondownload();

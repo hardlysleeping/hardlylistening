@@ -406,7 +406,7 @@
   <span class="plsave" id="plsave"></span>
   <button class="plartwrap" id="plartwrap" title="Open album"><img id="plart" alt=""></button>
   <div class="pmeta" id="plmeta" title="Open fullscreen player">
-    <div class="ptitle" id="pltitle">—</div>
+    <button type="button" class="ptitle" id="pltitle" aria-label="Open fullscreen player">—</button>
     <div class="psub" id="plsub"></div>
   </div>
   <div class="pctrl">
@@ -4208,9 +4208,8 @@ function hlSwipeBind(el, handler, { blockScroll = false, hold = false, allow = n
     const allowed = allow && event.target.closest && event.target.closest(allow);
     if(!event.isPrimary || event.button > 0 || event.pointerType === "mouse"
        || (hlSwipeBlocked(event.target) && !allowed)){ start = null; return; }
-    // Capture keeps the gesture alive when the finger leaves the bar, which it must to
-    // reach the threshold — without this the moves go to whatever is underneath.
-    try{ el.setPointerCapture?.(event.pointerId); }catch(_){ }
+    // Keep taps on their original child. Capture only once movement owns an axis;
+    // capturing here retargets Chromium's click to the bar and loses the title/artwork tap.
     start = {x: event.clientX, y: event.clientY, t: event.timeStamp, id: event.pointerId, axis: null,
              farthest: 0, dist: 0};
     if(hold){
@@ -4239,7 +4238,7 @@ function hlSwipeBind(el, handler, { blockScroll = false, hold = false, allow = n
                   : Math.abs(dy) > Math.abs(dx) * HL_SWIPE_DOMINANCE ? "y" : "none";
       // Capture keeps a side swipe out of the page's own gestures; a pointer the
       // browser no longer tracks simply has nothing to capture.
-      if(start.axis === "x"){ try{ el.setPointerCapture?.(event.pointerId); }catch(_){} }
+      if(start.axis === "x" || start.axis === "y"){ try{ el.setPointerCapture?.(event.pointerId); }catch(_){} }
     }
     if(start.axis === "none") return;
     start.dist = start.axis === "x" ? dx : dy;

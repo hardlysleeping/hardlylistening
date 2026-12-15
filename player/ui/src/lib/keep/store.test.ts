@@ -251,3 +251,25 @@ describe("the progress event", () => {
     expect(keep.progress["42"]).toBeUndefined();
   });
 });
+
+it("serializes overlapping collection/song downloads and shares duplicate requests", async () => {
+  const held: KeptSong[]=[];
+  let finishFirst!: () => void;
+  let concurrent=0, maxConcurrent=0;
+  const invoke=vi.fn(async(command: string,args?: Record<string,unknown>)=>{
+    if(command==="keep_list")return [...held];
+    if(command!=="keep_add")return null;
+    const entry=args?.song as KeptSong;
+    maxConcurrent=Math.max(maxConcurrent,++concurrent);
+    if(entry.id==="1")await new Promise<void>(resolve=>{finishFirst=resolve;});
+    held.push({...entry,bytes:100,keptAt:1});concurrent--;
+    return entry;
+  });
+  const keep=new KeepStore();keep.attach(invoke,"acct");await keep.refresh();
+  const one=keep.keep(song("1")),duplicate=keep.keep(song("1")),two=keep.keep(song("2"));
+  await vi.waitFor(()=>expect(invoke.mock.calls.filter(([command])=>command==="keep_add")).toHaveLength(1));
+  finishFirst();
+  expect(await Promise.all([one,duplicate,two])).toEqual([true,true,true]);
+  expect(maxConcurrent).toBe(1);
+  expect(held.map(row=>row.id)).toEqual(["1","2"]);
+});

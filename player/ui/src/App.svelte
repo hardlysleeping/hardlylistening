@@ -121,7 +121,9 @@
   }
 
   $effect(() => {
-    if (session.client) library.attach(session.client);
+    if (!session.client) return;
+    player.useCoverSource((id) => library.rememberCover(id));
+    return () => player.useCoverSource(null);
   });
 
   /* Kept copies belong to the account that is signed in: the folder's index is per device, but

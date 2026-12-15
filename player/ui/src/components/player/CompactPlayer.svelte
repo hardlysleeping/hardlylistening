@@ -10,12 +10,13 @@
    * What changed is underneath: no `paintPlayer()` writing `textContent` into five nodes, no
    * global `fetch`, no hidden host controls. State comes in from the store.
    */
+  import { loadEnvelope } from "../../lib/player/envelope";
   import { SVG } from "../../lib/ui/icons";
   import { drawCompactWave, waveSurface, DEFAULT_WAVE_CONFIG } from "../../lib/player/wave";
   import type { PlayerStore } from "../../lib/player/store.svelte";
   import Subtitle from "../Subtitle.svelte";
   import { fitMarquee, MARQUEE_BAR } from "../../lib/ui/marquee";
-  import { bindSwipe } from "../../lib/ui/swipe";
+  import { bindCompactDrag } from "../../lib/ui/compact-drag";
 
   interface Props {
     player: PlayerStore;
@@ -75,6 +76,20 @@
   const artist = $derived(player.track?.artist ?? "");
   const album = $derived(player.track?.album ?? "");
 
+  $effect(() => {
+    const source = player.waveSource;
+    if (!source || player.duration > 1200 || !player.playing || document.body.classList.contains("fullplayer")) return;
+    if (player.envelope) return;
+    const controller = new AbortController();
+    // Let the stream start first; the picture must not compete with the first audible bytes.
+    const timer = setTimeout(() => {
+      void loadEnvelope(source, controller.signal).then((envelope) => {
+        if (!controller.signal.aborted && player.waveSource === source) player.envelope = envelope;
+      });
+    }, 800);
+    return () => { clearTimeout(timer); controller.abort(); };
+  });
+
   function draw(): void {
     if (!canvas || !surface) return;
     drawCompactWave(
@@ -83,7 +98,7 @@
         progress,
         scrubbing,
         scrubAt,
-        envelope: null,
+        envelope: player.envelope,
       },
       DEFAULT_WAVE_CONFIG,
       surface,
@@ -92,6 +107,7 @@
 
   /* Redraw whenever the playhead, the scrub or the bar's width changes. */
   $effect(() => {
+    void player.envelope;
     void progress;
     void scrubbing;
     void scrubAt;
@@ -156,21 +172,8 @@
     fitMarquee(titleEl, title, MARQUEE_BAR);
   });
 
-  /* A swipe up on the bar opens the fullscreen player — the host's gesture, which this client
-     never carried, so a bar that looked like the host's only answered a press on the artwork or
-     the title. It calls the same `onopen()` those two do, so there is one way in and no second
-     state. Presses that start on one of the bar's controls are the control's (the gesture
-     ignores buttons, links and inputs), and the bar asks for 18% of the viewport rather than the
-     42% a full-height surface asks for: a bar at the bottom cannot demand half a screen. */
   $effect(() => {
-    if (!bar) return;
-    return bindSwipe(
-      bar,
-      (direction) => {
-        if (direction === "up") onopen();
-      },
-      { threshold: 0.18 },
-    );
+    if (bar) return bindCompactDrag(bar, onopen);
   });
 
   const repeatLabel = $derived(

@@ -86,8 +86,9 @@
       class="sdl {kept ? "on" : ""}"
       class:busy={busy === "downloading"}
       class:failed={busy === "error"}
-      title={kept ? "Kept on this device — remove the copy" : busy === "downloading" ? "Downloading…" : "Keep on this device"}
-      aria-label={kept ? "Remove the kept copy" : "Keep on this device"}
+      title={kept ? "Downloaded for offline" : busy === "downloading" ? "Downloading…" : "Download song for offline"}
+      aria-label={kept ? "Downloaded for offline" : "Download song for offline"}
+      disabled={kept || busy === "downloading"}
       aria-pressed={kept}
       onclick={(event) => {
         event.stopPropagation();

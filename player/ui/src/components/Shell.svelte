@@ -193,14 +193,13 @@
     if (next === "albums") void library.loadAlbums({ reset: false });
     if (next === "songs") void library.loadSongs();
     if (next === "artists") void library.loadArtists();
-    if (next === "playlists") void library.loadPlaylists();
+    if (next === "playlists") void library.loadPlaylists(true);
     if (next === "favorites") void library.loadStarred();
     if (next === "kept") void keep.refresh();
   }
 
-  $effect(() => {
-    if (library.ready && library.albums.length === 0 && !library.albumsDone) void library.loadAlbums({ reset: true });
-  });
+  // Session/Library.resume own initial sync. A reactive retry here loops forever
+  // when an offline or empty library cannot answer its first album request.
 
   // One cover request per id, for whatever is on screen. The map is what rows and cards read.
   $effect(() => {
@@ -296,11 +295,21 @@
      "whatever scope is open"; this client has one library, so the scope is the server's own
      random pool — the same page the Songs view draws — and a press therefore works from every
      wall, not only from the one whose rows happen to be loaded. */
+  let shuffling = $state(false);
   async function shuffleAll(): Promise<void> {
-    await library.loadSongs();
-    const list = library.songs.slice();
-    if (!list.length) return;
-    play(shuffled(list), 0);
+    if (shuffling) return;
+    shuffling = true;
+    try {
+      const local = offline || !navigator.onLine;
+      if (!local && !library.songs.length) await library.loadSongs();
+      const list: Song[] = local ? keptSongs.slice() : library.songs.slice();
+      if (!list.length) {
+        say(local ? "No songs kept for offline shuffle yet." : library.error || "No songs to shuffle yet.");
+        return;
+      }
+      await player.playQueue(shuffled(list), 0);
+      say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+    } finally { shuffling = false; }
   }
 
   // A real shuffle, not `sort(() => Math.random() - 0.5)`: a comparator that answers randomly is
@@ -340,8 +349,7 @@
   }
 
   function download(song: Song): void {
-    if (keep.has(song.id)) void keep.forget(song.id);
-    else void keep.keep(song);
+    if (!keep.has(song.id)) void keep.keep(song);
   }
 
   /** True while a song in this list is being fetched, so a button can say what is happening. */
@@ -356,16 +364,32 @@
   }
 
   function keepLabel(list: readonly Song[] | undefined): string {
-    if (keepingAny(list)) return "Keeping…";
-    return allKept(list) ? "Kept on this device" : "Keep for offline";
+    if (keepingAny(list)) return "Downloading…";
+    return allKept(list) ? "Downloaded" : "Download for offline";
   }
 
-  function keepSongs(list: readonly Song[]): void {
-    void keep.keepAll(list);
+  async function keepSongs(list: readonly Song[]): Promise<void> {
+    if (!list.length) { say("No songs to download."); return; }
+    await keep.keepAll(list);
+    say(keep.error || "Downloaded for offline playback");
+  }
+
+  let downloadingCollections = $state<string[]>([]);
+  async function downloadCollection(kind: "album" | "playlist", id: string): Promise<void> {
+    const key = `${kind}:${id}`;
+    if (downloadingCollections.includes(key)) return;
+    downloadingCollections = [...downloadingCollections, key];
+    say(`Downloading ${kind}…`);
+    try {
+      const full = kind === "album" ? await library.offlineAlbum(id) : await library.offlinePlaylist(id);
+      const list = "entry" in full ? full.entry : (full as Album).song;
+      await keepSongs(list ?? []);
+    } catch (error) { say(error instanceof Error ? error.message : "The download could not start"); }
+    finally { downloadingCollections = downloadingCollections.filter((held) => held !== key); }
   }
 
   function keepAlbum(album: Album): void {
-    keepSongs(album.song ?? []);
+    void downloadCollection("album", album.id);
   }
 
   function keptIn(album: Album): number {
@@ -444,7 +468,7 @@
     if (tab === "albums") void library.loadAlbums({ reset: true });
     if (tab === "songs") void library.loadSongs();
     if (tab === "artists") void library.loadArtists();
-    if (tab === "playlists") void library.loadPlaylists();
+    if (tab === "playlists") void library.loadPlaylists(true);
     if (tab === "favorites") void library.loadStarred(true);
     if (searching && query.trim()) void library.search(query);
   }
@@ -574,9 +598,10 @@
     }
   });
 
-  function albumArt(album: Album): string {
-    return library.covers[album.coverArt ?? ""] ?? "";
-  }
+  const songsById = $derived(new Map(library.songs.map((song) => [song.id, song])));
+  const keptSongs = $derived(keep.rows.map((song) => ({ ...songsById.get(song.id), ...song })));
+
+  function albumArt(album: Album): string { return library.covers[album.coverArt ?? ""] ?? ""; }
 
   function artistAlbums(artist: Artist): Album[] {
     return artist.album ?? [];
@@ -599,6 +624,8 @@
         id="btn-shuffle"
         title="Shuffle your library"
         aria-label="Shuffle your library"
+        disabled={shuffling}
+        aria-busy={shuffling}
         onclick={() => void shuffleAll()}
       >
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -649,6 +676,15 @@
     {onrename}
   />
 
+  <nav id="appnav" class="tabs player-mobile-nav" aria-label="Main navigation">
+    <div class="navmain">
+      <button type="button" class="tab" class:on={tab === "albums"} aria-current={tab === "albums" ? "page" : undefined} onclick={() => open("albums")}>Albums</button>
+      <button type="button" class="tab" class:on={tab === "songs"} aria-current={tab === "songs" ? "page" : undefined} onclick={() => open("songs")}>Songs</button>
+      <button type="button" class="tab" class:on={tab === "playlists"} aria-current={tab === "playlists" ? "page" : undefined} onclick={() => open("playlists")}>Playlists</button>
+      <button type="button" class="tab" class:on={tab === "kept"} aria-current={tab === "kept" ? "page" : undefined} onclick={() => open("kept")}>Downloads</button>
+      <button type="button" class="tab" onclick={() => (settingsOpen = true)}>Settings</button>
+    </div>
+  </nav>
   <div id="toast" class:on={!!notice} role="status" aria-live="polite">{notice}</div>
 
   {#if offline}
@@ -884,13 +920,13 @@
           <AlbumCard
             {library}
             {album}
-            art={albumArt(album)}
+
             starred={Boolean(album.starred)}
             onopen={() => void library.openAlbum(album.id)}
             onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
             onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
             onstar={() => void library.toggleStar("album", album.id)}
-            ondownload={() => void library.openAlbum(album.id).then((full) => full && keepAlbum(full))}
+            ondownload={() => keepAlbum(album)}
           />
         {/each}
       </div>
@@ -995,13 +1031,13 @@
             <AlbumCard
               {library}
               {album}
-              art={albumArt(album)}
+
               starred={Boolean(album.starred)}
               onopen={() => void library.openAlbum(album.id)}
               onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
               onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
               onstar={() => void library.toggleStar("album", album.id)}
-              ondownload={() => void library.openAlbum(album.id).then((full) => full && keepAlbum(full))}
+              ondownload={() => keepAlbum(album)}
             />
           {/if}
         {/each}
@@ -1038,12 +1074,12 @@
           <AlbumCard
             {library}
             {album}
-            art={albumArt(album)}
+
             onopen={() => void library.openAlbum(album.id)}
             onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
             onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
             onstar={() => void library.toggleStar("album", album.id)}
-            ondownload={() => void library.openAlbum(album.id).then((full) => full && keepAlbum(full))}
+            ondownload={() => keepAlbum(album)}
           />
         {/each}
       </div>
@@ -1082,19 +1118,31 @@
         enterkeyhint="done"
       />
       <button type="submit" class="chip small" disabled={!newName.trim()}>Create</button>
+      <button type="button" class="chip small" disabled={library.loadingPlaylists} aria-busy={library.loadingPlaylists}
+        onclick={() => void library.loadPlaylists(true)}>{library.loadingPlaylists ? "Refreshing…" : "Refresh playlists"}</button>
     </form>
+    {#if library.playlistsError}<p class="hint" role="status">{library.playlistsError}</p>{/if}
+    {#if !library.playlists.length && !library.loadingPlaylists && !library.playlistsError}
+      <p class="hint" role="status">No playlists on this server yet.</p>
+    {/if}
     <div class="songtable">
       {#each library.playlists as playlist (playlist.id)}
-        <button type="button" class="songrow albumrow" onclick={() => void library.openPlaylist(playlist.id)}>
+        <div class="songrow albumrow">
           <div class="idx"></div>
           <div class="thumb"></div>
-          <div class="st"><span class="sttext"><b>{playlist.name}</b></span></div>
+          <button type="button" class="st playlist-open" onclick={() => void library.openPlaylist(playlist.id)}><span class="sttext"><b>{playlist.name}</b></span></button>
           <div class="sartist">Playlist</div>
           <div class="salbum">{playlist.songCount ?? 0} songs</div>
           <div class="votes"></div>
           <div class="sdur"></div>
-          <span class="send"></span>
-        </button>
+          <span class="playlist-actions">{#if keep.ready}<button type="button" class="sdl"
+            disabled={downloadingCollections.includes(`playlist:${playlist.id}`)}
+            aria-busy={downloadingCollections.includes(`playlist:${playlist.id}`)}
+            title="Download playlist for offline" aria-label={`Download ${playlist.name} for offline`}
+            onclick={() => void downloadCollection("playlist", playlist.id)}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
+          </button>{/if}</span>
+        </div>
       {/each}
     </div>
   {:else if tab === "kept"}
@@ -1111,7 +1159,7 @@
       </div>
       <div class="detaillist tracklist">
         <SongTable
-          songs={keep.rows}
+          songs={keptSongs}
           currentId={player.track?.id ?? null}
           playing={player.playing}
           {sort}
@@ -1119,12 +1167,12 @@
           canStar={false}
           empty="No songs are kept on this device."
           onsort={setSort}
-          onplay={(index) => playRow(sortSongs(keep.rows, sort, dir), index)}
-          onqueue={(index) => {const song = sortSongs(keep.rows, sort, dir)[index]; if (song) queue(song);}}
+          onplay={(index) => playRow(sortSongs(keptSongs, sort, dir), index)}
+          onqueue={(index) => {const song = sortSongs(keptSongs, sort, dir)[index]; if (song) queue(song);}}
           onstar={() => {}}
           ondownload={(song) => void keep.forget(song.id)}
           onremove={(index) => {
-            const song = sortSongs(keep.rows, sort, dir)[index];
+            const song = sortSongs(keptSongs, sort, dir)[index];
             if (song) void keep.forget(song.id);
           }}
         />

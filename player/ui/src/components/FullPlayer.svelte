@@ -7,10 +7,10 @@
    * `min(86vw,520px,54vh,calc(100vh - 360px))`, the 55 px foot glyphs, the 44 px heart box) are
    * the record's numbers.
    *
-   * What is not here is what the host puts there and this client does not own: cue pads, the
-   * equalizer, AutoDJ, and the "add to my library" chip. Those write to a HardlyListening
+   * What is not here is what the host puts there and this client does not own: cue pads, AutoDJ, and the "add to my library" chip. Those write to a HardlyListening
    * catalogue. The Lyrics reading stays because a Subsonic server can answer it.
    */
+  import { EQ_LABELS } from "../lib/player/equalizer";
   import { tick } from "svelte";
   import { SVG } from "../lib/ui/icons";
   import type { PlayerStore } from "../lib/player/store.svelte";
@@ -43,6 +43,12 @@
      the button when the reading returns. */
   let { player, open, onclose, queueOpen, onqueue, onartist, onalbum }: Props = $props();
 
+  let eqOpen = $state(false);
+  $effect(() => { if (!open || queueOpen) eqOpen = false; });
+  function eqBand(index: number, value: number): void {
+    const gains = [...player.equalizer.gains]; gains[index] = value;
+    player.setEqualizer({ ...player.equalizer, enabled: true, gains });
+  }
   let seeking = $state(false);
   let seekAt = $state(0);
 
@@ -347,6 +353,7 @@
   id="player-full"
   class:on={open}
   class:queue-open={landed}
+  class:eq-open={eqOpen}
   role="dialog"
   aria-modal="true"
   aria-label="Now playing"
@@ -437,6 +444,21 @@
       <QueuePanel player={player} open={queueOpen} onclose={() => onqueue()} />
     </div>
 
+    <div class="pf-eq" id="pf-eq" hidden={!eqOpen}>
+      <div class="pf-eq-head"><b>Equalizer</b>
+        <button type="button" id="pf-eq-bypass" aria-pressed={!player.equalizer.enabled} onclick={() => player.setEqualizer({...player.equalizer, enabled: !player.equalizer.enabled})}>Bypass</button>
+        <button type="button" id="pf-eq-flat" onclick={() => player.setEqualizer({...player.equalizer, gains: [0,0,0,0,0,0], enabled: false, loudness: false})}>Flat</button>
+        <button type="button" id="pf-eq-close" onclick={() => (eqOpen = false)}>Close</button>
+      </div>
+      <div class="pf-eq-bands" id="pf-eq-bands">
+        {#each EQ_LABELS as label, index (label)}
+          <label class="pf-eq-band"><span>{label}</span><input type="range" min="-12" max="12" step="1" value={player.equalizer.gains[index]} aria-label={`${label} gain`} oninput={(event) => eqBand(index, Number(event.currentTarget.value))} /><output>{player.equalizer.gains[index]} dB</output></label>
+        {/each}
+      </div>
+      <label class="pf-eq-loud"><input type="checkbox" checked={player.equalizer.loudness} onchange={(event) => player.setEqualizer({...player.equalizer, enabled: true, loudness: event.currentTarget.checked})} /><span><b>Loudness</b> — bass lift and softer highs.</span></label>
+      <p class="pf-eq-note">On iPhone, bypass the equalizer for playback with the screen locked.</p>
+    </div>
+
     <input
       class="pf-seek"
       type="range"
@@ -470,7 +492,7 @@
       <button class="iconbtn small" id="pfrepeat" type="button" title={repeatLabel} aria-label="Repeat" class:on={player.repeat !== "off"} aria-pressed={player.repeat !== "off"} onclick={() => player.cycleRepeat()}>{@html player.repeat === "one" ? SVG.repeatOne(16) : SVG.repeat(16)}</button>
     </div>
     <div class="pf-foot">
-      <div class="pf-side pf-start"></div>
+      <div class="pf-side pf-start"><button type="button" class="iconbtn" id="pfeq" aria-label="Equalizer" title="Equalizer" aria-expanded={eqOpen} aria-controls="pf-eq" class:on={eqOpen} onclick={() => { if (queueOpen) onqueue(); eqOpen = !eqOpen; }}><svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6.2m0 4.4V20M12 4v2.6m0 4.4V20M18 4v10.4m0 4.4V20"/><circle cx="6" cy="12.4" r="2.2"/><circle cx="12" cy="8.8" r="2.2"/><circle cx="18" cy="16.6" r="2.2"/></svg></button></div>
       <button
         type="button"
         class="iconbtn"

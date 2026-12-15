@@ -1,0 +1,219 @@
+// Built app -> Tauri seam -> real Python/Subsonic fixture -> real silent media playback.
+// Kept files/cache persist in this fixture across a WebView reload; production data is untouched.
+const http=require('http'),fs=require('fs'),path=require('path'),assert=require('assert');
+const {spawn}=require('child_process'),{createInterface}=require('readline');
+const engines=require('./_pw.cjs');
+const root=path.join(__dirname,'../player/ui/dist');
+(async()=>{
+ const backend=spawn('python3',['-u','tests/player_fixture.py'],{cwd:path.join(__dirname,'..'),env:{...process.env,TMPDIR:'/tmp',PYTHONPATH:'tests:.'},stdio:['pipe','pipe','pipe']});
+ let stderr='';backend.stderr.on('data',d=>stderr+=d);
+ const lines=createInterface({input:backend.stdout}),waiting=[];let startup;
+ const ready=new Promise((resolve,reject)=>{startup=resolve;backend.once('error',reject);backend.once('exit',code=>{if(code)reject(new Error(stderr));});});
+ lines.on('line',line=>{try{const data=JSON.parse(line);if(startup){startup(data);startup=null;}else waiting.shift()?.(data);}catch{}});
+ const config=await ready;
+ const api=async(endpoint,params={})=>{
+  const q=new URLSearchParams({u:config.device.username,p:config.device.password,f:'json',...Object.fromEntries(Object.entries(params).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]))});
+  return fetch(`http://127.0.0.1:${config.port}/rest/${endpoint}.view?${q}`);
+ };
+ const command=action=>new Promise(resolve=>{waiting.push(resolve);backend.stdin.write(JSON.stringify({action})+'\n');});
+ let offline=false,remoteRequests=0;const bridgeCalls={};
+ const kept=new Map(),snapshots=new Map(),art=new Set();
+ const server=http.createServer(async(req,res)=>{
+  try{
+   const url=new URL(req.url,'http://fixture');
+   if(url.pathname.startsWith('/api/')){
+    let raw='';for await(const chunk of req)raw+=chunk;
+    const response=await fetch(`http://127.0.0.1:${config.port}${req.url}`,{method:req.method,
+      headers:{cookie:config.cookie,origin:'https://music.example','accept-encoding':'identity',...(req.headers['content-type']?{'content-type':req.headers['content-type']}:{}),...(req.headers.range?{range:req.headers.range}:{})},
+      ...(!['GET','HEAD'].includes(req.method)?{body:raw}:{})});
+    const headers={'content-type':response.headers.get('content-type')||'application/octet-stream'};
+    if(response.headers.get('content-range'))headers['content-range']=response.headers.get('content-range');
+    return res.writeHead(response.status,headers).end(Buffer.from(await response.arrayBuffer()));
+   }
+   if(url.pathname.startsWith('/art/'))return res.writeHead(200,{'content-type':'image/png'}).end(fs.readFileSync(path.join(__dirname,'../player/src-tauri/icons/128x128.png')));
+   if(url.pathname==='/bridge'){
+    let raw='';for await(const chunk of req)raw+=chunk;
+    const {command:cmd,args={}}=JSON.parse(raw);bridgeCalls[cmd]=(bridgeCalls[cmd]||0)+1;let result=null;
+    if(cmd==='art_cached')result=art.has(args.coverArt)?`/art/${args.coverArt}`:null;
+    else if(cmd==='art_keep'){art.add(args.coverArt);result=`/art/${args.coverArt}`;}
+    else if(cmd==='subsonic_cover')result=`/art/${args.coverArtId}`;
+    else if(cmd==='native_audio_available')result=false;
+    else if(cmd==='accounts_mode')result='file';
+    else if(cmd==='cache_get')result=snapshots.get(args.accountId)||null;
+    else if(cmd==='cache_put'){snapshots.set(args.accountId,args.value);}
+    else if(cmd==='keep_list')result=[...kept.values()].map(({bytesBuffer,...row})=>row);
+    else if(cmd==='keep_source')result=kept.has(args.songId)?`http://127.0.0.1:${server.address().port}/kept/${args.songId}`:null;
+    else if(cmd==='keep_remove')kept.delete(args.songId);
+    else if(cmd==='subsonic_source')result={url:`http://127.0.0.1:${server.address().port}/remote/${args.songId}`};
+    else if(cmd==='keep_add'){
+     if(offline)throw new Error('No connection');
+     const response=await api('stream',{id:args.song.id});assert(response.ok);
+     const bytesBuffer=Buffer.from(await response.arrayBuffer());
+     const row={...args.song,bytesBuffer,bytes:bytesBuffer.length,keptAt:1};kept.set(row.id,row);result={...args.song,bytes:row.bytes,keptAt:1};
+    }else if(cmd==='subsonic_request'){
+     remoteRequests++;if(offline)throw new Error('No connection');
+     result=await(await api(args.endpoint,args.params)).json();
+    }
+    return res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({result}));
+   }
+   if(url.pathname.startsWith('/kept/')){
+    const row=kept.get(url.pathname.split('/').pop());if(!row)return res.writeHead(404).end();
+    return res.writeHead(200,{'content-type':'audio/wav','content-length':row.bytesBuffer.length}).end(row.bytesBuffer);
+   }
+   if(url.pathname.startsWith('/remote/')){
+    if(offline)return res.writeHead(503).end();
+    const upstream=await api('stream',{id:url.pathname.split('/').pop()});
+    return res.writeHead(upstream.status,{'content-type':'audio/wav'}).end(Buffer.from(await upstream.arrayBuffer()));
+   }
+   let file=path.join(root,url.pathname==='/'?'index.html':url.pathname);
+   if(url.pathname==='/site/')file=path.join(__dirname,'../web/index.html');
+   else if(!fs.existsSync(file))file=path.join(__dirname,'../web',url.pathname);
+   if(!fs.existsSync(file))return res.writeHead(404).end();
+   res.writeHead(200,{'content-type':{'.html':'text/html','.css':'text/css','.js':'text/javascript'}[path.extname(file)]||'application/octet-stream'}).end(fs.readFileSync(file));
+  }catch(error){res.writeHead(503,{'content-type':'application/json'}).end(JSON.stringify({error:error.message}));}
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const out=process.env.HL_CAPTURE_DIR; if(out)fs.mkdirSync(out,{recursive:true});
+ try{
+  for(const engine of (process.env.HL_SITE_ONLY?[]:(process.env.HL_BROWSER||'chromium').split(','))){
+   offline=false;kept.clear();snapshots.clear();remoteRequests=0;
+   const browser=await engines[engine].launch();
+   try{
+    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});page.setDefaultTimeout(10000);
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.addInitScript(()=>{
+     window.__eqFilters=[];
+     const createFilter=AudioContext.prototype.createBiquadFilter;
+     AudioContext.prototype.createBiquadFilter=function(){const filter=createFilter.call(this);window.__eqFilters.push(filter);return filter;};
+     window.__audioSources=[];const play=HTMLMediaElement.prototype.play;
+     HTMLMediaElement.prototype.play=function(){window.__audioSources.push(this.src);return play.call(this);};
+     if(!localStorage.getItem('hl.player.accounts'))localStorage.setItem('hl.player.accounts',JSON.stringify({version:1,activeId:'fixture',accounts:[{id:'fixture',server:'https://fixture.invalid',username:'phone',label:'Fixture',form:'password',added:'2026-12-01'}]}));
+     window.__TAURI__={core:{invoke:async(command,args={})=>{
+      const body=await(await fetch('/bridge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command,args})})).json();
+      if(body.error)throw new Error(body.error);return body.result;
+     }}};
+    });
+    const base=`http://127.0.0.1:${server.address().port}`;
+    await page.goto(base,{waitUntil:'domcontentloaded'});
+    await page.locator('[data-album]').first().waitFor();
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-album] img')].some(img=>img.complete&&img.naturalWidth>1));
+    if(out)await page.screenshot({path:path.join(out,`${engine}-albums.png`)});
+    await page.locator('[data-view="playlists"]').tap();
+    await page.getByRole('button',{name:'Set',exact:true}).waitFor();
+    await command('add_playlist');
+    await page.getByRole('button',{name:'Refresh playlists',exact:true}).tap();
+    await page.getByRole('button',{name:'Fresh playlist',exact:true}).waitFor();
+    if(out)await page.screenshot({path:path.join(out,`${engine}-playlists-debug.png`)});
+    await page.getByRole('button',{name:'Download Set for offline',exact:true}).tap();
+    await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Downloaded for offline'),null,{polling:100});
+    assert(kept.size>=1,'playlist audio was actually fetched');
+    assert((await page.locator('.playlist-open').count())>=2,'refresh must show current server playlists');
+    if(out)await page.screenshot({path:path.join(out,`${engine}-playlists.png`)});
+    await page.locator('[data-view="albums"]').tap();
+    await page.getByRole('button',{name:'Download album for offline',exact:true}).first().tap();
+    await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Downloaded for offline'),null,{polling:100}).catch(async e=>{console.error('album download state',await page.locator('#toast').textContent(),bridgeCalls);if(out)await page.screenshot({path:path.join(out,`${engine}-album-failure.png`)});throw e;});
+    assert.equal(await page.locator('#view-library.detail-open').count(),0,'download keeps the album wall open');
+    await page.locator('[data-view="songs"]').tap();
+    const songDownload=page.getByRole('button',{name:'Download song for offline',exact:true});
+    if(await songDownload.count()){
+      await songDownload.first().tap();await page.getByRole('button',{name:'Downloaded for offline',exact:true}).nth(2).waitFor();
+    }
+    await page.locator('#btn-shuffle').tap();
+    await page.waitForFunction(()=>document.getElementById('plplay')?.getAttribute('aria-label')==='Pause');
+    await page.locator('#plplay').tap();
+    // Open by dragging artwork, then retreat/cancel and reopen from the title.
+    const drag=async(selector,distance,cancel=false)=>{
+      const box=await page.locator(selector).boundingBox();assert(box);
+      const x=box.x+box.width/2,y=box.y+box.height/2;
+      if(engine==='chromium'){
+        const cdp=await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+        for(let n=1;n<=8;n++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-distance*n/8}]});
+        await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]});await cdp.detach();
+      }else{
+        await page.locator(selector).dispatchEvent('pointerdown',{pointerId:9,isPrimary:true,pointerType:'touch',button:0,clientX:x,clientY:y});
+        await page.locator(selector).dispatchEvent('pointermove',{pointerId:9,isPrimary:true,pointerType:'touch',clientX:x,clientY:y-distance});
+        await page.locator(selector).dispatchEvent(cancel?'pointercancel':'pointerup',{pointerId:9,isPrimary:true,pointerType:'touch',clientX:x,clientY:y-distance});
+      }
+    };
+    await drag('#plartwrap',100,true);
+    await page.waitForFunction(()=>!document.getElementById('player-full').classList.contains('drag-preview'),null,{polling:100});
+    assert.equal(await page.locator('#player-full.on').count(),0,'cancelled drag stays compact');
+    await drag('#plartwrap',90);
+    await page.locator('#player-full.on').waitFor();
+    await page.waitForFunction(()=>!document.getElementById('player-full').classList.contains('drag-preview'),null,{polling:100});
+
+    await page.locator('#pfclose').waitFor();
+    await page.waitForTimeout(350);
+    if(out)await page.screenshot({path:path.join(out,`${engine}-fullscreen.png`)});
+    await page.getByRole('button',{name:'Equalizer',exact:true}).tap();
+    await page.getByRole('slider',{name:'60 Hz gain',exact:true}).fill('8');
+    await page.waitForFunction(()=>window.__eqFilters[0]?.gain.value>7,null,{polling:100});
+    const response=await page.evaluate(()=>{
+      const magnitude=new Float32Array(1),phase=new Float32Array(1);
+      window.__eqFilters[0].getFrequencyResponse(new Float32Array([40]),magnitude,phase);return magnitude[0];
+    });
+    assert(response>1.5,'EQ changes the real audio filter response');
+    await page.getByRole('button',{name:'Bypass',exact:true}).tap();
+    await page.waitForFunction(()=>Math.abs(window.__eqFilters[0].gain.value)<.01,null,{polling:100});
+    await page.locator('#pf-eq-close').tap();
+
+    await page.locator('#pfclose').tap();
+    const nav=page.getByRole('navigation',{name:'Main navigation'});
+    await nav.getByRole('button',{name:'Downloads',exact:true}).tap();
+    await page.locator('.songrow').first().waitFor();
+    const navBox=await nav.boundingBox(),barBox=await page.locator('#player').boundingBox();
+    assert(navBox&&barBox&&Math.abs(barBox.y+barBox.height-navBox.y)<3,'compact player sits directly above mobile navigation');
+    assert(snapshots.size>0,'library snapshot persisted before offline relaunch');
+    offline=true;remoteRequests=0;
+    await page.reload({waitUntil:'domcontentloaded'});
+    await page.locator('#btn-shuffle').waitFor();
+    await page.locator('[data-view="kept"]').tap();
+    await page.locator('.songrow').first().waitFor();
+    await page.locator('#btn-shuffle').tap();
+    await page.waitForFunction(()=>document.getElementById('plplay')?.getAttribute('aria-label')==='Pause');
+    await page.waitForFunction(()=>document.getElementById('plart')?.naturalWidth>1,null,{polling:100});
+    assert(await page.evaluate(()=>window.__audioSources.some(src=>src.includes('/kept/'))),'offline media reads the kept file');
+    await page.locator('#plplay').tap();
+    await page.waitForTimeout(300);
+    assert(remoteRequests<20,'offline startup must not enter a request/retry loop');
+    if(errors.length)console.error('full app errors',JSON.stringify(errors));
+    assert.deepEqual(errors,[],'no unhandled full-app errors');
+    if(out)await page.screenshot({path:path.join(out,`${engine}-offline.png`)});
+    console.log(`PASS ${engine}: real Subsonic playlist refresh; playlist/album/song audio downloads; playback; fullscreen; persisted offline cold launch/local playback; bounded failures`);
+    await page.close();
+   }finally{await browser.close();}
+  }
+  if(process.env.HL_WEB_JOURNEY==='1')for(const engine of (process.env.HL_BROWSER||'chromium').split(',')){
+   offline=false;
+   const browser=await engines[engine].launch();
+   try{
+    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,serviceWorkers:'block'});
+    page.setDefaultTimeout(10000);
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(`http://127.0.0.1:${server.address().port}/site/`,{waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>typeof libAll!=='undefined'&&libAll.length>=3);
+    await page.locator('#btn-shuffle').tap();
+    await page.waitForFunction(()=>typeof playerAudio!=='undefined'&&!playerAudio.paused);
+    await page.locator('#plplay').tap();
+    await page.waitForTimeout(400);
+    await page.locator('#pltitle').tap();
+    await page.locator('#player-full.on').waitFor().catch(async error=>{console.error('website state',await page.evaluate(()=>({playingId,errors:document.getElementById('toast')?.textContent,cls:document.getElementById('player-full').className,click:typeof document.getElementById('plmeta').onclick})));throw error;});
+    await page.waitForTimeout(350);
+    if(out)await page.screenshot({path:path.join(out,`${engine}-website-fullscreen.png`)});
+    await page.locator('#pfeq').tap();
+    await page.locator('#pf-eq-bands input').first().waitFor();
+    await page.locator('#pf-eq-close').tap();
+    await page.locator('#pfclose').tap();
+    await page.waitForFunction(()=>!document.body.classList.contains('fullplayer'));
+    assert.deepEqual(errors,[],'website has no unhandled page errors');
+    console.log(`PASS ${engine} website: real library, header shuffle/media playback, fullscreen and EQ panel/close`);
+    await page.close();
+   }finally{await browser.close();}
+  }
+ }finally{
+  server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  backend.stdin.write('{"action":"stop"}\n');backend.stdin.end();
+  await new Promise(resolve=>backend.once('exit',resolve));
+ }
+})().catch(error=>{console.error(error);process.exitCode=1;});

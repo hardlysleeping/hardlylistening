@@ -46,6 +46,8 @@ border-top:1px solid var(--line);backdrop-filter:blur(10px)}
 
 #player .pmeta{min-width:0;flex:0 1 240px}
 
+#player button.ptitle{display:block;width:100%;min-height:0;border:0;border-radius:0;padding:0;background:none;color:inherit;box-shadow:none}
+
 #player .ptitle{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* The second line is two controls: the artist, then the release. They sit in one row so
@@ -136,6 +138,9 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   padding:0 20px calc(22px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}
 
 #player-full.on{display:flex}
+#player-full.drag-preview{display:flex;pointer-events:none;animation:none;will-change:transform}
+#player{touch-action:pan-x}
+#player .pmeta-open,#player #plartwrap{touch-action:pan-x}
 
 @media(prefers-reduced-motion:reduce){
   #player.on,#player-full.on{animation:none}

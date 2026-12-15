@@ -12,6 +12,7 @@
  * track, and the store asks the server for each source as it goes.
  */
 
+import { Equalizer, type EqualizerSettings } from "./equalizer";
 import type { Song } from "../subsonic";
 
 export type Repeat = "off" | "all" | "one";
@@ -44,6 +45,7 @@ export interface AudioEngine {
   setVolume(volume: number): void;
   setMuted(muted: boolean): void;
   destroy(): void;
+  setEqualizer?(settings: EqualizerSettings): void;
 
   /**
    * Fetch a source that is expected next, without playing it.
@@ -80,6 +82,7 @@ export class WebAudioEngine implements AudioEngine {
   #standby: HTMLAudioElement;
   #events: EngineEvents;
   #lastDuration = 0;
+  #equalizer: Equalizer | null = null;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
   constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
@@ -98,6 +101,7 @@ export class WebAudioEngine implements AudioEngine {
   #element(make: () => HTMLAudioElement): HTMLAudioElement {
     const audio = make();
     audio.preload = "metadata";
+    audio.crossOrigin = "anonymous";
     const mine = () => audio === this.#active;
 
     audio.addEventListener("timeupdate", () => {
@@ -199,6 +203,7 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   play(): void {
+    this.#equalizer?.resume();
     /* A rejected `play()` is the autoplay policy, not a broken track: the store keeps the
        queue and the button stays a play button, which is the honest state. What is not honest
        is silence about *which* refusal it was — that reads as a track that ended for no
@@ -240,7 +245,16 @@ export class WebAudioEngine implements AudioEngine {
     this.#standby.muted = muted;
   }
 
+  setEqualizer(settings: EqualizerSettings): void {
+    if (!this.#equalizer && !settings.enabled) return;
+    try {
+      this.#equalizer ??= new Equalizer([this.#active, this.#standby]);
+      this.#equalizer.apply(settings);
+    } catch { this.#events.error("The equalizer could not start on this device"); }
+  }
+
   destroy(): void {
+    this.#equalizer?.destroy();
     this.#drop(this.#active);
     this.#drop(this.#standby);
   }
