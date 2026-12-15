@@ -165,12 +165,12 @@
     position: fixed;
     inset: 0;
     background: #000a;
-    z-index: 60;
+    z-index: 100;
   }
 
   .sheet {
     position: fixed;
-    z-index: 61;
+    z-index: 101;
     left: 50%;
     transform: translateX(-50%);
     bottom: 0;

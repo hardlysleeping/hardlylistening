@@ -15,9 +15,12 @@ import { WebAudioEngine, type EngineEvents } from "./engine";
 
 class FakeAudio {
   src = "";
+  currentSrc = "";
   preload = "";
+  crossOrigin = "";
   volume = 1;
   muted = false;
+  paused = true;
   currentTime = 0;
   duration = Number.NaN;
   readyState = 0;
@@ -25,10 +28,14 @@ class FakeAudio {
 
   load = vi.fn(() => {});
   play = vi.fn(async () => {
+    this.paused = false;
     this.fire("play");
     this.fire("playing");
   });
-  pause = vi.fn(() => this.fire("pause"));
+  pause = vi.fn(() => {
+    this.paused = true;
+    this.fire("pause");
+  });
   removeAttribute = vi.fn((name: string) => {
     if (name === "src") this.src = "";
   });
@@ -136,6 +143,78 @@ describe("a warmed source", () => {
     engine.preload(null);
 
     expect(second.removeAttribute).toHaveBeenCalledWith("src");
+  });
+});
+
+describe("equalizer initialization", () => {
+  it("coalesces changes and applies the latest curve after the CORS probe", async () => {
+    let finishProbe!: (response: Response) => void;
+    const probe = new Promise<Response>((resolve) => { finishProbe = resolve; });
+    const fetchMock = vi.fn(() => probe);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const makeParam = () => {
+      const param = { value: 0, setTargetAtTime: vi.fn((value: number) => { param.value = value; }) };
+      return param;
+    };
+    const filters: Array<{ gain: ReturnType<typeof makeParam> }> = [];
+    const context = {
+      currentTime: 0,
+      state: "running",
+      destination: {},
+      createBiquadFilter: vi.fn(() => {
+        const filter = { gain: makeParam(), frequency: { value: 0 }, Q: { value: 0 }, type: "", connect: vi.fn() };
+        filters.push(filter);
+        return filter;
+      }),
+      createGain: vi.fn(() => ({ gain: makeParam(), connect: vi.fn() })),
+      createDynamicsCompressor: vi.fn(() => ({ threshold: makeParam(), ratio: makeParam(), connect: vi.fn() })),
+      createMediaElementSource: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
+      resume: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+    };
+    vi.stubGlobal("AudioContext", vi.fn(() => context));
+
+    try {
+      const { engine, elements } = harness();
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      engine.setEqualizer({ enabled: true, gains: [1, 0, 0, 0, 0, 0], loudness: false });
+      engine.setEqualizer({ enabled: true, gains: [4, 0, 0, 0, 0, 0], loudness: false });
+      engine.setEqualizer({ enabled: true, gains: [7, 0, 0, 0, 0, 0], loudness: false });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      finishProbe(new Response(null, { status: 206 }));
+      await vi.waitFor(() => expect(context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      expect(filters[0]?.gain.setTargetAtTime).toHaveBeenLastCalledWith(7, 0, 0.015);
+      expect((elements[0] as FakeAudio).crossOrigin).toBe("anonymous");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("honors a bypass requested before the CORS probe completes", async () => {
+    let finishProbe!: (response: Response) => void;
+    const probe = new Promise<Response>((resolve) => { finishProbe = resolve; });
+    const fetchMock = vi.fn(() => probe);
+    const audioContext = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", audioContext);
+
+    try {
+      const { engine } = harness();
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      engine.setEqualizer({ enabled: true, gains: [6, 0, 0, 0, 0, 0], loudness: false });
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      finishProbe(new Response(null, { status: 206 }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(audioContext).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

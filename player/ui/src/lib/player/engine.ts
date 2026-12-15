@@ -83,6 +83,8 @@ export class WebAudioEngine implements AudioEngine {
   #events: EngineEvents;
   #lastDuration = 0;
   #equalizer: Equalizer | null = null;
+  #equalizerSetup: Promise<void> | null = null;
+  #pendingEqualizerSettings: EqualizerSettings | null = null;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
   constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
@@ -245,11 +247,15 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   setEqualizer(settings: EqualizerSettings): void {
-    if (!settings.enabled && !this.#equalizer) return;
+    this.#pendingEqualizerSettings = settings;
     if (this.#equalizer) {
       this.#equalizer.apply(settings);
       return;
     }
+    if (!settings.enabled && !this.#equalizerSetup) return;
+    // Slider, Flat and Bypass changes can all arrive while the CORS probe is in flight.
+    // Keep one probe and let its continuation read the newest settings.
+    if (this.#equalizerSetup) return;
     // A WebAudio source silences cross-origin media unless the server grants CORS. Probe
     // before changing the playing element: servers without CORS keep their ordinary media
     // path and remain audible, with an explicit message that EQ is unavailable.
@@ -257,19 +263,25 @@ export class WebAudioEngine implements AudioEngine {
     if (!url) { this.#events.error("Start a track before enabling the equalizer"); return; }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
-    void fetch(url, { mode: "cors", headers: { Range: "bytes=0-0" }, signal: controller.signal })
-      .then(async (response) => {
+    this.#equalizerSetup = (async () => {
+      try {
+        const response = await fetch(url, { mode: "cors", headers: { Range: "bytes=0-0" }, signal: controller.signal });
         if (!response.ok && response.status !== 206) throw new Error("CORS unavailable");
         await response.body?.cancel();
+        const latest = this.#pendingEqualizerSettings;
+        if (!latest?.enabled) return;
         const active = this.#active, standby = this.#standby;
         const source = active.currentSrc || active.src;
+        // A track may change during the probe. Do not enable WebAudio on an unprobed URL;
+        // the finally block will start one fresh probe for the current source.
+        if (source !== url) return;
         const standbySource = standby.currentSrc || standby.src;
         const position = active.currentTime;
         const wasPlaying = !active.paused;
         active.crossOrigin = "anonymous";
         standby.crossOrigin = "anonymous";
         this.#equalizer = new Equalizer([active, standby]);
-        this.#equalizer.apply(settings);
+        this.#equalizer.apply(latest);
         // Reload through the now-authorized WebAudio path and resume at the same playhead.
         active.addEventListener("loadedmetadata", () => {
           active.currentTime = position;
@@ -281,9 +293,21 @@ export class WebAudioEngine implements AudioEngine {
         active.src = source;
         active.load();
         if (standbySource) { standby.src = standbySource; standby.load(); }
-      })
-      .catch(() => this.#events.error("This server does not allow equalizer access; playback continues without EQ"))
-      .finally(() => clearTimeout(timer));
+      }
+      catch {
+        if (this.#pendingEqualizerSettings?.enabled && (this.#active.currentSrc || this.#active.src) === url) {
+          this.#events.error("This server does not allow equalizer access; playback continues without EQ");
+        }
+      } finally {
+        clearTimeout(timer);
+        this.#equalizerSetup = null;
+        const latest = this.#pendingEqualizerSettings;
+        const currentSource = this.#active.currentSrc || this.#active.src;
+        if (latest?.enabled && !this.#equalizer && currentSource && currentSource !== url) {
+          this.setEqualizer(latest);
+        }
+      }
+    })();
   }
 
   destroy(): void {
