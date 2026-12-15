@@ -87,6 +87,8 @@ export class WebAudioEngine implements AudioEngine {
   #equalizer: Equalizer | null = null;
   #equalizerSetup: Promise<void> | null = null;
   #pendingEqualizerSettings: EqualizerSettings | null = null;
+  /** Latest user intent, including while a replacement element is loading metadata. */
+  #playIntent = false;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
   constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
@@ -171,6 +173,7 @@ export class WebAudioEngine implements AudioEngine {
     this.#equalizer = null;
 
     const generation = ++this.#sourceGeneration;
+    this.#playIntent = wasPlaying;
     const active = this.#element(this.#makeAudio);
     const standby = this.#element(this.#makeAudio);
     this.#active = active;
@@ -188,7 +191,7 @@ export class WebAudioEngine implements AudioEngine {
         active.addEventListener("loadedmetadata", () => {
           if (generation !== this.#sourceGeneration || this.#active !== active) return;
           active.currentTime = position;
-          if (wasPlaying) void active.play().catch(() => {});
+          if (this.#playIntent) void active.play().catch(() => {});
         }, { once: true });
       }
       active.src = activeSource;
@@ -263,6 +266,7 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   play(): void {
+    this.#playIntent = true;
     this.#equalizer?.resume();
     /* A rejected `play()` is the autoplay policy, not a broken track: the store keeps the
        queue and the button stays a play button, which is the honest state. What is not honest
@@ -270,6 +274,7 @@ export class WebAudioEngine implements AudioEngine {
        reason. In a WebKit WebView the names are specific (`NotAllowedError` is the media
        policy, `NotSupportedError` an undecodable file), so the refusal reaches the surface. */
     void this.#active.play().catch((error: unknown) => {
+      this.#playIntent = false;
       const name = error instanceof Error ? error.name : "";
       this.#events.playing(false);
       this.#events.error(
@@ -283,6 +288,7 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   pause(): void {
+    this.#playIntent = false;
     this.#active.pause();
   }
 

@@ -270,6 +270,33 @@ describe("equalizer initialization", () => {
     }
   });
 
+  it("does not resume a bypass reload after the person pauses", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, elements } = harness();
+      const original = elements[0] as FakeAudio;
+      engine.setSource("file:///kept-song.mp3");
+      original.currentTime = 19;
+      original.paused = false;
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+      const ordinary = engine.element as unknown as FakeAudio;
+      engine.pause();
+      ordinary.fire("loadedmetadata");
+
+      expect(ordinary.currentTime).toBe(19);
+      expect(ordinary.play).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("recreates ordinary elements before probing a new source while EQ is active", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 206 }))
