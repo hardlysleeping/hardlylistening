@@ -297,6 +297,35 @@ describe("equalizer initialization", () => {
     }
   });
 
+  it("preserves the pre-reload playhead when bypass follows an unfinished EQ load", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, elements } = harness();
+      const original = elements[0] as FakeAudio;
+      engine.setSource("file:///kept-song.mp3");
+      original.currentTime = 42;
+      original.paused = false;
+      // Browser load() resets a media element's playhead and pauses it before new metadata.
+      original.load.mockImplementation(() => { original.currentTime = 0; original.paused = true; });
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+      expect(original.currentTime).toBe(0);
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+      const ordinary = engine.element as unknown as FakeAudio;
+      ordinary.fire("loadedmetadata");
+
+      expect(ordinary.currentTime).toBe(42);
+      expect(ordinary.play).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("recreates ordinary elements before probing a new source while EQ is active", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 206 }))

@@ -537,8 +537,22 @@ describe("independent library refreshes", () => {
     const first=library.loadSongs(), second=library.loadSongs();
     await vi.waitFor(()=>expect(server.randomSongs).toHaveBeenCalledTimes(1));
     release([{id:"s1",title:"One"}]);
-    await Promise.all([first,second]);
+    expect(await Promise.all([first,second])).toEqual([true, true]);
     expect(library.songs.map(song=>song.id)).toEqual(["s1"]);
+  });
+
+  it("reports whether a remote song request verified server availability", async () => {
+    const server = fake({
+      randomSongs: vi.fn()
+        .mockResolvedValueOnce([{ id: "s1", title: "Remote song" }])
+        .mockRejectedValueOnce(new Error("Server unreachable")),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    expect(await library.loadSongs(true)).toBe(true);
+    expect(await library.loadSongs(true)).toBe(false);
+    expect(library.songs.map((song) => song.id)).toEqual(["s1"]);
   });
 
   it("refreshes playlists and songs before a slow album catalogue finishes", async () => {

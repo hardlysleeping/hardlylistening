@@ -33,6 +33,8 @@
     player: PlayerStore;
     keep: KeepStore;
     onsignout: () => void;
+    /** A successful remote library request means a startup offline flag is stale. */
+    ononline?: () => void;
     /** What this device should be called. Local only; see `AccountRecord.name`. */
     onrename: (name: string) => void;
     serverLabel: string;
@@ -45,7 +47,7 @@
     offline?: boolean;
   }
 
-  let { library, player, keep, onsignout, onrename, serverLabel, appearance, who, name, released, offline = false }: Props = $props();
+  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false }: Props = $props();
 
   let settingsOpen = $state(false);
 
@@ -300,8 +302,17 @@
     if (shuffling) return;
     shuffling = true;
     try {
-      const local = offline || !navigator.onLine;
-      if (!local && !library.songs.length) await library.loadSongs();
+      let local = offline || !navigator.onLine;
+      if (offline && navigator.onLine) {
+        // `offline` describes how this launch started. A successful request proves the server
+        // has returned; refresh even when a device snapshot already supplied a stale song list.
+        if (await library.loadSongs(true)) {
+          local = false;
+          ononline?.();
+        }
+      } else if (!local && !library.songs.length) {
+        await library.loadSongs();
+      }
       const list: Song[] = local ? keptSongs.slice() : library.songs.slice();
       if (!list.length) {
         say(local ? "No songs kept for offline shuffle yet." : library.error || "No songs to shuffle yet.");

@@ -89,6 +89,13 @@ export class WebAudioEngine implements AudioEngine {
   #pendingEqualizerSettings: EqualizerSettings | null = null;
   /** Latest user intent, including while a replacement element is loading metadata. */
   #playIntent = false;
+  /** Position and source captured before WebAudio reloads an element and resets its playhead. */
+  #equalizerRestore: {
+    source: string;
+    standbySource: string | null;
+    position: number;
+    generation: number;
+  } | null = null;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
   constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
@@ -174,6 +181,7 @@ export class WebAudioEngine implements AudioEngine {
 
     const generation = ++this.#sourceGeneration;
     this.#playIntent = wasPlaying;
+    this.#equalizerRestore = null;
     const active = this.#element(this.#makeAudio);
     const standby = this.#element(this.#makeAudio);
     this.#active = active;
@@ -316,8 +324,11 @@ export class WebAudioEngine implements AudioEngine {
     if (this.#equalizer) {
       if (!settings.enabled) {
         const source = this.#active.currentSrc || this.#active.src;
-        const standbySource = this.#standby.currentSrc || this.#standby.src;
-        this.#restoreOrdinaryElements(source || null, standbySource || null, this.#active.currentTime, !this.#active.paused);
+        const pending = this.#equalizerRestore;
+        const sameRestore = pending && pending.generation === this.#sourceGeneration && pending.source === source;
+        const standbySource = sameRestore ? pending.standbySource : this.#standby.currentSrc || this.#standby.src;
+        const position = sameRestore ? pending.position : this.#active.currentTime;
+        this.#restoreOrdinaryElements(source || null, standbySource || null, position, this.#playIntent);
         return;
       }
       this.#equalizer.apply(settings);
@@ -350,6 +361,8 @@ export class WebAudioEngine implements AudioEngine {
         const position = active.currentTime;
         const wasPlaying = !active.paused;
         const sourceGeneration = this.#sourceGeneration;
+        this.#playIntent = wasPlaying;
+        this.#equalizerRestore = { source, standbySource: standbySource || null, position, generation: sourceGeneration };
         active.crossOrigin = "anonymous";
         standby.crossOrigin = "anonymous";
         this.#equalizer = new Equalizer([active, standby]);
@@ -358,7 +371,8 @@ export class WebAudioEngine implements AudioEngine {
         active.addEventListener("loadedmetadata", () => {
           if (sourceGeneration !== this.#sourceGeneration || this.#active !== active) return;
           active.currentTime = position;
-          if (wasPlaying) {
+          this.#equalizerRestore = null;
+          if (this.#playIntent) {
             this.#equalizer?.resume();
             void active.play().catch(() => {});
           }

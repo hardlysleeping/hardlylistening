@@ -281,6 +281,7 @@
       released={`v${APP_VERSION}`}
       serverLabel={session.active?.label ?? "Server"}
       offline={session.offline}
+      ononline={() => { session.offline = false; }}
       onsignout={() => void session.signOut()}
       onrename={(name) => session.rename(name)}
     />

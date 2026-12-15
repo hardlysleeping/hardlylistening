@@ -99,7 +99,7 @@ export class Library {
   #server: MusicServer | null = null;
   #generation = 0;
   #coverRequests = new Map<string, Promise<string | null>>();
-  #songsRequest: Promise<void> | null = null;
+  #songsRequest: Promise<boolean> | null = null;
   #playlistsRequest: Promise<void> | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
@@ -386,16 +386,23 @@ export class Library {
   }
 
   /** The Songs view. One page of the server's random pool, kept after the first load. */
-  loadSongs(refresh = false): Promise<void> {
+  loadSongs(refresh = false): Promise<boolean> {
     if (this.#songsRequest) return this.#songsRequest;
     const server = this.#server;
-    if (!server || (!refresh && this.songs.length)) return Promise.resolve();
+    if (!server) return Promise.resolve(false);
+    if (!refresh && this.songs.length) return Promise.resolve(true);
     this.loadingSongs = true;
     const request = Promise.resolve().then(() => server.randomSongs(500))
-      .then((songs) => { if (this.#songsRequest === request) { this.songs = songs; this.#queueSave(); } })
+      .then((songs) => {
+        if (this.#songsRequest !== request) return false;
+        this.songs = songs;
+        this.#queueSave();
+        return true;
+      })
       .catch((error: unknown) => {
         if (this.#songsRequest === request && !this.syncing)
           this.error = error instanceof Error ? error.message : "The song list did not load";
+        return false;
       }).finally(() => {
         if (this.#songsRequest === request) { this.loadingSongs = false; this.#songsRequest = null; }
       });
