@@ -71,6 +71,30 @@ function harness() {
   return { engine, events, elements };
 }
 
+function fakeAudioContext() {
+  const makeParam = () => {
+    const param = { value: 0, setTargetAtTime: vi.fn((value: number) => { param.value = value; }) };
+    return param;
+  };
+  const filters: Array<{ gain: ReturnType<typeof makeParam> }> = [];
+  const context = {
+    currentTime: 0,
+    state: "running",
+    destination: {},
+    createBiquadFilter: vi.fn(() => {
+      const filter = { gain: makeParam(), frequency: { value: 0 }, Q: { value: 0 }, type: "", connect: vi.fn() };
+      filters.push(filter);
+      return filter;
+    }),
+    createGain: vi.fn(() => ({ gain: makeParam(), connect: vi.fn() })),
+    createDynamicsCompressor: vi.fn(() => ({ threshold: makeParam(), ratio: makeParam(), connect: vi.fn() })),
+    createMediaElementSource: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
+    resume: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+  };
+  return { context, filters, AudioContext: vi.fn(() => context) };
+}
+
 describe("a warmed source", () => {
   it("plays from the second buffer instead of asking the network again", () => {
     const { engine, elements } = harness();
@@ -153,27 +177,9 @@ describe("equalizer initialization", () => {
     const fetchMock = vi.fn(() => probe);
     vi.stubGlobal("fetch", fetchMock);
 
-    const makeParam = () => {
-      const param = { value: 0, setTargetAtTime: vi.fn((value: number) => { param.value = value; }) };
-      return param;
-    };
-    const filters: Array<{ gain: ReturnType<typeof makeParam> }> = [];
-    const context = {
-      currentTime: 0,
-      state: "running",
-      destination: {},
-      createBiquadFilter: vi.fn(() => {
-        const filter = { gain: makeParam(), frequency: { value: 0 }, Q: { value: 0 }, type: "", connect: vi.fn() };
-        filters.push(filter);
-        return filter;
-      }),
-      createGain: vi.fn(() => ({ gain: makeParam(), connect: vi.fn() })),
-      createDynamicsCompressor: vi.fn(() => ({ threshold: makeParam(), ratio: makeParam(), connect: vi.fn() })),
-      createMediaElementSource: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
-      resume: vi.fn(async () => {}),
-      close: vi.fn(async () => {}),
-    };
-    vi.stubGlobal("AudioContext", vi.fn(() => context));
+    const mock = fakeAudioContext();
+    const { context, filters } = mock;
+    vi.stubGlobal("AudioContext", mock.AudioContext);
 
     try {
       const { engine, elements } = harness();
@@ -193,10 +199,12 @@ describe("equalizer initialization", () => {
       expect(active.crossOrigin).toBe("anonymous");
 
       engine.setSource("https://music.example.com/rest/stream?id=two");
-      active.currentTime = 0;
+      const next = engine.element as unknown as FakeAudio;
+      expect(next).not.toBe(active);
+      expect(next.crossOrigin).toBe("");
       active.fire("loadedmetadata");
 
-      expect(active.currentTime).toBe(0);
+      expect(next.currentTime).toBe(0);
       expect(active.play).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
@@ -222,6 +230,75 @@ describe("equalizer initialization", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       expect(audioContext).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("recreates ordinary media elements when bypassing an active EQ graph", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, elements } = harness();
+      const original = elements[0] as FakeAudio;
+      engine.setSource("file:///kept-song.mp3");
+      original.currentTime = 19;
+      original.paused = false;
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+      const ordinary = engine.element as unknown as FakeAudio;
+      expect(ordinary).not.toBe(original);
+      expect(ordinary.crossOrigin).toBe("");
+      expect(ordinary.src).toBe("file:///kept-song.mp3");
+      ordinary.fire("loadedmetadata");
+      expect(ordinary.currentTime).toBe(19);
+      expect(ordinary.play).toHaveBeenCalledTimes(1);
+
+      engine.setSource("https://music.example.com/rest/stream?id=remote");
+      expect(engine.element).toBe(ordinary as unknown as HTMLAudioElement);
+      expect(ordinary.crossOrigin).toBe("");
+      expect(ordinary.src).toBe("https://music.example.com/rest/stream?id=remote");
+      engine.play();
+      expect(ordinary.play).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("recreates ordinary elements before probing a new source while EQ is active", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 206 }))
+      .mockRejectedValueOnce(new Error("CORS unavailable"));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, events } = harness();
+      engine.setSource("file:///kept-song.mp3");
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      engine.setSource("https://music.example.com/rest/stream?id=remote");
+      const ordinary = engine.element as unknown as FakeAudio;
+      expect(ordinary.crossOrigin).toBe("");
+      expect(ordinary.src).toBe("https://music.example.com/rest/stream?id=remote");
+
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(events.error).toHaveBeenCalledWith(
+        "This server does not allow equalizer access; playback continues without EQ",
+      ));
+
+      expect(engine.element).toBe(ordinary as unknown as HTMLAudioElement);
+      expect(ordinary.crossOrigin).toBe("");
+      engine.play();
+      expect(ordinary.play).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

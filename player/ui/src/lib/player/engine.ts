@@ -81,6 +81,7 @@ export class WebAudioEngine implements AudioEngine {
   /** The second buffer. Its bytes were fetched ahead of the press; it is silent until it swaps. */
   #standby: HTMLAudioElement;
   #events: EngineEvents;
+  #makeAudio: () => HTMLAudioElement;
   #lastDuration = 0;
   #sourceGeneration = 0;
   #equalizer: Equalizer | null = null;
@@ -90,8 +91,9 @@ export class WebAudioEngine implements AudioEngine {
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
   constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
     this.#events = events;
-    this.#active = this.#element(make);
-    this.#standby = this.#element(make);
+    this.#makeAudio = make;
+    this.#active = this.#element(this.#makeAudio);
+    this.#standby = this.#element(this.#makeAudio);
   }
 
   /**
@@ -154,6 +156,50 @@ export class WebAudioEngine implements AudioEngine {
     audio.muted = muted;
   }
 
+  /** Replace elements that have been connected to WebAudio with ordinary media elements. */
+  #restoreOrdinaryElements(
+    activeSource: string | null,
+    standbySource: string | null,
+    position = 0,
+    wasPlaying = false,
+  ): void {
+    const oldActive = this.#active;
+    const oldStandby = this.#standby;
+    const volume = oldActive.volume;
+    const muted = oldActive.muted;
+    this.#equalizer?.destroy();
+    this.#equalizer = null;
+
+    const generation = ++this.#sourceGeneration;
+    const active = this.#element(this.#makeAudio);
+    const standby = this.#element(this.#makeAudio);
+    this.#active = active;
+    this.#standby = standby;
+    this.#level(active, volume, muted);
+    this.#level(standby, volume, muted);
+
+    if (standbySource && standbySource !== activeSource) {
+      standby.preload = "auto";
+      standby.src = standbySource;
+      standby.load();
+    }
+    if (activeSource) {
+      if (position > 0 || wasPlaying) {
+        active.addEventListener("loadedmetadata", () => {
+          if (generation !== this.#sourceGeneration || this.#active !== active) return;
+          active.currentTime = position;
+          if (wasPlaying) void active.play().catch(() => {});
+        }, { once: true });
+      }
+      active.src = activeSource;
+      active.load();
+    }
+    // The element listeners check whether they are still active, so dropping these after the
+    // replacement cannot report a stale pause or error to the store.
+    this.#drop(oldActive);
+    this.#drop(oldStandby);
+  }
+
   /** The element itself, for a caller that needs the platform's own hooks. */
   get element(): HTMLAudioElement {
     return this.#active;
@@ -170,12 +216,21 @@ export class WebAudioEngine implements AudioEngine {
 
   setSource(url: string | null): void {
     if (url === null) {
+      if (this.#equalizer) {
+        this.#restoreOrdinaryElements(null, null);
+        return;
+      }
       this.#sourceGeneration += 1;
       this.#drop(this.#active);
       this.#drop(this.#standby);
       return;
     }
     if (this.#active.src === url) return;
+    if (this.#equalizer) {
+      const standbySource = this.#standby.currentSrc || this.#standby.src;
+      this.#restoreOrdinaryElements(url, standbySource);
+      return;
+    }
     // The warmed copy: swap rather than load. The element the press lands on has already got
     // its bytes, so `play()` starts from the buffer instead of from a request.
     if (this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
@@ -253,6 +308,12 @@ export class WebAudioEngine implements AudioEngine {
   setEqualizer(settings: EqualizerSettings): void {
     this.#pendingEqualizerSettings = settings;
     if (this.#equalizer) {
+      if (!settings.enabled) {
+        const source = this.#active.currentSrc || this.#active.src;
+        const standbySource = this.#standby.currentSrc || this.#standby.src;
+        this.#restoreOrdinaryElements(source || null, standbySource || null, this.#active.currentTime, !this.#active.paused);
+        return;
+      }
       this.#equalizer.apply(settings);
       return;
     }
