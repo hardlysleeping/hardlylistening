@@ -319,6 +319,10 @@ export class WebAudioEngine implements AudioEngine {
     this.#playIntent = false;
     this.#playRequestGeneration += 1;
     this.#active.pause();
+    // A replacement element may already be paused while waiting for metadata, in which case
+    // HTMLMediaElement.pause() emits no event. Publish the user's intent explicitly so the
+    // store cannot remain stuck in the previous element's playing state.
+    this.#events.playing(false);
   }
 
   seekFraction(fraction: number): void {

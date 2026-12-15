@@ -33,6 +33,7 @@ class FakeAudio {
     this.fire("playing");
   });
   pause = vi.fn(() => {
+    if (this.paused) return;
     this.paused = true;
     this.fire("pause");
   });
@@ -293,6 +294,33 @@ describe("equalizer initialization", () => {
 
       expect(ordinary.currentTime).toBe(19);
       expect(ordinary.play).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("publishes paused state when pausing an already-paused replacement before metadata", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, events, elements } = harness();
+      const original = elements[0] as FakeAudio;
+      engine.setSource("file:///kept-song.mp3");
+      original.paused = false;
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+      const replacement = engine.element as unknown as FakeAudio;
+      replacement.load.mockImplementation(() => { replacement.paused = true; });
+      engine.pause();
+      replacement.fire("loadedmetadata");
+
+      expect(events.playing).toHaveBeenLastCalledWith(false);
+      expect(replacement.play).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
