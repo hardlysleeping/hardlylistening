@@ -326,6 +326,44 @@ describe("equalizer initialization", () => {
     }
   });
 
+  it("ignores a pending play rejection superseded by the EQ media reload", async () => {
+    let rejectPlay: ((error: Error) => void) | null = null;
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, events, elements } = harness();
+      const active = elements[0] as FakeAudio;
+      active.load.mockImplementation(() => {
+        if (rejectPlay) {
+          const reject = rejectPlay;
+          rejectPlay = null;
+          reject(Object.assign(new Error("load superseded play"), { name: "AbortError" }));
+        }
+        active.currentTime = 0;
+        active.paused = true;
+      });
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      active.currentTime = 31;
+      active.play.mockImplementationOnce(() => new Promise((_, reject) => { rejectPlay = reject; }));
+      engine.play();
+      engine.setEqualizer({ enabled: true, gains: [4, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      await Promise.resolve();
+      await Promise.resolve();
+      active.fire("loadedmetadata");
+
+      expect(active.currentTime).toBe(31);
+      expect(active.play).toHaveBeenCalledTimes(2);
+      expect(events.error).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("recreates ordinary elements before probing a new source while EQ is active", async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 206 }))

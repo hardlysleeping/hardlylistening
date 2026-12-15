@@ -89,6 +89,8 @@ export class WebAudioEngine implements AudioEngine {
   #pendingEqualizerSettings: EqualizerSettings | null = null;
   /** Latest user intent, including while a replacement element is loading metadata. */
   #playIntent = false;
+  /** Invalidates play promises when the user pauses or a media reload supersedes them. */
+  #playRequestGeneration = 0;
   /** Position and source captured before WebAudio reloads an element and resets its playhead. */
   #equalizerRestore: {
     source: string;
@@ -276,12 +278,16 @@ export class WebAudioEngine implements AudioEngine {
   play(): void {
     this.#playIntent = true;
     this.#equalizer?.resume();
+    const requestGeneration = ++this.#playRequestGeneration;
+    const sourceGeneration = this.#sourceGeneration;
+    const active = this.#active;
     /* A rejected `play()` is the autoplay policy, not a broken track: the store keeps the
        queue and the button stays a play button, which is the honest state. What is not honest
        is silence about *which* refusal it was — that reads as a track that ended for no
        reason. In a WebKit WebView the names are specific (`NotAllowedError` is the media
        policy, `NotSupportedError` an undecodable file), so the refusal reaches the surface. */
-    void this.#active.play().catch((error: unknown) => {
+    void active.play().catch((error: unknown) => {
+      if (requestGeneration !== this.#playRequestGeneration || sourceGeneration !== this.#sourceGeneration || active !== this.#active) return;
       this.#playIntent = false;
       const name = error instanceof Error ? error.name : "";
       this.#events.playing(false);
@@ -297,6 +303,7 @@ export class WebAudioEngine implements AudioEngine {
 
   pause(): void {
     this.#playIntent = false;
+    this.#playRequestGeneration += 1;
     this.#active.pause();
   }
 
@@ -359,8 +366,11 @@ export class WebAudioEngine implements AudioEngine {
         if (source !== url) return;
         const standbySource = standby.currentSrc || standby.src;
         const position = active.currentTime;
-        const wasPlaying = !active.paused;
-        const sourceGeneration = this.#sourceGeneration;
+        const wasPlaying = this.#playIntent || !active.paused;
+        // The load below intentionally supersedes any unresolved play() promise on this
+        // element. Advance both generations before it can reject with AbortError.
+        const sourceGeneration = ++this.#sourceGeneration;
+        this.#playRequestGeneration += 1;
         this.#playIntent = wasPlaying;
         this.#equalizerRestore = { source, standbySource: standbySource || null, position, generation: sourceGeneration };
         active.crossOrigin = "anonymous";
@@ -398,6 +408,8 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   destroy(): void {
+    this.#sourceGeneration += 1;
+    this.#playRequestGeneration += 1;
     this.#equalizer?.destroy();
     this.#drop(this.#active);
     this.#drop(this.#standby);

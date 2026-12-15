@@ -83,6 +83,9 @@ const root=path.join(__dirname,'../player/ui/dist');
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
      window.__eqFilters=[];
+     window.__audioElements=[];
+     const AudioCtor=window.Audio;
+     window.Audio=new Proxy(AudioCtor,{construct(target,args){const audio=Reflect.construct(target,args);window.__audioElements.push(audio);return audio;}});
      const createFilter=AudioContext.prototype.createBiquadFilter;
      AudioContext.prototype.createBiquadFilter=function(){const filter=createFilter.call(this);window.__eqFilters.push(filter);return filter;};
      window.__audioSources=[];const play=HTMLMediaElement.prototype.play;
@@ -154,8 +157,14 @@ const root=path.join(__dirname,'../player/ui/dist');
       window.__eqFilters[0].getFrequencyResponse(new Float32Array([40]),magnitude,phase);return magnitude[0];
     });
     assert(response>1.5,'EQ changes the real audio filter response');
+    const beforeBypass=await page.evaluate(()=>({count:window.__audioElements.length,source:window.__audioElements.find(audio=>audio.crossOrigin==='anonymous'&&audio.src)?.src}));
+    assert(beforeBypass.source,'EQ graph has a source to restore');
     await page.getByRole('button',{name:'Bypass',exact:true}).tap();
-    await page.waitForFunction(()=>Math.abs(window.__eqFilters[0].gain.value)<.01,null,{polling:100});
+    await page.waitForFunction(()=>window.__eqFilters[0]?.context.state==='closed',null,{polling:100});
+    await page.waitForFunction(({count,source})=>{
+      const restored=window.__audioElements.slice(count);
+      return restored.length>=2&&restored.some(audio=>audio.src===source&&audio.crossOrigin!=='anonymous');
+    },beforeBypass,{polling:100});
     await page.locator('#pf-eq-close').tap();
 
     await page.locator('#pfclose').tap();
