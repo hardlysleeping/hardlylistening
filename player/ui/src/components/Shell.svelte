@@ -137,6 +137,11 @@
   let gridStyle = $state<GridStyle>(rememberedGridStyle);
 
   const detail = $derived(library.album ?? library.artist ?? library.playlist);
+  const shuffleTitle = $derived(
+    library.playlist ? `Shuffle ${library.playlist.name}`
+      : library.album ? `Shuffle ${library.album.name}`
+      : "Shuffle your library",
+  );
 
   // The host marks the document while its bar is up (`body.hasplayer`), and its own rules lift
   // the floating Back/Forward over the bar and pad the page under it. Setting the same class is
@@ -293,15 +298,26 @@
     if (song) void player.playSong(song);
   }
 
-  /* The header's shuffle, the host's `#btn-shuffle` (`shuffleLibrary()`). The host shuffles
-     "whatever scope is open"; this client has one library, so the scope is the server's own
-     random pool — the same page the Songs view draws — and a press therefore works from every
-     wall, not only from the one whose rows happen to be loaded. */
+  /* Shuffle the open collection when there is one; otherwise use the current library/offline
+     pool. The header and the playlist's own Shuffle button share this path, so a playlist
+     detail always replaces the queue with that playlist's shuffled order. */
   let shuffling = $state(false);
-  async function shuffleAll(): Promise<void> {
+  async function shuffleContext(): Promise<void> {
     if (shuffling) return;
     shuffling = true;
     try {
+      const collection = library.playlist ?? library.album;
+      if (collection) {
+        const list = library.playlist?.entry ?? library.album?.song ?? [];
+        if (!list.length) {
+          say(`No songs in ${library.playlist ? "this playlist" : "this album"} yet.`);
+          return;
+        }
+        await player.playQueue(shuffled(list), 0);
+        say(`Shuffling ${collection.name}`);
+        return;
+      }
+
       let local = offline || !navigator.onLine;
       if (offline && navigator.onLine) {
         // `offline` describes how this launch started. A successful request proves the server
@@ -633,11 +649,11 @@
         type="button"
         class="iconbtn small"
         id="btn-shuffle"
-        title="Shuffle your library"
-        aria-label="Shuffle your library"
+        title={shuffleTitle}
+        aria-label={shuffleTitle}
         disabled={shuffling}
         aria-busy={shuffling}
-        onclick={() => void shuffleAll()}
+        onclick={() => void shuffleContext()}
       >
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M3 7h4l5 10h4"/>
@@ -951,6 +967,14 @@
           <div class="hsub">{playlist.entry?.length ?? playlist.songCount ?? 0} songs</div>
           <div class="hacts">
             <button type="button" class="runplay" onclick={() => play(playlist.entry ?? [], 0)}>{@html SVG.play(14)} Play</button>
+            <button
+              type="button"
+              class="ghost"
+              title={`Shuffle ${playlist.name}`}
+              aria-label={`Shuffle ${playlist.name}`}
+              disabled={!playlist.entry?.length || shuffling}
+              aria-busy={shuffling}
+              onclick={() => void shuffleContext()}>Shuffle</button>
             {#if keep.ready}<button
               type="button"
               class="ghost"
