@@ -80,8 +80,8 @@
           <span
             class="skept"
             role="img"
-            aria-label="Kept on this device"
-            title="Kept on this device">●</span>
+            aria-label="Downloaded for offline use"
+            title="Downloaded for offline use">●</span>
         {:else}
           <button
             type="button"
@@ -254,8 +254,8 @@
     cursor: default;
   }
 
-  /* Kept is a state, not an offer: an accent mark where the control was, and nothing to press.
-     Removing a copy lives in the Kept list, so a mis-tap on a song row cannot lose one. */
+  /* A download is a state, not an offer: an accent mark where the control was, and nothing to
+     press. Removing it lives in Downloads, so a mis-tap on a song cannot lose it. */
   .songtable.has-keep .songrow .skept {
     display: grid;
     place-items: center;

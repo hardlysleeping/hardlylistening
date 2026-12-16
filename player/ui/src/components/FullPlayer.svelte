@@ -26,6 +26,8 @@
     onclose: () => void;
     queueOpen: boolean;
     onqueue: () => void;
+    /** Native phones use their hardware and OS volume controls. */
+    hideVolume?: boolean;
     /**
      * Opens or closes the reading. It comes from the page rather than the store because the
      * queue and the words share one square: the queue slot is drawn over the disc and the
@@ -41,7 +43,7 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, open, onclose, queueOpen, onqueue, onartist, onalbum }: Props = $props();
+  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, onartist, onalbum }: Props = $props();
 
   let eqOpen = $state(false);
   $effect(() => { if (!open || queueOpen) eqOpen = false; });
@@ -441,7 +443,9 @@
         ? `display:flex;${slotTop ? `--pf-slot-top:${slotTop};` : ""}${slotBottom ? `bottom:${slotBottom}` : ""}`
         : ""}
     >
-      <QueuePanel player={player} open={queueOpen} onclose={() => onqueue()} />
+      {#if open}
+        <QueuePanel player={player} open={queueOpen} onclose={() => onqueue()} />
+      {/if}
     </div>
 
     <div class="pf-eq" id="pf-eq" hidden={!eqOpen}>
@@ -509,7 +513,8 @@
     <!-- The filled part of the track is the `--vol` stop the stylesheet reads; the host paints
          it from the audio element itself (`paintVolume()`), and mute counts as zero without
          losing the level. -->
-    <div class="pf-vol">
+    {#if !hideVolume}
+      <div class="pf-vol">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 9v6h3.5L13 19V5L7.5 9H4Z"/><path d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <input
         type="range"
@@ -523,7 +528,8 @@
         aria-label="Volume"
         oninput={(event) => player.setVolume(Number(event.currentTarget.value) / 100)}
       />
-    </div>
+      </div>
+    {/if}
     <!-- The reading's own line, under the volume, as in the host: a secondary action, not a
          fifth control in the foot. Switched off (2026-12-07) with the site's copy — see
          `LYRICS_ENABLED` in `lib/player/store.svelte.ts`; uncomment and flip that switch.

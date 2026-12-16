@@ -171,7 +171,7 @@
   const title = $derived(
     library.album ? "Album" : library.artist ? "Artist" : library.playlist ? "Playlist" :
     tab === "albums" ? "Albums" : tab === "songs" ? "Songs" : tab === "artists" ? "Artists" :
-    tab === "playlists" ? "Playlists" : tab === "kept" ? "Kept" : "Favourites",
+    tab === "playlists" ? "Playlists" : tab === "kept" ? "Downloads" : "Favourites",
   );
 
   const songs = $derived.by(() => {
@@ -930,7 +930,7 @@
   {/if}
 
   {#if offline}
-    <p class="hint" role="status">No connection. Showing what this device has — kept songs still play.</p>
+    <p class="hint" role="status">No connection. Showing what this device has — downloads still play.</p>
   {/if}
   {#if keep.error}<p class="hint" role="status">{keep.error}</p>{/if}
 
@@ -951,8 +951,8 @@
       <button type="button" data-view="favorites" class:on={tab === "favorites"} title="Favourites" aria-label="Favourites" onclick={() => open("favorites")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></svg>
       </button>
-      <!-- The kept copies are a place a person goes, not a setting. -->
-      <button type="button" data-view="kept" class:on={tab === "kept"} title="Kept" aria-label="Kept" onclick={() => open("kept")}>
+      <!-- Native storage stays an internal detail; the user-facing destination is Downloads. -->
+      <button type="button" data-view="kept" class:on={tab === "kept"} title="Downloads" aria-label="Downloads" onclick={() => open("kept")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4.5 19.5h15"/></svg>
       </button>
     </nav>
@@ -1411,21 +1411,24 @@
     {/if}
     <div class="songtable">
       {#each library.playlists as playlist (playlist.id)}
-        <div class="songrow albumrow">
-          <div class="idx"></div>
-          <div class="thumb"></div>
-          <button type="button" class="st playlist-open" onclick={() => void openPlaylistDetail(playlist.id)}><span class="sttext"><b>{playlist.name}</b></span></button>
-          <div class="sartist">Playlist</div>
-          <div class="salbum">{playlist.songCount ?? 0} songs</div>
-          <div class="votes"></div>
-          <div class="sdur"></div>
-          <span class="playlist-actions">{#if keep.ready}<button type="button" class="sdl"
-            disabled={downloadingCollections.includes(`playlist:${playlist.id}`)}
-            aria-busy={downloadingCollections.includes(`playlist:${playlist.id}`)}
-            title="Download playlist for offline" aria-label={`Download ${playlist.name} for offline`}
-            onclick={() => void downloadCollection("playlist", playlist.id)}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
-          </button>{/if}</span>
+        <div class="songrow playlistrow">
+          <div class="thumb playlist-cover" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h11M4 11h11M4 16h7"/><circle cx="18" cy="16.5" r="2.5"/><path d="M20.5 16.5V8l-3 .8"/></svg></div>
+          <button type="button" class="st playlist-open" onclick={() => void openPlaylistDetail(playlist.id)}><b>{playlist.name}</b><small>{playlist.songCount ?? 0} songs</small></button>
+          <span class="playlist-actions">
+            {#if keep.ready}
+              <button
+                type="button"
+                class="sdl"
+                disabled={downloadingCollections.includes(`playlist:${playlist.id}`)}
+                aria-busy={downloadingCollections.includes(`playlist:${playlist.id}`)}
+                title="Download playlist for offline"
+                aria-label={`Download ${playlist.name} for offline`}
+                onclick={() => void downloadCollection("playlist", playlist.id)}
+              >
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
+              </button>
+            {/if}
+          </span>
         </div>
       {/each}
     </div>
@@ -1454,7 +1457,7 @@
           onselect={toggleSelection}
           onaction={menuFor}
           canStar={false}
-          empty="No songs are kept on this device."
+          empty="No downloads on this device."
           onsort={setSort}
           onplay={(index) => playRow(sortSongs(keptSongs, sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(keptSongs, sort, dir)[index]; if (song) queue(song);}}
@@ -1468,8 +1471,7 @@
       </div>
     {:else}
       <p class="hint">
-        No songs are kept on this device yet. Open an album or a playlist and choose
-        “Keep for offline”.
+        Nothing downloaded yet. Open an album, playlist, or song and choose “Download for offline”.
       </p>
     {/if}
   {/if}
@@ -1677,7 +1679,7 @@
 
   @media (max-width: 700px) {
     .player-shell {
-      padding: 6px 10px 0;
+      padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 0;
     }
   }
 

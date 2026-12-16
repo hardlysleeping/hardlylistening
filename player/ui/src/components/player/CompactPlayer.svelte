@@ -22,6 +22,9 @@
     player: PlayerStore;
     onqueue: () => void;
     onopen: () => void;
+    queueOpen?: boolean;
+    /** Native phones use their hardware and OS volume controls. */
+    hideVolume?: boolean;
     onlyrics: () => void;
     /**
      * The host's "add to library" chip. It is `false` in the public player: that control writes
@@ -39,7 +42,7 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, onqueue, onopen, saveSlot = false, onartist, onalbum }: Props = $props();
+  let { player, onqueue, onopen, queueOpen = false, hideVolume = false, saveSlot = false, onartist, onalbum }: Props = $props();
 
   let titleEl = $state<HTMLDivElement>();
   let bar = $state<HTMLDivElement>();
@@ -185,10 +188,20 @@
   id="player"
   bind:this={bar}
   class:on={!!player.track}
+  class:queue-shown={queueOpen}
+  class:native-volume-hidden={hideVolume}
   class:has-art={!!player.cover}
   class:loading={player.loading}
 >
-  <button type="button" class="qgrip" id="qgrip" aria-label="Show or hide the queue" title="Show or hide the queue" onclick={() => onqueue()}><span aria-hidden="true">▲</span></button>
+  <button
+    type="button"
+    class="qgrip"
+    id="qgrip"
+    aria-label={queueOpen ? "Hide playback queue" : "Show playback queue"}
+    aria-expanded={queueOpen}
+    aria-controls="playback-panel"
+    title={queueOpen ? "Hide playback queue" : "Show playback queue"}
+    onclick={() => onqueue()}><span aria-hidden="true">▲</span></button>
   <button
     type="button"
     class="iconbtn small"
@@ -228,18 +241,20 @@
       <button class="iconbtn" id="plprev" title="Previous" aria-label="Previous" onclick={() => void player.previous()}>{@html SVG.prev(20)}</button>
       <button class="iconbtn big" id="plplay" title={player.playing ? "Pause" : "Play"} aria-label={player.playing ? "Pause" : "Play"} onclick={() => void player.toggle()}>{@html player.playing ? SVG.pause(14) : SVG.play(14)}</button>
       <button class="iconbtn" id="plnext" title="Next" aria-label="Next" onclick={() => void player.next()}>{@html SVG.next(20)}</button>
-      <button class="iconbtn small" id="plmute" title="Mute" aria-label="Mute" aria-pressed={player.muted} onclick={() => player.toggleMute()}>{@html player.muted ? SVG.mute(16) : SVG.volume(16)}</button>
-      <button
-        class="iconbtn small"
-        id="plvolmore"
-        bind:this={volumeButton}
-        title="Volume"
-        aria-label="Volume"
-        aria-haspopup="dialog"
-        aria-expanded={volumeOpen}
-        aria-controls="plvolmenu"
-        class:on={volumeOpen}
-        onclick={toggleVolume}>{@html SVG.volumeUp(16)}</button>
+      {#if !hideVolume}
+        <button class="iconbtn small" id="plmute" title="Mute" aria-label="Mute" aria-pressed={player.muted} onclick={() => player.toggleMute()}>{@html player.muted ? SVG.mute(16) : SVG.volume(16)}</button>
+        <button
+          class="iconbtn small"
+          id="plvolmore"
+          bind:this={volumeButton}
+          title="Volume"
+          aria-label="Volume"
+          aria-haspopup="dialog"
+          aria-expanded={volumeOpen}
+          aria-controls="plvolmenu"
+          class:on={volumeOpen}
+          onclick={toggleVolume}>{@html SVG.volumeUp(16)}</button>
+      {/if}
     </div>
     <!-- Lyrics are switched off (2026-12-07) — see `LYRICS_ENABLED` in
          `lib/player/store.svelte.ts`. The button, its handler and the reading are all still
@@ -289,6 +304,7 @@
   <span class="ptime" id="pldur">{clock(player.duration)}</span>
 </div>
 
+{#if !hideVolume}
 <div
   class="plvol-menu"
   class:open={volumeOpen}
@@ -311,6 +327,7 @@
     oninput={(event) => player.setVolume(Number(event.currentTarget.value) / 100)}
   />
 </div>
+{/if}
 
 <style>
   /* #plmeta is positioned by the shared player sheet and already contains this

@@ -144,7 +144,7 @@
       <span class="artph" aria-hidden="true"></span>
     {/if}
     {#if kept}
-      <span class="kept-badge cardmark" title="Kept on this device — plays without a connection">Kept</span>
+      <span class="kept-badge cardmark" title="Downloaded to this device — plays without a connection">Offline</span>
     {/if}
   </div>
   <div class="st">

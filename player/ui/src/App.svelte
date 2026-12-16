@@ -20,9 +20,13 @@
   import Connect from "./components/Connect.svelte";
   import Shell from "./components/Shell.svelte";
   import CompactPlayer from "./components/player/CompactPlayer.svelte";
+  import CompactQueue from "./components/player/CompactQueue.svelte";
   import FullPlayer from "./components/FullPlayer.svelte";
 
   const params = new URLSearchParams(window.location.search);
+  const isNativePhone = !!nativeInvoke() &&
+    (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
   const preview = params.get("preview");
   const isPreview =
     preview === "compact" || preview === "fullscreen" || preview === "queue" || preview === "lyrics" ||
@@ -81,6 +85,17 @@
 
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
+  let compactQueueOpen = $state(false);
+
+  function openFullPlayer(): void {
+    compactQueueOpen = false;
+    fullscreen = true;
+  }
+
+  function toggleCompactQueue(): void {
+    if (fullscreen) return;
+    compactQueueOpen = !compactQueueOpen;
+  }
 
   const ready = $derived(session.status === "ready");
 
@@ -194,6 +209,10 @@
   $effect(() => {
     const escape = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      if (compactQueueOpen) {
+        compactQueueOpen = false;
+        return;
+      }
       if (queueOpen) {
         queueOpen = false;
         return;
@@ -212,6 +231,7 @@
     {player}
     onqueue={() => {}}
     onopen={() => {}}
+    hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
     saveSlot={params.get("save") === "1"}
   />
@@ -219,11 +239,16 @@
   <div class="app-surface" inert={fullscreen}>
     <CompactPlayer
       {player}
-      onqueue={() => (queueOpen = true)}
-      onopen={() => (fullscreen = true)}
+      onqueue={toggleCompactQueue}
+      onopen={openFullPlayer}
+      queueOpen={compactQueueOpen}
+      hideVolume={isNativePhone}
       onlyrics={toggleLyrics}
       saveSlot={params.get("save") === "1"}
     />
+    {#if !fullscreen}
+      <CompactQueue {player} open={compactQueueOpen} onclose={() => (compactQueueOpen = false)} />
+    {/if}
   </div>
   <FullPlayer
     {player}
@@ -235,6 +260,7 @@
     }}
     {queueOpen}
     onqueue={() => (queueOpen ? closeQueue() : openQueue())}
+    hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
   />
 {:else if preview === "library"}
@@ -252,10 +278,15 @@
   />
   <CompactPlayer
     {player}
-    onqueue={openQueue}
-    onopen={() => (fullscreen = true)}
+    onqueue={toggleCompactQueue}
+    onopen={openFullPlayer}
+    queueOpen={compactQueueOpen}
+    hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
   />
+  {#if !fullscreen}
+    <CompactQueue {player} open={compactQueueOpen} onclose={() => (compactQueueOpen = false)} />
+  {/if}
 {:else if session.restoring}
   <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
        app it is about to be, so a phone never opens on a login wall it is about to leave; only a
@@ -287,12 +318,17 @@
     />
     <CompactPlayer
       {player}
-      onqueue={openQueue}
-      onopen={() => (fullscreen = true)}
+      onqueue={toggleCompactQueue}
+      onopen={openFullPlayer}
+      queueOpen={compactQueueOpen}
+      hideVolume={isNativePhone}
       onlyrics={toggleLyrics}
       onartist={openArtist}
       onalbum={openAlbum}
     />
+    {#if !fullscreen}
+      <CompactQueue {player} open={compactQueueOpen} onclose={() => (compactQueueOpen = false)} />
+    {/if}
   </div>
   <FullPlayer
     {player}
@@ -304,6 +340,7 @@
     }}
     {queueOpen}
     onqueue={() => (queueOpen ? closeQueue() : openQueue())}
+    hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
     onartist={openArtist}
     onalbum={openAlbum}

@@ -62,6 +62,7 @@
     </header>
 
     <div class="sheet-body">
+      <h3>Profile</h3>
       <div class="signed-in">
         <div class="who">
           <b>{who}</b>
@@ -92,8 +93,7 @@
           }}
         />
         <p class="hint">
-          A phone signs in as a device, so there is no name to read from the server. This is
-          only what this app calls you, and it is not sent anywhere.
+          Shown in this app on this device. This name is not sent to your server.
         </p>
       </div>
 
@@ -175,13 +175,15 @@
     transform: translateX(-50%);
     bottom: 0;
     width: min(560px, 100vw);
-    max-height: min(86vh, 720px);
+    max-height: min(88dvh, 760px);
     overflow: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: var(--panel);
     color: var(--text);
     border: 1px solid var(--line);
     border-radius: 18px 18px 0 0;
-    padding: 14px 16px calc(18px + env(safe-area-inset-bottom));
+    padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px));
     display: grid;
     gap: 12px;
     box-shadow: 0 -18px 50px #0009;
@@ -191,17 +193,26 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-height: 46px;
+    position: sticky;
+    top: -12px;
+    z-index: 2;
+    margin: -12px -4px 0;
+    padding: 6px 4px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
   }
 
   .sheet-head h2 {
     margin: 0;
-    font-size: 17px;
+    font-size: 20px;
+    font-weight: 700;
     letter-spacing: -0.01em;
   }
 
   .sheet-body {
     display: grid;
-    gap: 12px;
+    gap: 14px;
   }
 
   .signed-in {
@@ -244,11 +255,13 @@
   }
 
   h3 {
-    margin: 4px 0 0;
-    font-size: 11px;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--dim);
+    margin: 8px 0 -4px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    font-weight: 650;
+    color: var(--text);
   }
 
   .accents {
@@ -258,8 +271,8 @@
   }
 
   .swatch {
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     border: 2px solid var(--line);
     background: var(--sw);
@@ -284,16 +297,52 @@
   .row {
     grid-template-columns: 1fr auto;
     align-items: center;
+    min-height: 48px;
+    padding: 4px 0;
   }
 
   .row input[type="checkbox"] {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     accent-color: var(--accent);
   }
 
   .themes {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .themes button,
+  .seg:not(.themes) button {
+    min-height: 44px;
+    border-radius: 12px;
+  }
+
+  .sheet :global(.field) {
+    gap: 8px;
+  }
+
+  .sheet :global(.field label),
+  .slider > span,
+  .row > span {
+    font-size: 14px;
+    font-weight: 550;
+  }
+
+  .sheet :global(.field .hint) {
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .signed-in {
+    min-height: 58px;
+    padding: 10px 14px;
+    border-radius: 14px;
+  }
+
+  .ver {
+    flex: none;
   }
 
   .slider b {
@@ -303,6 +352,8 @@
 
   .signout {
     justify-self: start;
+    min-height: 44px;
+    padding-inline: 16px;
   }
 
   .confirm {
@@ -332,7 +383,8 @@
     background: #2a1118;
     color: #ffd7df;
     border-radius: 999px;
-    padding: 7px 16px;
+    min-height: 44px;
+    padding: 7px 18px;
     font-weight: 600;
     cursor: pointer;
   }
