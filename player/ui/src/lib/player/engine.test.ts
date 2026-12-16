@@ -52,7 +52,7 @@ class FakeAudio {
   }
 }
 
-function harness(resetOnLoad = false) {
+function harness(resetOnLoad = false, singleElementPlayback = false) {
   const elements: FakeAudio[] = [];
   const events = {
     time: vi.fn(),
@@ -69,6 +69,7 @@ function harness(resetOnLoad = false) {
       elements.push(element);
       return element as unknown as HTMLAudioElement;
     },
+    { singleElementPlayback },
   );
   return { engine, events, elements };
 }
@@ -496,6 +497,21 @@ describe("the element that is playing", () => {
     expect(second.volume).toBeCloseTo(0.4);
     expect(second.muted).toBe(true);
     expect(first.volume).toBeCloseTo(0.4);
+  });
+
+  it("keeps sequential iOS playback on one media element for car Bluetooth", () => {
+    const { engine, elements } = harness(false, true);
+    const [active, standby] = elements as [FakeAudio, FakeAudio];
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.preload("https://music.example.com/rest/stream?id=two");
+
+    expect(standby.src).toBe("");
+    engine.setSource("https://music.example.com/rest/stream?id=two");
+    engine.play();
+
+    expect(engine.element).toBe(active as unknown as HTMLAudioElement);
+    expect(active.src).toBe("https://music.example.com/rest/stream?id=two");
+    expect(active.play).toHaveBeenCalledTimes(1);
   });
 });
 

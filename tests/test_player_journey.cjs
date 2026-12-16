@@ -79,7 +79,8 @@ const root=path.join(__dirname,'../player/ui/dist');
    offline=false;kept.clear();snapshots.clear();remoteRequests=0;
    const browser=await engines[engine].launch();
    try{
-    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});page.setDefaultTimeout(10000);
+    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,
+      userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'});page.setDefaultTimeout(10000);
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
      window.__eqFilters=[];
@@ -88,8 +89,8 @@ const root=path.join(__dirname,'../player/ui/dist');
      window.Audio=new Proxy(AudioCtor,{construct(target,args){const audio=Reflect.construct(target,args);window.__audioElements.push(audio);return audio;}});
      const createFilter=AudioContext.prototype.createBiquadFilter;
      AudioContext.prototype.createBiquadFilter=function(){const filter=createFilter.call(this);window.__eqFilters.push(filter);return filter;};
-     window.__audioSources=[];const play=HTMLMediaElement.prototype.play;
-     HTMLMediaElement.prototype.play=function(){window.__audioSources.push(this.src);return play.call(this);};
+     window.__audioSources=[];window.__audioStarts=[];const play=HTMLMediaElement.prototype.play;
+     HTMLMediaElement.prototype.play=function(){window.__audioSources.push(this.src);window.__audioStarts.push({element:window.__audioElements.indexOf(this),src:this.src});return play.call(this);};
      if(!localStorage.getItem('hl.player.accounts'))localStorage.setItem('hl.player.accounts',JSON.stringify({version:1,activeId:'fixture',accounts:[{id:'fixture',server:'https://fixture.invalid',username:'phone',label:'Fixture',form:'password',added:'2026-12-01'}]}));
      window.__TAURI__={core:{invoke:async(command,args={})=>{
       const body=await(await fetch('/bridge',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command,args})})).json();
@@ -101,28 +102,38 @@ const root=path.join(__dirname,'../player/ui/dist');
     await page.locator('[data-album]').first().waitFor();
     await page.waitForFunction(()=>[...document.querySelectorAll('[data-album] img')].some(img=>img.complete&&img.naturalWidth>1));
     if(out)await page.screenshot({path:path.join(out,`${engine}-albums.png`)});
-    await page.locator('[data-view="playlists"]').tap();
-    await page.getByRole('button',{name:'Set',exact:true}).waitFor();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Playlists'}).tap();
+    // The playlist button's accessible name includes its song count; match the title prefix.
+    await page.getByRole('button',{name:/^Set\b/}).waitFor();
     await command('add_playlist');
     await page.getByRole('button',{name:'Refresh playlists',exact:true}).tap();
-    await page.getByRole('button',{name:'Fresh playlist',exact:true}).waitFor();
+    await page.getByRole('button',{name:/^Fresh playlist\b/}).waitFor();
     if(out)await page.screenshot({path:path.join(out,`${engine}-playlists-debug.png`)});
     await page.getByRole('button',{name:'Download Set for offline',exact:true}).tap();
     await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Downloaded for offline'),null,{polling:100});
     assert(kept.size>=1,'playlist audio was actually fetched');
     assert((await page.locator('.playlist-open').count())>=2,'refresh must show current server playlists');
+    await page.getByRole('button',{name:/^Set\b/}).tap();
+    await page.getByText('Available offline',{exact:true}).waitFor();
+    if(out)await page.screenshot({path:path.join(out,`${engine}-playlist-detail.png`)});
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Playlists'}).tap();
     if(out)await page.screenshot({path:path.join(out,`${engine}-playlists.png`)});
-    await page.locator('[data-view="albums"]').tap();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Albums'}).tap();
     await page.getByRole('button',{name:'Download album for offline',exact:true}).first().tap();
     await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Downloaded for offline'),null,{polling:100}).catch(async e=>{console.error('album download state',await page.locator('#toast').textContent(),bridgeCalls);if(out)await page.screenshot({path:path.join(out,`${engine}-album-failure.png`)});throw e;});
     assert.equal(await page.locator('#view-library.detail-open').count(),0,'download keeps the album wall open');
-    await page.locator('[data-view="songs"]').tap();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Songs'}).tap();
     const songDownload=page.getByRole('button',{name:'Download song for offline',exact:true});
     if(await songDownload.count()){
       await songDownload.first().tap();await page.getByRole('button',{name:'Downloaded for offline',exact:true}).nth(2).waitFor();
     }
     await page.locator('#btn-shuffle-mobile').tap();
     await page.waitForFunction(()=>document.getElementById('plplay')?.getAttribute('aria-label')==='Pause');
+    const firstPlay=await page.evaluate(()=>window.__audioStarts.at(-1));
+    await page.evaluate(()=>window.__audioElements.find(audio=>!audio.paused)?.dispatchEvent(new Event('ended')));
+    await page.waitForFunction(({src})=>window.__audioStarts.some(start=>start.src!==src),firstPlay,{polling:100});
+    const nextPlay=await page.evaluate(()=>window.__audioStarts.at(-1));
+    assert.equal(nextPlay.element,firstPlay.element,'iPhone track advance keeps the same media element for Bluetooth');
     await page.locator('#plplay').tap();
     // Open by dragging artwork, then retreat/cancel and reopen from the title.
     const drag=async(selector,distance,cancel=false)=>{
@@ -173,11 +184,20 @@ const root=path.join(__dirname,'../player/ui/dist');
     await page.locator('.songrow').first().waitFor();
     const navBox=await nav.boundingBox(),barBox=await page.locator('#player').boundingBox();
     assert(navBox&&barBox&&Math.abs(barBox.y+barBox.height-navBox.y)<3,'compact player sits directly above mobile navigation');
+    await nav.getByRole('button',{name:'Settings',exact:true}).tap();
+    if(out)await page.screenshot({path:path.join(out,`${engine}-settings.png`)});
+    const artMotion=page.getByRole('checkbox',{name:'Subtle artwork motion'});
+    await artMotion.uncheck();
+    await page.waitForFunction(()=>document.documentElement.dataset.artmotion==='off');
+    await artMotion.check();
+    await page.waitForFunction(()=>document.documentElement.dataset.artmotion==='on');
+    await page.getByRole('button',{name:'Close settings',exact:true}).tap();
     assert(snapshots.size>0,'library snapshot persisted before offline relaunch');
     offline=true;remoteRequests=0;
     await page.reload({waitUntil:'domcontentloaded'});
+    await page.waitForFunction(()=>document.documentElement.dataset.artmotion==='on');
     await page.locator('#btn-shuffle-mobile').waitFor();
-    await page.locator('[data-view="kept"]').tap();
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Downloads'}).tap();
     await page.locator('.songrow').first().waitFor();
     await page.locator('#btn-shuffle-mobile').tap();
     await page.waitForFunction(()=>document.getElementById('plplay')?.getAttribute('aria-label')==='Pause');

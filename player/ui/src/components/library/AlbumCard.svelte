@@ -53,7 +53,7 @@
   <div class="thumb">
     <Cover {library} coverArt={album.coverArt} label={album.name} />
     {#if keptCount > 0}
-      <span class="kept-badge cardmark" title={`${keptCount} kept on this device`}>{keptCount}</span>
+      <span class="kept-badge cardmark" title={`${keptCount} tracks available offline`}>{keptCount}</span>
     {/if}
     <button
       type="button"

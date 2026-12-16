@@ -129,6 +129,10 @@
         <input type="checkbox" checked={appearance.artBackground} aria-label="Art behind the page" onchange={(event) => appearance.set({ artBackground: event.currentTarget.checked })} />
       </label>
       <label class="row">
+        <span>Subtle artwork motion <b>{appearance.artMotion ? "On" : "Static"}</b></span>
+        <input type="checkbox" checked={appearance.artMotion} aria-label="Subtle artwork motion" onchange={(event) => appearance.set({ artMotion: event.currentTarget.checked })} />
+      </label>
+      <label class="row">
         <span>Glass panels <b>{appearance.glass ? "On" : "Off"}</b></span>
         <input type="checkbox" checked={appearance.glass} aria-label="Glass panels" onchange={(event) => appearance.set({ glass: event.currentTarget.checked })} />
       </label>
@@ -220,10 +224,11 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    min-height: 58px;
     background: var(--panel2);
     border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 10px 12px;
+    border-radius: 14px;
+    padding: 10px 14px;
   }
 
   .who {
@@ -333,12 +338,6 @@
   .sheet :global(.field .hint) {
     margin: 0;
     line-height: 1.4;
-  }
-
-  .signed-in {
-    min-height: 58px;
-    padding: 10px 14px;
-    border-radius: 14px;
   }
 
   .ver {

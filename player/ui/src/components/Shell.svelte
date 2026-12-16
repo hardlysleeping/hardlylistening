@@ -334,7 +334,7 @@
       }
       const list: Song[] = local ? keptSongs.slice() : library.songs.slice();
       if (!list.length) {
-        say(local ? "No songs kept for offline shuffle yet." : library.error || "No songs to shuffle yet.");
+        say(local ? "No songs downloaded for offline shuffle yet." : library.error || "No songs to shuffle yet.");
         return;
       }
       await player.playQueue(shuffled(list), 0);
@@ -408,7 +408,7 @@
 
   function keepLabel(list: readonly Song[] | undefined): string {
     if (keepingAny(list)) return "Downloading…";
-    return allKept(list) ? "Downloaded" : "Download for offline";
+    return allKept(list) ? "Available offline" : "Download for offline";
   }
 
   async function keepSongs(list: readonly Song[]): Promise<void> {
@@ -872,7 +872,9 @@
     <div class="navmain">
       <button type="button" class="tab" class:on={tab === "albums"} aria-current={tab === "albums" ? "page" : undefined} onclick={() => open("albums")}>Albums</button>
       <button type="button" class="tab" class:on={tab === "songs"} aria-current={tab === "songs" ? "page" : undefined} onclick={() => open("songs")}>Songs</button>
+      <button type="button" class="tab" class:on={tab === "artists"} aria-current={tab === "artists" ? "page" : undefined} onclick={() => open("artists")}>Artists</button>
       <button type="button" class="tab" class:on={tab === "playlists"} aria-current={tab === "playlists" ? "page" : undefined} onclick={() => open("playlists")}>Playlists</button>
+      <button type="button" class="tab" class:on={tab === "favorites"} aria-current={tab === "favorites" ? "page" : undefined} onclick={() => open("favorites")}>Favourites</button>
       <button type="button" class="tab" class:on={tab === "kept"} aria-current={tab === "kept" ? "page" : undefined} onclick={() => open("kept")}>Downloads</button>
       <button type="button" class="tab" onclick={() => (settingsOpen = true)}>Settings</button>
     </div>
@@ -1129,13 +1131,20 @@
           <div class="hsub">
             {album.artist ?? ""} · {album.song?.length ?? album.songCount ?? 0} songs
             {#if album.duration}· {Math.round((album.duration ?? 0) / 60)} min{/if}
-            {#if keptIn(album)}· <span class="kept-note">{keptIn(album)} kept</span>{/if}
+            {#if keptIn(album)}· <span class="kept-note">{keptIn(album)} available offline</span>{/if}
           </div>
           <div class="hacts">
             <button type="button" class="runplay" onclick={() => play(album.song ?? [], 0)}>{@html SVG.play(14)} Play</button>
             <button type="button" class="ghost" onclick={() => play(shuffled(album.song ?? []), 0)}>Shuffle</button>
-            <button type="button" class="ghost" disabled={!album.song?.length || keepingAny(album.song) || allKept(album.song)}
-              onclick={() => keepAlbum(album)}>{keepLabel(album.song)}</button>
+            {#if allKept(album.song)}
+              <span class="offline-state" role="status" aria-label="Album available offline">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+                Available offline
+              </span>
+            {:else}
+              <button type="button" class="ghost" disabled={!album.song?.length || keepingAny(album.song)}
+                onclick={() => keepAlbum(album)}>{keepLabel(album.song)}</button>
+            {/if}
             <button
               type="button"
               class="ghost {album.starred ? "on" : ""}"
@@ -1211,11 +1220,20 @@
               disabled={!playlist.entry?.length || shuffling}
               aria-busy={shuffling}
               onclick={() => void shuffleContext()}>Shuffle</button>
-            {#if keep.ready}<button
-              type="button"
-              class="ghost"
-              disabled={!playlist.entry?.length || keepingAny(playlist.entry) || allKept(playlist.entry)}
-              onclick={() => keepSongs(playlist.entry ?? [])}>{keepLabel(playlist.entry)}</button>{/if}
+            {#if keep.ready}
+              {#if allKept(playlist.entry)}
+                <span class="offline-state" role="status" aria-label="Playlist available offline">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+                  Available offline
+                </span>
+              {:else}
+                <button
+                  type="button"
+                  class="ghost"
+                  disabled={!playlist.entry?.length || keepingAny(playlist.entry)}
+                  onclick={() => keepSongs(playlist.entry ?? [])}>{keepLabel(playlist.entry)}</button>
+              {/if}
+            {/if}
           </div>
           <div class="hedit">
             {#if renaming}
@@ -1496,14 +1514,51 @@
     width: 100%;
     max-width: 1000px;
     margin: 0 auto;
-    padding: 8px 14px 0;
+    padding: max(20px, calc(env(safe-area-inset-top) + 18px)) 14px 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
   }
 
+  /* The iPhone app has one bottom destination bar. The website's six icon section switcher and
+     its floating browser-history arrows duplicated navigation above that bar and overlapped the
+     dock. Keep those website controls for the browser, where they are the primary navigation. */
+  :global(html[data-native-phone="on"]) .libbar,
+  :global(html[data-native-phone="on"]) #floatingnav {
+    display: none !important;
+  }
+
+  @media (max-width: 760px) {
+    :global(html[data-native-phone="on"]) #appnav {
+      gap: 0;
+      padding-inline: 2px;
+    }
+
+    :global(html[data-native-phone="on"]) #appnav .tab {
+      padding-inline: 1px;
+      font-size: 10px;
+      letter-spacing: -0.35px;
+    }
+  }
+
   .kept-note {
     color: var(--accent);
+  }
+
+  .offline-state {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 17px;
+    border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+    font-size: 14px;
+    font-weight: 650;
+    white-space: nowrap;
   }
 
   .albumrow {
@@ -1679,7 +1734,7 @@
 
   @media (max-width: 700px) {
     .player-shell {
-      padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 0;
+      padding: max(20px, calc(env(safe-area-inset-top, 0px) + 18px)) 10px 0;
     }
   }
 

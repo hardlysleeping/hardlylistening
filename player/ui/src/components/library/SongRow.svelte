@@ -144,7 +144,7 @@
       <span class="artph" aria-hidden="true"></span>
     {/if}
     {#if kept}
-      <span class="kept-badge cardmark" title="Downloaded to this device — plays without a connection">Offline</span>
+      <span class="kept-badge cardmark" role="img" aria-label="Available offline" title="Available offline">✓</span>
     {/if}
   </div>
   <div class="st">
@@ -262,6 +262,33 @@
     display: grid;
     place-items: center;
   }
+
+  /* A download is already shown by the checked action button. Keep the cover unobstructed and
+     use one compact status chip at its corner instead of the host's wide inline “Kept” pill. */
+  .songrow .thumb .kept-badge.cardmark {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    min-width: 15px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--accent) 72%, white);
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink, #08110d);
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 1;
+    box-shadow: 0 1px 4px #0009;
+    pointer-events: none;
+  }
+
+  .songrow .thumb .kept-badge.cardmark::before { display: none; }
 
   .songrow { touch-action: pan-y; }
   .songrow.has-remove { overflow: hidden; }

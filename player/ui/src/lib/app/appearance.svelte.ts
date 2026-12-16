@@ -26,6 +26,7 @@ interface Stored {
   coverRadius: number;
   theme: Theme;
   glass: boolean;
+  artMotion: boolean;
 }
 
 function load(): Stored {
@@ -37,9 +38,10 @@ function load(): Stored {
       coverRadius: typeof raw?.coverRadius === "number" ? Math.min(Math.max(raw.coverRadius, 0), 22) : 12,
       theme: (["system", "light", "dark", "oled"] as const).includes(raw?.theme as Theme) ? (raw!.theme as Theme) : "system",
       glass: raw?.glass !== false,
+      artMotion: raw?.artMotion !== false,
     };
   } catch {
-    return { accent: "mint", density: "roomy", coverRadius: 12, theme: "system", glass: true };
+    return { accent: "mint", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true };
   }
 }
 
@@ -51,6 +53,8 @@ export class Appearance {
   glass = $state(true);
   /** Art behind the page: the open album's or artist's cover, washed out — off means flat. */
   artBackground = $state(true);
+  /** Slow, compositor-only drift of the blurred album artwork behind an open collection. */
+  artMotion = $state(true);
 
   constructor() {
     const stored = load();
@@ -60,6 +64,7 @@ export class Appearance {
     this.theme = stored.theme;
     this.glass = stored.glass;
     this.artBackground = (stored as { artBackground?: boolean }).artBackground !== false;
+    this.artMotion = stored.artMotion;
   }
 
   get accentValue(): string {
@@ -82,23 +87,25 @@ export class Appearance {
     else root.dataset.theme = this.theme;
     root.dataset.glass = this.glass ? "on" : "off";
     root.dataset.bgart = this.artBackground ? "on" : "off";
+    root.dataset.artmotion = this.artMotion ? "on" : "off";
   }
 
   save(): void {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground }));
+      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground, artMotion: this.artMotion }));
     } catch {
       /* a full or private store is not a reason to fail a colour change */
     }
   }
 
-  set(next: Partial<{ accent: Accent; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean }>): void {
+  set(next: Partial<{ accent: Accent; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean; artMotion: boolean }>): void {
     if (next.accent) this.accent = next.accent;
     if (next.density) this.density = next.density;
     if (typeof next.coverRadius === "number") this.coverRadius = next.coverRadius;
     if (next.theme) this.theme = next.theme;
     if (typeof next.glass === "boolean") this.glass = next.glass;
     if (typeof next.artBackground === "boolean") this.artBackground = next.artBackground;
+    if (typeof next.artMotion === "boolean") this.artMotion = next.artMotion;
     this.apply();
     this.save();
   }

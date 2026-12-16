@@ -82,6 +82,8 @@ export class WebAudioEngine implements AudioEngine {
   #standby: HTMLAudioElement;
   #events: EngineEvents;
   #makeAudio: () => HTMLAudioElement;
+  /** iOS WebKit is less reliable when sequential tracks move between media elements. */
+  #singleElementPlayback: boolean;
   #lastDuration = 0;
   #sourceGeneration = 0;
   #equalizer: Equalizer | null = null;
@@ -107,9 +109,17 @@ export class WebAudioEngine implements AudioEngine {
   } | null = null;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
-  constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
+  constructor(
+    events: EngineEvents,
+    make: () => HTMLAudioElement = () => new Audio(),
+    options: { singleElementPlayback?: boolean } = {},
+  ) {
     this.#events = events;
     this.#makeAudio = make;
+    const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+    const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+    this.#singleElementPlayback = options.singleElementPlayback ??
+      (/iPhone|iPad|iPod/i.test(agent) || (platform === "MacIntel" && navigator.maxTouchPoints > 1));
     this.#active = this.#element(this.#makeAudio);
     this.#standby = this.#element(this.#makeAudio);
   }
@@ -258,7 +268,7 @@ export class WebAudioEngine implements AudioEngine {
     }
     // The warmed copy: swap rather than load. The element the press lands on has already got
     // its bytes, so `play()` starts from the buffer instead of from a request.
-    if (this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
+    if (!this.#singleElementPlayback && this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
       this.#sourceGeneration += 1;
       this.#ordinaryRestore = null;
       const spent = this.#active;
@@ -277,6 +287,11 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   preload(url: string | null): void {
+    // Keep iOS WebKit on one media element from the first tap through automatic track changes.
+    // Moving to a second <audio> at `ended` can lose the car/Bluetooth audio session and leave
+    // the queue silent. The store still resolves the next stream URL in advance, so the handoff
+    // does not wait on JavaScript after the current track stops.
+    if (this.#singleElementPlayback) return;
     if (url === null) {
       this.#drop(this.#standby);
       return;

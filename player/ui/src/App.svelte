@@ -27,6 +27,8 @@
   const isNativePhone = !!nativeInvoke() &&
     (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+  if (isNativePhone) document.documentElement.dataset.nativePhone = "on";
+  else delete document.documentElement.dataset.nativePhone;
   const preview = params.get("preview");
   const isPreview =
     preview === "compact" || preview === "fullscreen" || preview === "queue" || preview === "lyrics" ||
