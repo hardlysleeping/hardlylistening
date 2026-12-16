@@ -564,17 +564,41 @@
         // only one step, and only when the server shows that exact next state.
         library.error = null;
         await library.refreshPlaylist(playlistId);
+        if (library.error) {
+          // The store keeps the last good detail when refresh fails. It is stale evidence, so
+          // preserve mayHaveCommitted and let Retry perform a fresh read before interpreting it.
+          say(`Undo paused: ${library.error}. Retry Undo to continue.`,
+            () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+          return;
+        }
         const latest = library.playlist?.id === playlistId ? (library.playlist.entry ?? []).map((song) => song.id) : null;
-        if (latest && progress.phase === "remove" && progress.removed < expected.length) {
+        if (!latest) {
+          say("Undo paused: could not read the playlist. Retry Undo to continue.",
+            () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+          return;
+        }
+        if (progress.phase === "remove" && progress.removed < expected.length) {
+          const before = expected.slice(0, expected.length - progress.removed);
           const next = expected.slice(0, Math.max(0, expected.length - progress.removed - 1));
-          if (latest.length === next.length && latest.every((id, index) => id === next[index])) progress.removed += 1;
-          progress.mayHaveCommitted = false;
-        } else if (latest && progress.phase === "append" && progress.added < original.length) {
+          if (latest.length === before.length && latest.every((id, index) => id === before[index])) progress.mayHaveCommitted = false;
+          else if (latest.length === next.length && latest.every((id, index) => id === next[index])) {
+            progress.removed += 1;
+            progress.mayHaveCommitted = false;
+          } else {
+            say("Playlist changed elsewhere; undo was cancelled to protect those edits");
+            return;
+          }
+        } else if (progress.phase === "append" && progress.added < original.length) {
+          const before = original.slice(0, progress.added).map((song) => song.id);
           const next = original.slice(0, progress.added + 1).map((song) => song.id);
-          if (latest.length === next.length && latest.every((id, index) => id === next[index])) progress.added += 1;
-          progress.mayHaveCommitted = false;
-        } else if (latest) {
-          progress.mayHaveCommitted = false;
+          if (latest.length === before.length && latest.every((id, index) => id === before[index])) progress.mayHaveCommitted = false;
+          else if (latest.length === next.length && latest.every((id, index) => id === next[index])) {
+            progress.added += 1;
+            progress.mayHaveCommitted = false;
+          } else {
+            say("Playlist changed elsewhere; undo was cancelled to protect those edits");
+            return;
+          }
         }
         say(`Undo paused: ${error}. Retry Undo to continue.`,
           () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
