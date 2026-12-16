@@ -16,7 +16,7 @@ const root=path.join(__dirname,'../player/ui/dist');
   return fetch(`http://127.0.0.1:${config.port}/rest/${endpoint}.view?${q}`);
  };
  const command=action=>new Promise(resolve=>{waiting.push(resolve);backend.stdin.write(JSON.stringify({action})+'\n');});
- let offline=false,remoteRequests=0;const bridgeCalls={};
+ let offline=false,remoteRequests=0,failNextPlaylistAdd=false;const bridgeCalls={};
  const kept=new Map(),snapshots=new Map(),art=new Set();
  const server=http.createServer(async(req,res)=>{
   try{
@@ -51,6 +51,7 @@ const root=path.join(__dirname,'../player/ui/dist');
      const bytesBuffer=Buffer.from(await response.arrayBuffer());
      const row={...args.song,bytesBuffer,bytes:bytesBuffer.length,keptAt:1};kept.set(row.id,row);result={...args.song,bytes:row.bytes,keptAt:1};
     }else if(cmd==='subsonic_request'){
+     if(failNextPlaylistAdd&&args.endpoint==='updatePlaylist'&&args.params?.songIdToAdd){failNextPlaylistAdd=false;throw new Error('Transient playlist write failure');}
      remoteRequests++;if(offline)throw new Error('No connection');
      result=await(await api(args.endpoint,args.params)).json();
     }
@@ -124,7 +125,11 @@ const root=path.join(__dirname,'../player/ui/dist');
     const removeButton=bulk.getByRole('button',{name:'Remove',exact:true});
     await removeButton.tap();
     await page.getByRole('status').filter({hasText:'Removed 2 songs from playlist'}).waitFor();
+    failNextPlaylistAdd=true;
     await page.getByRole('button',{name:'Undo',exact:true}).tap();
+    await page.getByRole('status').filter({hasText:'Undo paused:'}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'Retry',exact:true}).count(),1,'failed Undo retains a retry action');
+    await page.getByRole('button',{name:'Retry',exact:true}).tap();
     await page.getByRole('status').filter({hasText:'Restored to playlist'}).waitFor();
     assert.deepEqual((await command('playlist_order')).ids,playlistOriginal,'bulk undo restores the original playlist order');
     const detailBack=page.getByRole('button',{name:'Back',exact:true});

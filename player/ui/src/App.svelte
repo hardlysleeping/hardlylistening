@@ -35,6 +35,10 @@
     preview === "library";
 
   const player = new PlayerStore();
+  // Older Android builds exposed an app-level fader. A saved zero/mute would survive after
+  // upgrading to the OS-controlled UI, so native phones start at unity without overwriting the
+  // saved desktop preference.
+  if (isNativePhone) player.useSystemVolume();
   // Built before the session: the session binds it, because the moment a client exists is the
   // only correct moment to bind it (and the moment it stops existing is the only correct moment
   // to let it go — see `Session.signOut`).

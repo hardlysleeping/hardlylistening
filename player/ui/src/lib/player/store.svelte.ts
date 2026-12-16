@@ -211,6 +211,15 @@ export class PlayerStore {
     }
   }
 
+  /** Native phones route output through the OS volume controls. Ignore an old app-level
+   * volume/mute value so an upgrade cannot leave the hidden WebView output permanently silent. */
+  useSystemVolume(): void {
+    this.volume = 1;
+    this.muted = false;
+    this.#engine.setVolume(1);
+    this.#engine.setMuted(false);
+  }
+
   attach(server: MusicServer, origin = ""): void {
     this.#server = server;
     this.#origin = origin;

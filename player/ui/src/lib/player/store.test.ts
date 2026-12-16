@@ -82,6 +82,27 @@ describe("a track that will not play", () => {
   });
 });
 
+describe("system controlled phone volume", () => {
+  it("overrides an old zero app volume without replacing the saved preference", () => {
+    const writes: Array<[string, string]> = [];
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: (key: string) => key === "hl.player.volume" ? "0" : null,
+      setItem: (key: string, value: string) => writes.push([key, value]),
+    };
+    const engine = stubEngine();
+    const player = new PlayerStore(engine);
+
+    expect(player.volume).toBe(0);
+    player.useSystemVolume();
+
+    expect(player.volume).toBe(1);
+    expect(player.muted).toBe(false);
+    expect(engine.setVolume).toHaveBeenLastCalledWith(1);
+    expect(engine.setMuted).toHaveBeenLastCalledWith(false);
+    expect(writes).toEqual([]);
+  });
+});
+
 describe("cueing without a wait", () => {
   const [a, b, c] = ["a", "b", "c"].map((id) => ({ id, title: id.toUpperCase(), duration: 100 }));
 

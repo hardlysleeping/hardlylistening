@@ -361,15 +361,19 @@
   let noticeUndo = $state<(() => void | Promise<void>) | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function say(message: string, undo: (() => void | Promise<void>) | null = null): void {
+  function say(message: string, undo: (() => void | Promise<void>) | null = null, timeoutMs = undo ? 6500 : 2600): void {
     notice = message;
     noticeUndo = undo;
     if (noticeTimer) clearTimeout(noticeTimer);
+    if (timeoutMs <= 0) {
+      noticeTimer = null;
+      return;
+    }
     noticeTimer = setTimeout(() => {
       notice = "";
       noticeUndo = null;
       noticeTimer = null;
-    }, undo ? 6500 : 2600);
+    }, timeoutMs);
   }
 
   async function undoNotice(): Promise<void> {
@@ -496,43 +500,116 @@
     finally { playlistMutationBusy = false; }
   }
 
-  /** The Subsonic write is append/remove only. To undo a positional removal without changing
-   * playback order, rebuild the exact original sequence after confirming the playlist still
-   * matches the post-removal snapshot. The comparison protects edits made elsewhere meanwhile. */
-  async function restorePlaylistOrder(playlistId: string, original: Song[], removedAt: number[]): Promise<void> {
+  /** The Subsonic write is append/remove only. Undo rebuilds the exact original sequence, but
+   * keeps a confirmed prefix and a retry action if any write fails partway through. */
+  async function restorePlaylistOrder(
+    playlistId: string,
+    original: Song[],
+    removedAt: number[],
+    progress = { phase: "remove" as "remove" | "append", removed: 0, added: 0, mayHaveCommitted: false },
+  ): Promise<void> {
     if (playlistMutationBusy) return;
     playlistMutationBusy = true;
     try {
+      library.error = null;
       await library.refreshPlaylist(playlistId);
       const current = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
       if (library.error || !current) {
-        say(library.error ?? "Could not check the playlist; undo was cancelled");
+        const reason = library.error ?? "Could not check the playlist";
+        say(`Undo paused: ${reason}. Retry Undo to continue.`,
+          () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
         return;
       }
 
       const removed = new Set(removedAt);
       const expected = original.filter((_, index) => !removed.has(index)).map((song) => song.id);
-      if (current.length !== expected.length || current.some((song, index) => song.id !== expected[index])) {
-        say("Playlist changed elsewhere; undo was cancelled to protect those edits");
-        return;
+      const ids = current.map((song) => song.id);
+      const prefixLength = (list: string[]) =>
+        ids.length <= list.length && ids.every((id, index) => id === list[index]);
+
+      if (progress.phase === "remove") {
+        // A failed request may have reached the server even if its response was lost. Accept
+        // only the exact prior or next state in our descending-removal sequence.
+        const before = expected.slice(0, expected.length - progress.removed);
+        const after = expected.slice(0, Math.max(0, expected.length - progress.removed - 1));
+        if (prefixLength(before) && ids.length === before.length) {
+          // Continue at the recorded position.
+        } else if (progress.mayHaveCommitted && progress.removed < expected.length && prefixLength(after) && ids.length === after.length) {
+          progress.removed += 1;
+          progress.mayHaveCommitted = false;
+        } else {
+          say("Playlist changed elsewhere; undo was cancelled to protect those edits");
+          return;
+        }
+      } else {
+        // During append, the server must contain exactly the original prefix we have restored
+        // (or the next prefix if the previous response was lost). This makes Retry idempotent
+        // while refusing to overwrite independent edits made elsewhere.
+        const before = original.slice(0, progress.added).map((song) => song.id);
+        const after = original.slice(0, Math.min(original.length, progress.added + 1)).map((song) => song.id);
+        if (ids.length === before.length && prefixLength(before)) {
+          // Continue at the recorded position.
+        } else if (progress.mayHaveCommitted && progress.added < original.length && ids.length === after.length && prefixLength(after)) {
+          progress.added += 1;
+          progress.mayHaveCommitted = false;
+        } else {
+          say("Playlist changed elsewhere; undo was cancelled to protect those edits");
+          return;
+        }
       }
 
-      for (let index = current.length - 1; index >= 0; index -= 1) {
-        if (!await library.editPlaylistById(playlistId, { removeIndex: index }, false)) {
-          await library.refreshPlaylist(playlistId);
-          say(library.error ?? "Could not restore the playlist order");
+      const pauseAndOfferRetry = async (reason: string): Promise<void> => {
+        const error = library.error ?? reason;
+        // Refresh can reveal that a request committed even though its response failed. Advance
+        // only one step, and only when the server shows that exact next state.
+        library.error = null;
+        await library.refreshPlaylist(playlistId);
+        const latest = library.playlist?.id === playlistId ? (library.playlist.entry ?? []).map((song) => song.id) : null;
+        if (latest && progress.phase === "remove" && progress.removed < expected.length) {
+          const next = expected.slice(0, Math.max(0, expected.length - progress.removed - 1));
+          if (latest.length === next.length && latest.every((id, index) => id === next[index])) progress.removed += 1;
+          progress.mayHaveCommitted = false;
+        } else if (latest && progress.phase === "append" && progress.added < original.length) {
+          const next = original.slice(0, progress.added + 1).map((song) => song.id);
+          if (latest.length === next.length && latest.every((id, index) => id === next[index])) progress.added += 1;
+          progress.mayHaveCommitted = false;
+        } else if (latest) {
+          progress.mayHaveCommitted = false;
+        }
+        say(`Undo paused: ${error}. Retry Undo to continue.`,
+          () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+      };
+
+      if (progress.phase === "remove") {
+        while (progress.removed < expected.length) {
+          progress.mayHaveCommitted = true;
+          if (!await library.editPlaylistById(playlistId, { removeIndex: expected.length - progress.removed - 1 }, false)) {
+            await pauseAndOfferRetry("Could not clear the remaining playlist entries");
+            return;
+          }
+          progress.removed += 1;
+          progress.mayHaveCommitted = false;
+        }
+        progress.phase = "append";
+      }
+      while (progress.added < original.length) {
+        progress.mayHaveCommitted = true;
+        if (!await library.editPlaylistById(playlistId, { add: original[progress.added]!.id }, false)) {
+          await pauseAndOfferRetry("Could not restore the remaining songs");
           return;
         }
+        progress.added += 1;
+        progress.mayHaveCommitted = false;
       }
-      for (const song of original) {
-        if (!await library.editPlaylistById(playlistId, { add: song.id }, false)) {
-          await library.refreshPlaylist(playlistId);
-          say(library.error ?? "Could not restore the playlist order");
-          return;
-        }
-      }
+      library.error = null;
       await library.refreshPlaylist(playlistId);
-      say(library.error ? "Could not verify the restored playlist" : "Restored to playlist");
+      const restored = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
+      if (!restored || library.error || restored.length !== original.length || restored.some((song, index) => song.id !== original[index]?.id)) {
+        say("Could not verify the restored playlist. Retry Undo to finish.",
+          () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+        return;
+      }
+      say("Restored to playlist");
     } finally {
       playlistMutationBusy = false;
     }
@@ -1023,7 +1100,7 @@
   </nav>
   <div id="toast" class:on={!!notice} role="status" aria-live="polite">
     <span>{notice}</span>
-    {#if noticeUndo}<button type="button" class="toast-undo" onclick={() => void undoNotice()}>Undo</button>{/if}
+    {#if noticeUndo}<button type="button" class="toast-undo" onclick={() => void undoNotice()}>{notice.startsWith("Undo paused:") ? "Retry" : "Undo"}</button>{/if}
   </div>
 
   {#if actionSong}
