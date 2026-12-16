@@ -123,6 +123,33 @@ const root=path.join(__dirname,'../player/ui/dist');
     await page.waitForFunction(()=>document.getElementById('toast').textContent.includes('Downloaded for offline'),null,{polling:100}).catch(async e=>{console.error('album download state',await page.locator('#toast').textContent(),bridgeCalls);if(out)await page.screenshot({path:path.join(out,`${engine}-album-failure.png`)});throw e;});
     assert.equal(await page.locator('#view-library.detail-open').count(),0,'download keeps the album wall open');
     await page.getByRole('navigation',{name:'Main navigation'}).getByRole('button',{name:'Songs'}).tap();
+    const firstSongRow=page.locator('#liblist .songrow').first();
+    await firstSongRow.focus();await page.keyboard.press('Shift+F10');
+    const actions=page.locator('[role="dialog"][aria-label^="Actions for "]');
+    await actions.waitFor();
+    assert(await actions.evaluate(dialog=>dialog.contains(document.activeElement)),'song actions take keyboard focus');
+    assert(await page.evaluate(()=>{
+      const shell=document.querySelector('#view-library'),overlay=shell?.querySelector('.song-action-scrim');
+      const surface=document.querySelector('.app-surface');
+      return !!shell&&!!overlay&&[...shell.children].filter(el=>el!==overlay).every(el=>el.inert)
+        &&!!surface&&[...surface.children].filter(el=>el!==shell).every(el=>el.inert);
+    }),'song actions make the library and compact player inert');
+    const lastAction=actions.locator('button:not([disabled])').last();
+    await page.keyboard.press('Shift+Tab');assert(await lastAction.evaluate(el=>el===document.activeElement),'Shift+Tab wraps inside song actions');
+    await page.keyboard.press('Tab');assert(await actions.locator('button:not([disabled])').first().evaluate(el=>el===document.activeElement),'Tab wraps inside song actions');
+    await page.keyboard.press('Escape');
+    assert(await firstSongRow.evaluate(el=>el===document.activeElement),'closing song actions restores focus to the row');
+    const actionTrigger=firstSongRow.locator('.song-action-trigger');
+    await actionTrigger.click();await actions.waitFor();
+    assert(await actions.evaluate(dialog=>dialog.contains(document.activeElement)),'Actions button moves focus into its dialog');
+    await page.keyboard.press('Escape');
+    assert(await actionTrigger.evaluate(el=>el===document.activeElement),'closing with the Actions button restores focus to that button');
+    await actionTrigger.click();await actions.waitFor();await actions.getByRole('button',{name:'Add to playlist',exact:true}).click();
+    const playlistPicker=page.locator('[role="dialog"][aria-label="Add to playlist"]');
+    await playlistPicker.waitFor();
+    assert(await playlistPicker.evaluate(dialog=>dialog.contains(document.activeElement)),'playlist picker takes keyboard focus');
+    await page.keyboard.press('Escape');
+    assert(await actionTrigger.evaluate(el=>el===document.activeElement),'closing the playlist picker restores focus to the original song action');
     const songDownload=page.getByRole('button',{name:'Download song for offline',exact:true});
     if(await songDownload.count()){
       await songDownload.first().tap();await page.getByRole('button',{name:'Downloaded for offline',exact:true}).nth(2).waitFor();

@@ -460,6 +460,7 @@
   let newName = $state("");
   let renaming = $state(false);
   let renameTo = $state("");
+  let playlistMutationBusy = $state(false);
 
   async function makePlaylist(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -473,28 +474,45 @@
 
   async function saveRename(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (playlistMutationBusy) return;
     const name = renameTo.trim();
     if (!name || name === library.playlist?.name) {
       renaming = false;
       return;
     }
-    if (await library.editPlaylist({ name })) renaming = false;
+    playlistMutationBusy = true;
+    try {
+      if (await library.editPlaylist({ name })) renaming = false;
+    } finally {
+      playlistMutationBusy = false;
+    }
   }
 
   async function addPlaying(): Promise<void> {
     const song = player.track;
-    if (song) await library.editPlaylist({ add: song.id });
+    if (!song || playlistMutationBusy) return;
+    playlistMutationBusy = true;
+    try { await library.editPlaylist({ add: song.id }); }
+    finally { playlistMutationBusy = false; }
   }
 
   async function removeAt(index: number): Promise<void> {
+    if (playlistMutationBusy) return;
     const song = library.playlist?.entry?.[index];
     if (!song || !library.playlist) return;
     const playlistId = library.playlist.id;
-    if (await library.editPlaylist({ removeIndex: index })) {
-      say("Removed from playlist", async () => {
-        if (await library.editPlaylistById(playlistId, { add: song.id })) say("Restored to playlist");
-      });
-    }
+    playlistMutationBusy = true;
+    try {
+      if (await library.editPlaylist({ removeIndex: index })) {
+        say("Removed from playlist", async () => {
+          if (playlistMutationBusy) return;
+          playlistMutationBusy = true;
+          try {
+            if (await library.editPlaylistById(playlistId, { add: song.id })) say("Restored to playlist");
+          } finally { playlistMutationBusy = false; }
+        });
+      }
+    } finally { playlistMutationBusy = false; }
   }
 
   /* A load that failed is not a library with nothing in it: `albumsDone` is set on failure too, so
@@ -653,6 +671,82 @@
   let actionSong = $state<Song | null>(null);
   let actionSongPosition = $state<number | null>(null);
   let playlistPickerSongs = $state<Song[] | null>(null);
+  let shellRoot = $state<HTMLElement | null>(null);
+  let actionDialog = $state<HTMLElement | null>(null);
+  let pickerDialog = $state<HTMLElement | null>(null);
+  let dialogReturnFocus: HTMLElement | null = null;
+  let pickerReturnFocus: HTMLElement | null = null;
+  const inertBeforeModal = new Map<HTMLElement, boolean>();
+
+  function setModalInert(element: HTMLElement, active: boolean): void {
+    if (active) {
+      if (!inertBeforeModal.has(element)) inertBeforeModal.set(element, element.inert);
+      element.inert = true;
+    } else if (inertBeforeModal.has(element)) {
+      element.inert = inertBeforeModal.get(element) ?? false;
+      inertBeforeModal.delete(element);
+    }
+  }
+
+  function handleDialogKeydown(event: KeyboardEvent): void {
+    const dialog = event.currentTarget as HTMLElement;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      if (playlistPickerSongs) playlistPickerSongs = null;
+      else actionSong = null;
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const controls = [...dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+    )].filter((element) => element.getClientRects().length > 0);
+    if (!controls.length) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = controls.at(0)!;
+    const last = controls.at(-1)!;
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  $effect(() => {
+    const modalOpen = Boolean(actionSong || playlistPickerSongs);
+    const dialog = playlistPickerSongs ? pickerDialog : actionSong ? actionDialog : null;
+    if (!shellRoot) return;
+    if (!modalOpen) {
+      for (const [element, previous] of inertBeforeModal) element.inert = previous;
+      inertBeforeModal.clear();
+    }
+    const surface = shellRoot.parentElement;
+    if (surface) {
+      for (const sibling of surface.children) {
+        if (sibling instanceof HTMLElement && sibling !== shellRoot) setModalInert(sibling, modalOpen);
+      }
+    }
+    for (const child of shellRoot.children) {
+      if (child instanceof HTMLElement && !child.classList.contains("song-action-scrim")) setModalInert(child, modalOpen);
+    }
+    if (modalOpen) {
+      void tick().then(() => {
+        const first = dialog?.querySelector<HTMLElement>("button:not([disabled])");
+        (first ?? dialog)?.focus({ preventScroll: true });
+      });
+    } else {
+      const target = pickerReturnFocus ?? dialogReturnFocus;
+      pickerReturnFocus = null;
+      dialogReturnFocus = null;
+      void tick().then(() => {
+        if (target?.isConnected) target.focus({ preventScroll: true });
+      });
+    }
+  });
 
   function toggleSelection(song: Song): void {
     const next = new Set(selectedIds);
@@ -687,25 +781,33 @@
   }
 
   async function openPlaylistPicker(list: Song[]): Promise<void> {
+    pickerReturnFocus = dialogReturnFocus ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     playlistPickerSongs = list;
     actionSong = null;
     if (!library.playlists.length) await library.loadPlaylists(true);
   }
 
   async function addToPlaylist(playlistId: string): Promise<void> {
+    if (playlistMutationBusy) return;
     const list = playlistPickerSongs ?? [];
     let added = 0;
-    for (const song of list) {
-      if (await library.editPlaylistById(playlistId, { add: song.id }, false)) added += 1;
-      else break;
+    playlistMutationBusy = true;
+    try {
+      for (const song of list) {
+        if (await library.editPlaylistById(playlistId, { add: song.id }, false)) added += 1;
+        else break;
+      }
+      await library.refreshPlaylist(playlistId);
+    } finally {
+      playlistMutationBusy = false;
     }
-    await library.refreshPlaylist(playlistId);
     playlistPickerSongs = null;
     clearSelection();
     if (added) say(`Added ${added} song${added === 1 ? "" : "s"} to playlist`);
   }
 
   async function removeFromPlaylist(list: Song[]): Promise<void> {
+    if (playlistMutationBusy) return;
     const playlist = library.playlist;
     if (!playlist) return;
     const ids = new Set(list.map((song) => song.id));
@@ -713,19 +815,28 @@
     const positions = entries.flatMap((song, index) => ids.has(song.id) ? [index] : []);
     const removed: Song[] = [];
     let failed = false;
-    for (const index of [...positions].reverse()) {
-      if (!await library.editPlaylistById(playlist.id, { removeIndex: index }, false)) { failed = true; break; }
-      const song = entries[index];
-      if (song) removed.push(song);
+    playlistMutationBusy = true;
+    try {
+      for (const index of [...positions].reverse()) {
+        if (!await library.editPlaylistById(playlist.id, { removeIndex: index }, false)) { failed = true; break; }
+        const song = entries[index];
+        if (song) removed.push(song);
+      }
+      await library.refreshPlaylist(playlist.id);
+    } finally {
+      playlistMutationBusy = false;
     }
-    await library.refreshPlaylist(playlist.id);
     actionSong = null;
     clearSelection();
     if (!removed.length) return;
     say(`${failed ? "Some songs could not be removed. " : ""}Removed ${removed.length} song${removed.length === 1 ? "" : "s"} from playlist`, async () => {
-      for (const song of removed) await library.editPlaylistById(playlist.id, { add: song.id }, false);
-      await library.refreshPlaylist(playlist.id);
-      say("Restored to playlist");
+      if (playlistMutationBusy) return;
+      playlistMutationBusy = true;
+      try {
+        for (const song of removed) await library.editPlaylistById(playlist.id, { add: song.id }, false);
+        await library.refreshPlaylist(playlist.id);
+        say("Restored to playlist");
+      } finally { playlistMutationBusy = false; }
     });
   }
 
@@ -773,7 +884,9 @@
     say(shouldUnstar ? "Removed from Favorites" : "Added to Favorites");
   }
 
-  function menuFor(song: Song, sourceIndex: number): void {
+  function menuFor(song: Song, sourceIndex: number, opener?: HTMLElement): void {
+    dialogReturnFocus = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    dialogReturnFocus?.focus({ preventScroll: true });
     actionSong = song;
     actionSongPosition = library.playlist && sourceIndex >= 0 ? sourceIndex : null;
     clearSelection();
@@ -786,7 +899,7 @@
   }
 </script>
 
-<section id="view-library" class="player-shell" class:detail-open={Boolean(detail)}>
+<section id="view-library" class="player-shell" class:detail-open={Boolean(detail)} bind:this={shellRoot}>
   <!-- The host's own top bar, not a library row: `header .bar` + `.brand` + `.who`. The chip
        that opens Settings lives here because `#view-library.detail-open .libtop` hides the view
        toolbar on a detail page, and a person still needs their account while reading an album. -->
@@ -887,7 +1000,7 @@
   {#if actionSong}
     <div class="song-action-scrim">
       <button type="button" class="song-action-backdrop" aria-label="Close song actions" onclick={() => (actionSong = null)}></button>
-      <div class="song-action-sheet" role="dialog" aria-modal="true" aria-label={`Actions for ${actionSong.title}`} tabindex="-1">
+      <div bind:this={actionDialog} class="song-action-sheet" role="dialog" aria-modal="true" aria-label={`Actions for ${actionSong.title}`} tabindex="-1" onkeydown={handleDialogKeydown}>
         <div class="song-action-heading">
           <div><b>{actionSong.title}</b><span>{actionSong.artist ?? ""}</span></div>
           <button type="button" aria-label="Close actions" onclick={() => (actionSong = null)}>×</button>
@@ -902,9 +1015,9 @@
             <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) { void download(song); say("Downloading for offline"); } }}>Download for offline</button>
           {/if}
         {/if}
-        <button type="button" onclick={() => { if (actionSong) void openPlaylistPicker([actionSong]); }}>Add to playlist</button>
+        <button type="button" disabled={playlistMutationBusy} onclick={() => { if (actionSong) void openPlaylistPicker([actionSong]); }}>Add to playlist</button>
         {#if library.playlist}
-          <button type="button" class="destructive" onclick={() => { const index = actionSongPosition; actionSong = null; if (index !== null) void removeAt(index); }}>Remove from this playlist</button>
+          <button type="button" class="destructive" disabled={playlistMutationBusy} onclick={() => { const index = actionSongPosition; actionSong = null; if (index !== null) void removeAt(index); }}>Remove from this playlist</button>
         {:else if tab === "kept"}
           <button type="button" class="destructive" onclick={() => { if (actionSong) void removeDownloads([actionSong]); }}>Remove download</button>
         {:else if tab === "favorites" || (actionSong && library.starredIds.has(actionSong.id))}
@@ -918,11 +1031,11 @@
   {#if playlistPickerSongs}
     <div class="song-action-scrim">
       <button type="button" class="song-action-backdrop" aria-label="Close playlist picker" onclick={() => (playlistPickerSongs = null)}></button>
-      <div class="song-action-sheet playlist-picker" role="dialog" aria-modal="true" aria-label="Add to playlist" tabindex="-1">
+      <div bind:this={pickerDialog} class="song-action-sheet playlist-picker" role="dialog" aria-modal="true" aria-label="Add to playlist" tabindex="-1" onkeydown={handleDialogKeydown}>
         <div class="song-action-heading"><div><b>Add to playlist</b><span>{playlistPickerSongs.length} selected</span></div><button type="button" aria-label="Close" onclick={() => (playlistPickerSongs = null)}>×</button></div>
         {#if library.playlists.length}
           {#each library.playlists as playlist (playlist.id)}
-            <button type="button" onclick={() => void addToPlaylist(playlist.id)}>{playlist.name}<span>{playlist.songCount ?? 0} songs</span></button>
+            <button type="button" disabled={playlistMutationBusy} onclick={() => void addToPlaylist(playlist.id)}>{playlist.name}<span>{playlist.songCount ?? 0} songs</span></button>
           {/each}
         {:else}
           <p class="hint">No playlists are available.</p>
@@ -1097,9 +1210,9 @@
         {#if keep.ready}
           <button type="button" onclick={() => allSelectedKept ? void removeDownloads(selectedSongs) : void keepSongs(selectedSongs)}>{allSelectedKept ? "Delete downloads" : "Download"}</button>
         {/if}
-        <button type="button" onclick={() => void openPlaylistPicker(selectedSongs)}>Add to playlist</button>
+        <button type="button" disabled={playlistMutationBusy} onclick={() => void openPlaylistPicker(selectedSongs)}>Add to playlist</button>
         {#if library.playlist || tab === "kept" || tab === "favorites"}
-          <button type="button" class="destructive" onclick={() => void removeFromCurrentList(selectedSongs)}>Remove</button>
+        <button type="button" class="destructive" disabled={playlistMutationBusy && Boolean(library.playlist)} onclick={() => void removeFromCurrentList(selectedSongs)}>Remove</button>
         {/if}
       {/if}
       <button type="button" class="bulk-done" onclick={clearSelection}>Done</button>
@@ -1246,16 +1359,16 @@
                   autocorrect="off"
                   enterkeyhint="done"
                 />
-                <button type="submit" disabled={!renameTo.trim()}>Save</button>
-                <button type="button" onclick={() => (renaming = false)}>Cancel</button>
+                <button type="submit" disabled={!renameTo.trim() || playlistMutationBusy}>Save</button>
+                <button type="button" disabled={playlistMutationBusy} onclick={() => (renaming = false)}>Cancel</button>
               </form>
             {:else}
-              <button type="button" class="ghost" onclick={startRename}>Rename</button>
+              <button type="button" class="ghost" disabled={playlistMutationBusy} onclick={startRename}>Rename</button>
             {/if}
             <button
               type="button"
               class="ghost"
-              disabled={!player.track}
+              disabled={!player.track || playlistMutationBusy}
               title={player.track ? `Add ${player.track.title}` : "Nothing is playing"}
               onclick={() => void addPlaying()}>Add the playing song</button>
           </div>
@@ -1280,7 +1393,7 @@
           onqueue={(index) => {const song = sortSongs(playlist.entry ?? [], sort, dir)[index]; if (song) queue(song);}}
           onstar={(song) => void library.toggleStar("song", song.id)}
           ondownload={(song) => download(song)}
-          onremove={(index) => {
+          onremove={playlistMutationBusy ? undefined : (index) => {
             const song = sortSongs(playlist.entry ?? [], sort, dir)[index];
             const at = song ? (playlist.entry ?? []).indexOf(song) : -1;
             if (at >= 0) void removeAt(at);

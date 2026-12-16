@@ -388,7 +388,8 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) 
 fn audio_content_type(suffix: &str) -> String {
     match suffix.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
         "mp3" => "audio/mpeg".into(),
-        "m4a" | "aac" => "audio/mp4".into(),
+        "m4a" => "audio/mp4".into(),
+        "aac" => "audio/aac".into(),
         "flac" => "audio/flac".into(),
         "ogg" => "audio/ogg".into(),
         "opus" => "audio/opus".into(),
@@ -862,6 +863,7 @@ mod tests {
     fn kept_audio_uses_registered_media_types_for_webkit() {
         assert_eq!(audio_content_type("mp3"), "audio/mpeg");
         assert_eq!(audio_content_type("M4A"), "audio/mp4");
+        assert_eq!(audio_content_type("aac"), "audio/aac");
         assert_eq!(audio_content_type("flac"), "audio/flac");
         assert_eq!(audio_content_type("opus"), "audio/opus");
         assert_eq!(audio_content_type("bin"), "application/octet-stream");

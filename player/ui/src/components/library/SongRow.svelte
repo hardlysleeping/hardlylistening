@@ -31,7 +31,7 @@
     selected?: boolean;
     selectionMode?: boolean;
     onselect?: () => void;
-    onaction?: () => void;
+    onaction?: (opener: HTMLElement) => void;
     /** Present where this row can be dropped from the list it is shown in. */
     onremove?: () => void;
   }
@@ -51,12 +51,13 @@
   function pointerDown(event: PointerEvent): void {
     if (!onaction || event.button !== 0 || (event.pointerType !== "touch" && event.pointerType !== "pen")) return;
     if ((event.target as HTMLElement).closest("button, input, a")) return;
+    const opener = event.currentTarget as HTMLElement;
     pointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId, type: event.pointerType };
     cancelPress();
     pressTimer = setTimeout(() => {
       pressTimer = null;
       suppressClick = true;
-      onaction();
+      onaction(opener);
     }, 480);
   }
 
@@ -95,7 +96,7 @@
       activate();
     } else if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && onaction) {
       event.preventDefault();
-      onaction();
+      onaction(event.currentTarget as HTMLElement);
     }
   }
 
@@ -124,7 +125,7 @@
   onpointerup={pointerEnd}
   onpointercancel={pointerEnd}
   oncontextmenu={(event) => {
-    if (onaction) { event.preventDefault(); onaction(); }
+    if (onaction) { event.preventDefault(); onaction(event.currentTarget as HTMLElement); }
   }}
   onkeydown={keyboard}
 >
@@ -219,7 +220,7 @@
       class="song-action-trigger"
       aria-label={`Actions for ${song.title}`}
       title="Song actions"
-      onclick={(event) => { event.stopPropagation(); onaction(); }}
+      onclick={(event) => { event.stopPropagation(); onaction(event.currentTarget as HTMLElement); }}
     >⋯</button>{/if}
     {#if onremove}<button
       type="button"
