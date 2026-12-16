@@ -47,8 +47,17 @@ color:var(--text);padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;p
 
 #toast{transition:opacity .18s ease,transform .18s ease}
 
+/* Playlist restoration is durable work, not a toast undo. It stays reachable if a new message
+   replaces #toast while the server playlist still needs repair. */
+#playlist-recovery{position:fixed;z-index:61;left:50%;bottom:196px;transform:translateX(-50%);width:min(520px,calc(100vw - 24px));
+  display:flex;align-items:center;gap:12px;padding:9px 12px 9px 14px;border:1px solid var(--line);border-radius:10px;
+  background:#26262f;color:var(--text);font-size:13px;box-shadow:0 8px 28px #0008}
+#playlist-recovery span{flex:1;min-width:0}
+#playlist-recovery button:disabled{opacity:.65;cursor:wait}
+
 @media (max-width:760px),(display-mode:standalone) and (pointer:coarse){
   #toast{bottom:calc(176px + var(--nav-h) + var(--safe-b))}
+  #playlist-recovery{bottom:calc(228px + var(--nav-h) + var(--safe-b))}
 }
 
 /* What the Add button is doing, right under the box the link was pasted into:

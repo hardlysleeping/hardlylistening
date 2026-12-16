@@ -360,6 +360,15 @@
   let notice = $state("");
   let noticeUndo = $state<(() => void | Promise<void>) | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  type PlaylistRestoreProgress = { phase: "remove" | "append"; removed: number; added: number; mayHaveCommitted: boolean };
+  type PlaylistRecovery = {
+    playlistId: string;
+    original: Song[];
+    removedAt: number[];
+    progress: PlaylistRestoreProgress;
+    retrying: boolean;
+  };
+  let playlistRecovery = $state<PlaylistRecovery | null>(null);
 
   function say(message: string, undo: (() => void | Promise<void>) | null = null, timeoutMs = undo ? 6500 : 2600): void {
     notice = message;
@@ -384,6 +393,36 @@
     notice = "Undoing…";
     await undo();
     if (notice === "Undoing…") say("Restored");
+  }
+
+  function preservePlaylistRecovery(
+    playlistId: string,
+    original: Song[],
+    removedAt: number[],
+    progress: PlaylistRestoreProgress,
+    message: string,
+  ): void {
+    playlistRecovery = {
+      playlistId,
+      original,
+      removedAt,
+      progress,
+      retrying: playlistRecovery?.retrying ?? false,
+    };
+    // Keep the recovery action separate from this transient toast. Other activity may replace
+    // `notice`, but it cannot discard the operation or its dedicated retry control.
+    say(message);
+  }
+
+  async function retryPlaylistRecovery(): Promise<void> {
+    const recovery = playlistRecovery;
+    if (!recovery || recovery.retrying) return;
+    recovery.retrying = true;
+    try {
+      await restorePlaylistOrder(recovery.playlistId, recovery.original, recovery.removedAt, recovery.progress);
+    } finally {
+      if (playlistRecovery) playlistRecovery.retrying = false;
+    }
   }
 
   $effect(() => () => {
@@ -506,7 +545,7 @@
     playlistId: string,
     original: Song[],
     removedAt: number[],
-    progress = { phase: "remove" as "remove" | "append", removed: 0, added: 0, mayHaveCommitted: false },
+    progress: PlaylistRestoreProgress = { phase: "remove", removed: 0, added: 0, mayHaveCommitted: false },
   ): Promise<void> {
     if (playlistMutationBusy) return;
     playlistMutationBusy = true;
@@ -516,8 +555,7 @@
       const current = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
       if (library.error || !current) {
         const reason = library.error ?? "Could not check the playlist";
-        say(`Undo paused: ${reason}. Retry Undo to continue.`,
-          () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+        preservePlaylistRecovery(playlistId, original, removedAt, progress, `Playlist restore paused: ${reason}.`);
         return;
       }
 
@@ -567,14 +605,12 @@
         if (library.error) {
           // The store keeps the last good detail when refresh fails. It is stale evidence, so
           // preserve mayHaveCommitted and let Retry perform a fresh read before interpreting it.
-          say(`Undo paused: ${library.error}. Retry Undo to continue.`,
-            () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+          preservePlaylistRecovery(playlistId, original, removedAt, progress, `Playlist restore paused: ${library.error}.`);
           return;
         }
         const latest = library.playlist?.id === playlistId ? (library.playlist.entry ?? []).map((song) => song.id) : null;
         if (!latest) {
-          say("Undo paused: could not read the playlist. Retry Undo to continue.",
-            () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+          preservePlaylistRecovery(playlistId, original, removedAt, progress, "Playlist restore paused: could not read the playlist.");
           return;
         }
         if (progress.phase === "remove" && progress.removed < expected.length) {
@@ -600,8 +636,7 @@
             return;
           }
         }
-        say(`Undo paused: ${error}. Retry Undo to continue.`,
-          () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+        preservePlaylistRecovery(playlistId, original, removedAt, progress, `Playlist restore paused: ${error}.`);
       };
 
       if (progress.phase === "remove") {
@@ -629,10 +664,10 @@
       await library.refreshPlaylist(playlistId);
       const restored = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
       if (!restored || library.error || restored.length !== original.length || restored.some((song, index) => song.id !== original[index]?.id)) {
-        say("Could not verify the restored playlist. Retry Undo to finish.",
-          () => restorePlaylistOrder(playlistId, original, removedAt, progress), 0);
+        preservePlaylistRecovery(playlistId, original, removedAt, progress, "Playlist restore is still unverified.");
         return;
       }
+      playlistRecovery = null;
       say("Restored to playlist");
     } finally {
       playlistMutationBusy = false;
@@ -1126,6 +1161,14 @@
     <span>{notice}</span>
     {#if noticeUndo}<button type="button" class="toast-undo" onclick={() => void undoNotice()}>{notice.startsWith("Undo paused:") ? "Retry" : "Undo"}</button>{/if}
   </div>
+  {#if playlistRecovery}
+    <div id="playlist-recovery" role="status" aria-live="polite" aria-busy={playlistRecovery.retrying}>
+      <span>Playlist restore is unfinished. Retry to recover its original order.</span>
+      <button type="button" class="toast-undo" disabled={playlistRecovery.retrying} onclick={() => void retryPlaylistRecovery()}>
+        {playlistRecovery.retrying ? "Retrying…" : "Retry restore"}
+      </button>
+    </div>
+  {/if}
 
   {#if actionSong}
     <div class="song-action-scrim">
