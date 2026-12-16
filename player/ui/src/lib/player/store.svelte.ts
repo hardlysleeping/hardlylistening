@@ -626,21 +626,23 @@ export class PlayerStore {
   async toggleLike(): Promise<void> {
     const song = this.track;
     if (!song) return;
+    const isStillCurrent = () => this.track?.id === song.id;
     const nextLiked = !this.liked;
     this.liked = nextLiked;
     if (this.#likeHandler) {
-      this.liked = await this.#likeHandler(song.id);
+      const result = await this.#likeHandler(song.id);
+      if (isStillCurrent()) this.liked = result;
       return;
     }
     if (!this.#server) {
-      this.liked = !nextLiked;
+      if (isStillCurrent()) this.liked = !nextLiked;
       return;
     }
     try {
       if (nextLiked) await this.#server.star(song.id);
       else await this.#server.unstar(song.id);
     } catch (error) {
-      this.liked = !nextLiked;
+      if (isStillCurrent()) this.liked = !nextLiked;
       this.error = error instanceof Error ? error.message : "That favourite did not save";
     }
   }
