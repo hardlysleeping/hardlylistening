@@ -34,9 +34,11 @@ class ListeningHTTP(unittest.TestCase):
         with self.store.lock:
             self.store.conn.execute('UPDATE tracks SET file=?,duration=1', (str(path),))
             self.store.conn.commit()
-        self.pid = self.store.playlist('Set', 'local', 'https://secret.example/set')
-        self.store.add_to_playlist(self.pid, self.ids[1], 0)
         self.identity = self.user('admin')
+        self.pid = self.store.playlist('Set', 'local', 'https://secret.example/set')
+        self.store.conn.execute('INSERT INTO member_playlists (playlist_id,member_id) VALUES(?,?)',
+                                (self.pid, self.identity['id']))
+        self.store.add_to_playlist(self.pid, self.ids[1], 0)
         self.headers = {'Authorization': 'Bearer fixture', 'Origin': 'https://music.example'}
 
         self.device = self.api('devices', {'label': 'Phone'})[1]

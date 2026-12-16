@@ -496,21 +496,58 @@
     finally { playlistMutationBusy = false; }
   }
 
+  /** The Subsonic write is append/remove only. To undo a positional removal without changing
+   * playback order, rebuild the exact original sequence after confirming the playlist still
+   * matches the post-removal snapshot. The comparison protects edits made elsewhere meanwhile. */
+  async function restorePlaylistOrder(playlistId: string, original: Song[], removedAt: number[]): Promise<void> {
+    if (playlistMutationBusy) return;
+    playlistMutationBusy = true;
+    try {
+      await library.refreshPlaylist(playlistId);
+      const current = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
+      if (library.error || !current) {
+        say(library.error ?? "Could not check the playlist; undo was cancelled");
+        return;
+      }
+
+      const removed = new Set(removedAt);
+      const expected = original.filter((_, index) => !removed.has(index)).map((song) => song.id);
+      if (current.length !== expected.length || current.some((song, index) => song.id !== expected[index])) {
+        say("Playlist changed elsewhere; undo was cancelled to protect those edits");
+        return;
+      }
+
+      for (let index = current.length - 1; index >= 0; index -= 1) {
+        if (!await library.editPlaylistById(playlistId, { removeIndex: index }, false)) {
+          await library.refreshPlaylist(playlistId);
+          say(library.error ?? "Could not restore the playlist order");
+          return;
+        }
+      }
+      for (const song of original) {
+        if (!await library.editPlaylistById(playlistId, { add: song.id }, false)) {
+          await library.refreshPlaylist(playlistId);
+          say(library.error ?? "Could not restore the playlist order");
+          return;
+        }
+      }
+      await library.refreshPlaylist(playlistId);
+      say(library.error ? "Could not verify the restored playlist" : "Restored to playlist");
+    } finally {
+      playlistMutationBusy = false;
+    }
+  }
+
   async function removeAt(index: number): Promise<void> {
     if (playlistMutationBusy) return;
-    const song = library.playlist?.entry?.[index];
+    const original = [...(library.playlist?.entry ?? [])];
+    const song = original[index];
     if (!song || !library.playlist) return;
     const playlistId = library.playlist.id;
     playlistMutationBusy = true;
     try {
       if (await library.editPlaylist({ removeIndex: index })) {
-        say("Removed from playlist", async () => {
-          if (playlistMutationBusy) return;
-          playlistMutationBusy = true;
-          try {
-            if (await library.editPlaylistById(playlistId, { add: song.id })) say("Restored to playlist");
-          } finally { playlistMutationBusy = false; }
-        });
+        say("Removed from playlist", () => restorePlaylistOrder(playlistId, original, [index]));
       }
     } finally { playlistMutationBusy = false; }
   }
@@ -811,16 +848,15 @@
     const playlist = library.playlist;
     if (!playlist) return;
     const ids = new Set(list.map((song) => song.id));
-    const entries = playlist.entry ?? [];
+    const entries = [...(playlist.entry ?? [])];
     const positions = entries.flatMap((song, index) => ids.has(song.id) ? [index] : []);
-    const removed: Song[] = [];
+    const removed: number[] = [];
     let failed = false;
     playlistMutationBusy = true;
     try {
       for (const index of [...positions].reverse()) {
         if (!await library.editPlaylistById(playlist.id, { removeIndex: index }, false)) { failed = true; break; }
-        const song = entries[index];
-        if (song) removed.push(song);
+        removed.push(index);
       }
       await library.refreshPlaylist(playlist.id);
     } finally {
@@ -829,15 +865,8 @@
     actionSong = null;
     clearSelection();
     if (!removed.length) return;
-    say(`${failed ? "Some songs could not be removed. " : ""}Removed ${removed.length} song${removed.length === 1 ? "" : "s"} from playlist`, async () => {
-      if (playlistMutationBusy) return;
-      playlistMutationBusy = true;
-      try {
-        for (const song of removed) await library.editPlaylistById(playlist.id, { add: song.id }, false);
-        await library.refreshPlaylist(playlist.id);
-        say("Restored to playlist");
-      } finally { playlistMutationBusy = false; }
-    });
+    say(`${failed ? "Some songs could not be removed. " : ""}Removed ${removed.length} song${removed.length === 1 ? "" : "s"} from playlist`,
+      () => restorePlaylistOrder(playlist.id, entries, removed));
   }
 
   async function removeDownloads(list: Song[]): Promise<void> {

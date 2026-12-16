@@ -321,7 +321,7 @@
   }
 
   $effect(() => {
-    if (!open || !queueOpen) {
+    if (!open || (!queueOpen && !eqOpen)) {
       landed = false;
       headTravel = 0;
       slotTop = null;
@@ -340,7 +340,7 @@
         if (cancelled) return;
         landed = true;
         requestAnimationFrame(() => {
-          if (!cancelled) capList();
+          if (!cancelled && queueOpen) capList();
         });
       });
     });
@@ -448,7 +448,12 @@
       {/if}
     </div>
 
-    <div class="pf-eq" id="pf-eq" hidden={!eqOpen}>
+    <div
+      class="pf-eq"
+      id="pf-eq"
+      hidden={!eqOpen}
+      style={eqOpen ? `--pf-slot-top:${slotTop ?? "120px"};${slotBottom ? `bottom:${slotBottom};` : ""}` : ""}
+    >
       <div class="pf-eq-head"><b>Equalizer</b>
         <button type="button" id="pf-eq-bypass" aria-pressed={!player.equalizer.enabled} onclick={() => player.setEqualizer({...player.equalizer, enabled: !player.equalizer.enabled})}>Bypass</button>
         <button type="button" id="pf-eq-flat" onclick={() => player.setEqualizer({...player.equalizer, gains: [0,0,0,0,0,0], enabled: false, loudness: false})}>Flat</button>
