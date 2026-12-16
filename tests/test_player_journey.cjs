@@ -121,7 +121,7 @@ const root=path.join(__dirname,'../player/ui/dist');
     if(await songDownload.count()){
       await songDownload.first().tap();await page.getByRole('button',{name:'Downloaded for offline',exact:true}).nth(2).waitFor();
     }
-    await page.locator('#btn-shuffle').tap();
+    await page.locator('#btn-shuffle-mobile').tap();
     await page.waitForFunction(()=>document.getElementById('plplay')?.getAttribute('aria-label')==='Pause');
     await page.locator('#plplay').tap();
     // Open by dragging artwork, then retreat/cancel and reopen from the title.
@@ -176,10 +176,10 @@ const root=path.join(__dirname,'../player/ui/dist');
     assert(snapshots.size>0,'library snapshot persisted before offline relaunch');
     offline=true;remoteRequests=0;
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.locator('#btn-shuffle').waitFor();
+    await page.locator('#btn-shuffle-mobile').waitFor();
     await page.locator('[data-view="kept"]').tap();
     await page.locator('.songrow').first().waitFor();
-    await page.locator('#btn-shuffle').tap();
+    await page.locator('#btn-shuffle-mobile').tap();
     await page.waitForFunction(()=>document.getElementById('plplay')?.getAttribute('aria-label')==='Pause');
     await page.waitForFunction(()=>document.getElementById('plart')?.naturalWidth>1,null,{polling:100});
     assert(await page.evaluate(()=>window.__audioSources.some(src=>src.includes('/kept/'))),'offline media reads the kept file');

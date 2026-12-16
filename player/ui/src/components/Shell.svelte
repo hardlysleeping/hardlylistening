@@ -651,6 +651,7 @@
   let selectionMode = $state(false);
   let selectedIds = $state<Set<string>>(new Set());
   let actionSong = $state<Song | null>(null);
+  let actionSongPosition = $state<number | null>(null);
   let playlistPickerSongs = $state<Song[] | null>(null);
 
   function toggleSelection(song: Song): void {
@@ -772,8 +773,9 @@
     say(shouldUnstar ? "Removed from Favorites" : "Added to Favorites");
   }
 
-  function menuFor(song: Song): void {
+  function menuFor(song: Song, sourceIndex: number): void {
     actionSong = song;
+    actionSongPosition = library.playlist && sourceIndex >= 0 ? sourceIndex : null;
     clearSelection();
   }
 
@@ -900,7 +902,7 @@
         {/if}
         <button type="button" onclick={() => { if (actionSong) void openPlaylistPicker([actionSong]); }}>Add to playlist</button>
         {#if library.playlist}
-          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeFromPlaylist([actionSong]); }}>Remove from this playlist</button>
+          <button type="button" class="destructive" onclick={() => { const index = actionSongPosition; actionSong = null; if (index !== null) void removeAt(index); }}>Remove from this playlist</button>
         {:else if tab === "kept"}
           <button type="button" class="destructive" onclick={() => { if (actionSong) void removeDownloads([actionSong]); }}>Remove download</button>
         {:else if tab === "favorites" || (actionSong && library.starredIds.has(actionSong.id))}

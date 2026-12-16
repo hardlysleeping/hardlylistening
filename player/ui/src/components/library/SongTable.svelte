@@ -6,7 +6,7 @@
    * arrow come from the stylesheet rather than from a second set of styles.
    */
   import type { Song } from "../../lib/subsonic";
-  import { headState, sortSongs, type SongSortKey, type SortDir } from "../../lib/library/sort";
+  import { headState, sortSongEntries, type SongSortKey, type SortDir } from "../../lib/library/sort";
   import SongRow from "./SongRow.svelte";
 
   /** What a row may say about a song's kept copy: any store that can answer these three. */
@@ -33,7 +33,7 @@
     selected?: ReadonlySet<string>;
     selectionMode?: boolean;
     onselect?: (song: Song) => void;
-    onaction?: (song: Song) => void;
+    onaction?: (song: Song, sourceIndex: number) => void;
     /** Present where a row can be dropped from the list it is shown in. */
     onremove?: (index: number) => void;
     empty?: string;
@@ -63,7 +63,8 @@
     canStar = true,
   }: Props = $props();
 
-  const ordered = $derived(sortSongs(songs, sort, dir));
+  const orderedEntries = $derived(sortSongEntries(songs, sort, dir));
+  const ordered = $derived(orderedEntries.map((entry) => entry.song));
   const time = $derived(headState("duration", sort, dir));
   const cells: { key: SongSortKey; label: string; cls: string }[] = [
     { key: "title", label: "Title", cls: "h-title" },
@@ -125,7 +126,7 @@
         ondownload={() => ondownload(song)}
         onremove={onremove ? () => onremove(index) : undefined}
         onselect={onselect ? () => onselect(song) : undefined}
-        onaction={onaction ? () => onaction(song) : undefined}
+        onaction={onaction ? () => onaction(song, orderedEntries[index]?.sourceIndex ?? -1) : undefined}
       />
     {/each}
   {:else}

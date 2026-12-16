@@ -88,12 +88,12 @@ describe("keeping a song", () => {
     keep.attach(invoke, "acct");
     await vi.waitFor(() => expect(keep.ready).toBe(true));
 
-    const added = await keep.keep(song("42"));
+    const added = await keep.keep({ ...song("42"), coverArt: "cover-42" });
 
     const add = calls.find((call) => call.command === "keep_add");
     expect(add?.args).toEqual({
       accountId: "acct",
-      song: { id: "42", title: "A song", artist: "Someone", album: "Somewhere", suffix: "mp3" },
+      song: { id: "42", title: "A song", artist: "Someone", album: "Somewhere", coverArt: "cover-42", suffix: "mp3" },
     });
     expect(added).toBe(true);
     expect(calls.filter((call) => call.command === "keep_list").length).toBeGreaterThan(1);

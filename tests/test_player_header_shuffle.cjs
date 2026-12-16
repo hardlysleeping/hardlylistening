@@ -61,23 +61,23 @@ const server=http.createServer((req,res)=>{
             }}};
           },{scenario});
           await page.goto(`http://127.0.0.1:${server.address().port}/`,{waitUntil:'domcontentloaded',timeout:12000});
-          await page.locator('#btn-shuffle').waitFor();
+          await page.locator('#btn-shuffle-mobile').waitFor();
           let failure;
           try {
             if(scenario==='loading'){
               await page.waitForFunction(()=>window.__random>0);
               await page.locator('[data-view="songs"]').tap();
-              await page.locator('#btn-shuffle').tap();
+              await page.locator('#btn-shuffle-mobile').tap();
               await page.evaluate(()=>window.__releaseSongs());
               await page.waitForFunction(()=>window.__plays.length>0);
               assert.equal(await page.evaluate(()=>window.__random),1,'shuffle must share the in-flight song request');
             } else if(scenario==='offline'){
-              await page.locator('#btn-shuffle').tap();
+              await page.locator('#btn-shuffle-mobile').tap();
               await page.waitForFunction(()=>window.__plays.length>0);
               const sources=await page.evaluate(()=>window.__plays);
               assert(sources.every(url=>url.includes('/kept/')),'offline shuffle must play kept audio, not remote-only cached rows');
             } else {
-              await page.locator('#btn-shuffle').tap();
+              await page.locator('#btn-shuffle-mobile').tap();
               await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('No songs'));
             }
             if(scenario!=='empty')await page.waitForFunction(()=>document.querySelector('#plplay')?.getAttribute('aria-label')==='Pause');
