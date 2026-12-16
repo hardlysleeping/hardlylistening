@@ -26,6 +26,7 @@
   import Cover from "./Cover.svelte";
   import AlbumCard from "./library/AlbumCard.svelte";
   import SongTable from "./library/SongTable.svelte";
+  import SongRow from "./library/SongRow.svelte";
   import { canBack, canForward, record, rootHistory, type DetailEntry, type NavHistory } from "../lib/app/navstack";
 
   interface Props {
@@ -171,7 +172,7 @@
   const title = $derived(
     library.album ? "Album" : library.artist ? "Artist" : library.playlist ? "Playlist" :
     tab === "albums" ? "Albums" : tab === "songs" ? "Songs" : tab === "artists" ? "Artists" :
-    tab === "playlists" ? "Playlists" : tab === "kept" ? "Downloads" : "Favourites",
+    tab === "playlists" ? "Playlists" : tab === "kept" ? "Downloads" : "Liked",
   );
 
   const songs = $derived.by(() => {
@@ -246,7 +247,7 @@
 
   // The wall shape has something to act on only where a wall is drawn: the albums view in Grid.
   // A detail page draws its own list, which is the rule `paintGridStyle()` follows in the host.
-  const gridWall = $derived(!detail && tab === "albums" && layout === "grid");
+  const gridWall = $derived(!detail && (tab === "albums" || tab === "songs") && layout === "grid");
 
   const gridLabel = $derived(gridStyle === "std" ? "squares" : gridStyle === "hex" ? "honeycomb" : "mosaic");
 
@@ -722,6 +723,12 @@
   // The wall and the album list are drawn from the server's own order, so a sort has to be
   // applied here. Song lists sort themselves (`SongTable`), and nothing else does.
   const orderedAlbums = $derived(sortAlbums(library.albums, sort, dir));
+  const orderedSongs = $derived(sortSongs(shown, sort, dir));
+
+  function openSongAlbum(song: Song, index: number): void {
+    if (song.albumId) void openAlbumDetail(song.albumId);
+    else playRow(orderedSongs, index);
+  }
 
   function setLibSort(value: LibSort): void {
     libSort = value;
@@ -1023,9 +1030,9 @@
     actionSong = null;
     clearSelection();
     if (!removed.length) return;
-    say(`Removed ${removed.length} from Favorites`, async () => {
+    say(`Removed ${removed.length} from Liked`, async () => {
       for (const song of removed) if (!library.starredIds.has(song.id)) await library.toggleStar("song", song.id);
-      say("Favorites restored");
+      say("Liked songs restored");
     });
   }
 
@@ -1043,7 +1050,7 @@
     }
     actionSong = null;
     if (selectionMode) clearSelection();
-    say(shouldUnstar ? "Removed from Favorites" : "Added to Favorites");
+    say(shouldUnstar ? "Removed from Liked" : "Added to Liked");
   }
 
   function menuFor(song: Song, sourceIndex: number, opener?: HTMLElement): void {
@@ -1149,7 +1156,7 @@
       <button type="button" class="tab" class:on={tab === "songs"} aria-current={tab === "songs" ? "page" : undefined} onclick={() => open("songs")}>Songs</button>
       <button type="button" class="tab" class:on={tab === "artists"} aria-current={tab === "artists" ? "page" : undefined} onclick={() => open("artists")}>Artists</button>
       <button type="button" class="tab" class:on={tab === "playlists"} aria-current={tab === "playlists" ? "page" : undefined} onclick={() => open("playlists")}>Playlists</button>
-      <button type="button" class="tab" class:on={tab === "favorites"} aria-current={tab === "favorites" ? "page" : undefined} onclick={() => open("favorites")}>Favourites</button>
+      <button type="button" class="tab" class:on={tab === "favorites"} aria-current={tab === "favorites" ? "page" : undefined} onclick={() => open("favorites")}>Liked</button>
       <button type="button" class="tab" class:on={tab === "kept"} aria-current={tab === "kept" ? "page" : undefined} onclick={() => open("kept")}>Downloads</button>
       <button type="button" class="tab" onclick={() => (settingsOpen = true)}>Settings</button>
     </div>
@@ -1191,7 +1198,7 @@
         {:else if tab === "kept"}
           <button type="button" class="destructive" onclick={() => { if (actionSong) void removeDownloads([actionSong]); }}>Remove download</button>
         {:else if tab === "favorites" || (actionSong && library.starredIds.has(actionSong.id))}
-          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeFromFavorites([actionSong]); }}>Remove from Favorites</button>
+          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeFromFavorites([actionSong]); }}>Remove from Liked</button>
         {/if}
         <button type="button" onclick={() => { if (actionSong) toggleSelection(actionSong); actionSong = null; }}>Select for bulk actions</button>
       </div>
@@ -1221,23 +1228,23 @@
 
   <div class="libbar">
     <nav class="seg" id="libviews" aria-label="Library section">
-      <button type="button" data-view="playlists" class:on={tab === "playlists"} title="Playlists" aria-label="Playlists" onclick={() => open("playlists")}>
+      <button type="button" data-view="playlists" class:on={tab === "playlists"} aria-pressed={tab === "playlists"} title="Playlists" aria-label="Playlists" onclick={() => open("playlists")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M4 11h9"/><path d="M4 16h6"/><circle cx="17.5" cy="17" r="2.5"/><path d="M20 17V8.5l-3 .8"/></svg>
       </button>
-      <button type="button" data-view="artists" class:on={tab === "artists"} title="Artists" aria-label="Artists" onclick={() => open("artists")}>
+      <button type="button" data-view="artists" class:on={tab === "artists"} aria-pressed={tab === "artists"} title="Artists" aria-label="Artists" onclick={() => open("artists")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M4.8 20c.7-3.3 3.6-5.6 7.2-5.6s6.5 2.3 7.2 5.6"/></svg>
       </button>
-      <button type="button" data-view="albums" class:on={tab === "albums"} title="Albums" aria-label="Albums" onclick={() => open("albums")}>
+      <button type="button" data-view="albums" class:on={tab === "albums"} aria-pressed={tab === "albums"} title="Albums" aria-label="Albums" onclick={() => open("albums")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="2.2"/></svg>
       </button>
-      <button type="button" data-view="songs" class:on={tab === "songs"} title="Songs" aria-label="Songs" onclick={() => open("songs")}>
+      <button type="button" data-view="songs" class:on={tab === "songs"} aria-pressed={tab === "songs"} title="Songs" aria-label="Songs" onclick={() => open("songs")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6.5l9-2V16"/><circle cx="6.6" cy="18" r="2.4"/><circle cx="15.6" cy="16" r="2.4"/></svg>
       </button>
-      <button type="button" data-view="favorites" class:on={tab === "favorites"} title="Favourites" aria-label="Favourites" onclick={() => open("favorites")}>
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></svg>
+      <button type="button" data-view="favorites" class:on={tab === "favorites"} aria-pressed={tab === "favorites"} title="Liked" aria-label="Liked" onclick={() => open("favorites")}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.7c0 5-8.8 11-8.8 11s-8.8-6-8.8-11a4.7 4.7 0 0 1 8.8-2.1 4.7 4.7 0 0 1 8.8 2.1Z"/></svg>
       </button>
       <!-- Native storage stays an internal detail; the user-facing destination is Downloads. -->
-      <button type="button" data-view="kept" class:on={tab === "kept"} title="Downloads" aria-label="Downloads" onclick={() => open("kept")}>
+      <button type="button" data-view="kept" class:on={tab === "kept"} aria-pressed={tab === "kept"} title="Downloads" aria-label="Downloads" onclick={() => open("kept")}>
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5L16.5 10"/><path d="M4.5 19.5h15"/></svg>
       </button>
     </nav>
@@ -1327,17 +1334,17 @@
     <!-- The layout seg is `.liblayout`'s own child, not one of `.libtoolright`'s: the host
          pins the seg to the row's centre and the tool buttons to its right edge, and nesting
          the seg inside the absolutely-positioned right group pushed it off the screen edge. -->
-    <nav class="seg icons" id="layoutseg" aria-label="Layout">
-        <button type="button" data-layout="cards" class:on={layout === "cards"} title="Cards" aria-label="Cards" onclick={() => (layout = "cards")}>
+    <nav class="seg icons" id="layoutseg" aria-label="Layout" hidden={Boolean(detail) || (tab !== "albums" && tab !== "songs")}>
+        <button type="button" data-layout="cards" class:on={layout === "cards"} aria-pressed={layout === "cards"} title="Cards" aria-label="Cards" onclick={() => (layout = "cards")}>
           <!-- A card, not a square: one wide tile with a caption line under it reads as "cards"
                at 16 px, where four rectangles of 8x7 against four of 7x7 did not (they were the
                same picture at that size). The host's own button below carries the same glyph. -->
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="4" width="17.6" height="11" rx="2"/><path d="M6.4 18.4h11.2"/></svg>
         </button>
-        <button type="button" data-layout="grid" class:on={layout === "grid"} title="Covers only" aria-label="Covers only" onclick={() => (layout = "grid")}>
+        <button type="button" data-layout="grid" class:on={layout === "grid"} aria-pressed={layout === "grid"} title="Grid" aria-label="Grid" onclick={() => (layout = "grid")}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>
         </button>
-        <button type="button" data-layout="list" class:on={layout === "list"} title="List" aria-label="List" onclick={() => (layout = "list")}>
+        <button type="button" data-layout="list" class:on={layout === "list"} aria-pressed={layout === "list"} title="List" aria-label="List" onclick={() => (layout = "list")}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
         </button>
       </nav>
@@ -1437,7 +1444,7 @@
             <button
               type="button"
               class="ghost {album.starred ? "on" : ""}"
-              onclick={() => void library.toggleStar("album", album.id)}>{album.starred ? "Starred" : "Star"}</button
+              onclick={() => void library.toggleStar("album", album.id)}>{album.starred ? "Unlike album" : "Like album"}</button
             >
           </div>
         </div>
@@ -1596,20 +1603,22 @@
         {/each}
       </div>
     {:else}
-      <div class={layout === "grid" ? "covergrid" : "songgrid"} data-style={gridStyle}>
+      <div class={layout === "grid" ? "covergrid album-cover-grid" : "songgrid"} data-style={gridStyle}>
         {#each orderedAlbums as album (album.id)}
           {#if layout === "grid"}
-            <button
-              type="button"
-              class="covercell"
-              data-id={album.id}
-              title={album.name}
-              aria-label={`${album.name} — open`}
-              onclick={() => void openAlbumDetail(album.id)}
-            >
-              {#if albumArt(album)}<img class="coverart" src={albumArt(album)} alt="" loading="lazy" />{/if}
-              <span class="covername"><b>{album.name}</b></span>
-            </button>
+            <div class="cover-tile album-cover-tile" data-id={album.id}>
+              <button type="button" class="covercell" title={album.name} aria-label={`${album.name} — open`} onclick={() => void openAlbumDetail(album.id)}>
+                <span class="coverart"><Cover {library} coverArt={album.coverArt} label={album.name} /></span>
+                <span class="covername"><b>{album.name}</b></span>
+              </button>
+              <button type="button" class="cover-download" title={allKept(album.song ?? []) ? "Available offline" : keepLabel(album.song)} aria-label={`${allKept(album.song ?? []) ? "Available offline" : "Download album for offline"}: ${album.name}`} disabled={allKept(album.song ?? []) || keepingAny(album.song)} onclick={() => keepAlbum(album)}>
+                {#if allKept(album.song ?? [])}
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+                {:else}
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
+                {/if}
+              </button>
+            </div>
           {:else}
             <AlbumCard
               {library}
@@ -1632,32 +1641,77 @@
       <button type="button" class="chip small" onclick={() => void library.loadAlbums()}>Show more</button>
     {/if}
   {:else if tab === "songs" || tab === "favorites" || (searching && query)}
-    <div class="detaillist tracklist">
-      <SongTable
-        songs={shown}
-        covers={library.covers}
-        currentId={player.track?.id ?? null}
-        playing={player.playing}
-        {sort}
-        {dir}
-        starred={library.starredIds}
-        offline={keepView}
-        selected={selectedIds}
-        {selectionMode}
-        onselect={toggleSelection}
-        onaction={menuFor}
-        onremove={tab === "favorites" ? (index) => {
-          const song = sortSongs(shown, sort, dir)[index];
-          if (song) void removeFromFavorites([song]);
-        } : undefined}
-        empty={searching ? "No songs match that." : tab === "favorites" ? "Nothing is starred on this server yet." : "No songs here."}
-        onsort={setSort}
-        onplay={(index) => playRow(sortSongs(shown, sort, dir), index)}
-        onqueue={(index) => {const song = sortSongs(shown, sort, dir)[index]; if (song) queue(song);}}
-        onstar={(song) => void library.toggleStar("song", song.id)}
-        ondownload={(song) => download(song)}
-      />
-    </div>
+    {#if layout === "grid" && tab === "songs"}
+      <div class="covergrid song-cover-grid" data-style={gridStyle} aria-label="Songs">
+        {#each orderedSongs as song, index (song.id)}
+          <div class="cover-tile song-cover-tile" class:playing={player.track?.id === song.id} data-id={song.id}>
+            <button type="button" class="covercell" title={`${song.title}${song.album ? ` — ${song.album}` : ""}`} aria-label={`${song.title} — ${song.albumId ? "open album" : "play song"}`} onclick={() => openSongAlbum(song, index)}>
+              <span class="coverart"><Cover {library} coverArt={song.coverArt} label={song.album ?? song.title} /></span>
+              <span class="covername"><b>{song.title}</b></span>
+            </button>
+            <button type="button" class="cover-download" title={keep.has(song.id) ? "Downloaded for offline" : keep.keeping(song.id) ? "Downloading…" : "Download song for offline"} aria-label={keep.has(song.id) ? `Downloaded for offline: ${song.title}` : `Download song for offline: ${song.title}`} aria-pressed={keep.has(song.id)} disabled={!keep.ready || keep.has(song.id) || keep.keeping(song.id)} onclick={() => download(song)}>
+              {#if keep.has(song.id)}
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+              {:else}
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
+              {/if}
+            </button>
+          </div>
+        {/each}
+      </div>
+    {:else if layout === "cards" && tab === "songs"}
+      <div class="songgrid song-card-grid" aria-label="Songs">
+        {#each orderedSongs as song, index (song.id)}
+          <SongRow
+            {song}
+            {index}
+            art={library.covers[song.coverArt ?? song.albumId ?? ""] ?? ""}
+            current={song.id === player.track?.id}
+            playing={player.playing}
+            starred={library.starredIds.has(song.id)}
+            kept={keep.has(song.id)}
+            busy={keepView.stateOf(song.id)}
+            canStar={true}
+            canDownload={keep.ready}
+            selected={selectedIds.has(song.id)}
+            {selectionMode}
+            onselect={() => toggleSelection(song)}
+            onplay={() => playRow(orderedSongs, index)}
+            onqueue={() => queue(song)}
+            onstar={() => void library.toggleStar("song", song.id)}
+            ondownload={() => download(song)}
+            onaction={(opener) => menuFor(song, index, opener)}
+          />
+        {/each}
+      </div>
+    {:else}
+      <div class="detaillist tracklist">
+        <SongTable
+          songs={shown}
+          covers={library.covers}
+          currentId={player.track?.id ?? null}
+          playing={player.playing}
+          {sort}
+          {dir}
+          starred={library.starredIds}
+          offline={keepView}
+          selected={selectedIds}
+          {selectionMode}
+          onselect={toggleSelection}
+          onaction={menuFor}
+          onremove={tab === "favorites" ? (index) => {
+            const song = sortSongs(shown, sort, dir)[index];
+            if (song) void removeFromFavorites([song]);
+          } : undefined}
+          empty={searching ? "No songs match that." : tab === "favorites" ? "No liked songs yet." : "No songs here."}
+          onsort={setSort}
+          onplay={(index) => playRow(sortSongs(shown, sort, dir), index)}
+          onqueue={(index) => {const song = sortSongs(shown, sort, dir)[index]; if (song) queue(song);}}
+          onstar={(song) => void library.toggleStar("song", song.id)}
+          ondownload={(song) => download(song)}
+        />
+      </div>
+    {/if}
     {#if searching && library.results.albums.length}
       <h3 class="kicker">Albums</h3>
       <div class="songgrid">
@@ -1809,13 +1863,8 @@
     gap: 10px;
   }
 
-  /* The iPhone app has one bottom destination bar. The website's six icon section switcher and
-     its floating browser-history arrows duplicated navigation above that bar and overlapped the
-     dock. Keep those website controls for the browser, where they are the primary navigation. */
-  :global(html[data-native-phone="on"]) .libbar,
-  :global(html[data-native-phone="on"]) #floatingnav {
-    display: none !important;
-  }
+  /* The brand header is intentionally absent on phones. The library section bar and its
+     contextual Back/Forward controls remain available alongside the app's bottom destinations. */
 
   .native-detail-back {
     display: none;
@@ -1884,14 +1933,6 @@
 
   .albumrow:hover {
     background: var(--panel);
-  }
-
-  .covercell img.coverart {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    border-radius: inherit;
-    display: block;
   }
 
   /* `.hero .hart` is the host's own 208 px / 132 px (player.css): an override here was making
@@ -2046,6 +2087,111 @@
   @media (max-width: 700px) {
     .player-shell {
       padding: max(20px, calc(env(safe-area-inset-top, 0px) + 18px)) 10px 0;
+    }
+  }
+
+  /* Reuse the website's card grid while allowing the client row controls to stay intact.
+     The album artwork leads; title and artist follow; downloads, like, play, queue and More
+     remain attached to every song card. */
+  :global(.song-card-grid .songrow) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto auto;
+    grid-template-areas: none;
+    align-items: start;
+    gap: 6px;
+    height: auto;
+    min-height: 0;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+  }
+  :global(.song-card-grid .songrow > .idx),
+  :global(.song-card-grid .songrow > .votes) { display: none; }
+  :global(.song-card-grid .songrow > .thumb) {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    border-radius: 10px;
+  }
+  :global(.song-card-grid .songrow > .st) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    display: block;
+    min-width: 0;
+  }
+  :global(.song-card-grid .songrow > .salbum) {
+    grid-column: 1;
+    grid-row: 3;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--dim);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(.song-card-grid .songrow > .sdur) {
+    grid-column: 2;
+    grid-row: 3;
+    justify-self: end;
+  }
+  :global(.song-card-grid .songrow .rowacts) {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    grid-area: auto;
+    justify-content: space-between;
+    width: 100%;
+  }
+  :global(.song-card-grid .songrow .rowacts > button) {
+    width: 40px;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+  }
+
+  :global(.cover-tile) { position: relative; min-width: 0; }
+  :global(.cover-tile > .covercell) { width: 100%; }
+  :global(.album-cover-grid .covername),
+  :global(.song-cover-grid .covername) { display: block !important; }
+  :global(.cover-tile .coverart .acover) {
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+  }
+  :global(.cover-tile .coverart .acover .cover) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  :global(.cover-download) {
+    position: absolute;
+    z-index: 3;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    border: 1px solid #ffffff38;
+    border-radius: 50%;
+    background: #0b0c11dc;
+    color: var(--text);
+    box-shadow: 0 3px 12px #0008;
+    backdrop-filter: blur(8px);
+  }
+  :global(.cover-download:disabled) { color: var(--accent); opacity: 1; }
+
+  @media (max-width: 360px) {
+    :global(.song-card-grid .songrow .rowacts > button) {
+      width: 36px;
+      min-width: 36px;
+      height: 36px;
+      min-height: 36px;
     }
   }
 

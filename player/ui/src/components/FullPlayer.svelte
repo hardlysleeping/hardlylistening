@@ -512,7 +512,7 @@
         class:on={queueOpen}
         onclick={() => onqueue()}>☰</button>
       <div class="pf-side pf-end">
-        <button type="button" class="iconbtn" id="pflike" title="Like song" aria-label="Like song" aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
+        <button type="button" class="iconbtn" id="pflike" title={player.liked ? "Unlike song" : "Like song"} aria-label={player.liked ? "Unlike song" : "Like song"} aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
       </div>
     </div>
     <!-- The filled part of the track is the `--vol` stop the stylesheet reads; the host paints

@@ -206,8 +206,8 @@
     type="button"
     class="iconbtn small"
     id="pllike"
-    title="Like song"
-    aria-label="Like song"
+    title={player.liked ? "Unlike song" : "Like song"}
+    aria-label={player.liked ? "Unlike song" : "Like song"}
     aria-pressed={player.liked}
     class:on={player.liked}
     onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>

@@ -43,6 +43,7 @@
   // only correct moment to bind it (and the moment it stops existing is the only correct moment
   // to let it go — see `Session.signOut`).
   const library = new Library();
+  player.useLikeHandler((songId) => library.toggleStar("song", songId));
   const session = new Session(player, { library });
   /* What this device holds. Built here rather than inside the shell because the player needs it
      too: `useLocalSource` is what makes a kept song play with no network, and it is the same
@@ -145,6 +146,12 @@
     if (!session.client) return;
     player.useCoverSource((id) => library.rememberCover(id));
     return () => player.useCoverSource(null);
+  });
+
+  $effect(() => {
+    const track = player.track;
+    if (!track || !library.starredLoaded) return;
+    player.liked = library.starredIds.has(track.id);
   });
 
   /* Kept copies belong to the account that is signed in: the folder's index is per device, but

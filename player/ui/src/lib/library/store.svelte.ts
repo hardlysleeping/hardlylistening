@@ -71,6 +71,7 @@ export class Library {
    * so the screen names what it is showing rather than echoing what is being typed. */
   lastQuery = $state("");
   starred = $state<SearchResults>({ artists: [], albums: [], songs: [] });
+  starredLoaded = $state(false);
 
   /** The flat song pool the Songs view draws: one `getRandomSongs` page, which every server
    *  that speaks the protocol answers. Not the whole catalogue — a page of it, on purpose. */
@@ -211,6 +212,7 @@ export class Library {
     this.songs = snapshot.songs;
     this.starred = snapshot.starred;
     this.starredIds = new Set(snapshot.starredIds);
+    this.starredLoaded = true;
     this.fromDevice = true;
     this.savedAt = snapshot.savedAt;
     // What was open before is openable again without a single request.
@@ -306,6 +308,7 @@ export class Library {
     if (starred) {
       this.starred = starred;
       this.starredIds = new Set(starred.songs.map((song) => song.id));
+      this.starredLoaded = true;
     }
   }
 
@@ -470,25 +473,70 @@ export class Library {
     for (const id of wanted.slice(0, 120)) await this.rememberCover(id, size);
   }
 
-  /** Star or unstar one thing, then paint the answer immediately. */
-  async toggleStar(kind: "song" | "album", id: string): Promise<void> {
-    if (!this.#server) return;
-    const on = kind === "song" ? this.starredIds.has(id) : Boolean(this.album?.starred);
+  /** Like or unlike one thing, then paint the answer immediately. */
+  async toggleStar(kind: "song" | "album", id: string): Promise<boolean> {
+    const albumRecord = kind === "album"
+      ? [this.album, ...this.albums, ...this.results.albums, ...this.starred.albums].find((album) => album?.id === id) ?? null
+      : null;
+    const on = kind === "song" ? this.starredIds.has(id) : Boolean(albumRecord?.starred);
+    if (!this.#server) return on;
+    const nextOn = !on;
+    const timestamp = nextOn ? new Date().toISOString() : undefined;
+    if (kind === "song") {
+      const next = new Set(this.starredIds);
+      if (nextOn) next.add(id);
+      else next.delete(id);
+      this.starredIds = next;
+      this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: timestamp } : song);
+      const matching = this.songs.find((song) => song.id === id) ?? this.starred.songs.find((song) => song.id === id);
+      this.starred = {
+        ...this.starred,
+        songs: nextOn && matching
+          ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: timestamp }]
+          : this.starred.songs.filter((song) => song.id !== id),
+      };
+    } else {
+      if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
+      this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
+      this.results = { ...this.results, albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album) };
+      if (nextOn && albumRecord) {
+        this.starred = { ...this.starred, albums: [...this.starred.albums.filter((album) => album.id !== id), { ...albumRecord, starred: timestamp }] };
+      } else {
+        this.starred = { ...this.starred, albums: this.starred.albums.filter((album) => album.id !== id) };
+      }
+    }
     try {
       if (on) await this.#server.unstar(id);
       else await this.#server.star(id);
+      await this.loadStarred(true);
+      return nextOn;
+    } catch (error) {
       if (kind === "song") {
         const next = new Set(this.starredIds);
-        if (on) next.delete(id);
-        else next.add(id);
+        if (on) next.add(id);
+        else next.delete(id);
         this.starredIds = next;
-        this.songs = this.songs.map((song) => (song.id === id ? { ...song, starred: on ? undefined : new Date().toISOString() } : song));
-      } else if (this.album && this.album.id === id) {
-        this.album = { ...this.album, starred: on ? undefined : new Date().toISOString() };
+        this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: on ? new Date().toISOString() : undefined } : song);
+        const matching = this.songs.find((song) => song.id === id) ?? this.starred.songs.find((song) => song.id === id);
+        this.starred = {
+          ...this.starred,
+          songs: on && matching
+            ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: new Date().toISOString() }]
+            : this.starred.songs.filter((song) => song.id !== id),
+        };
+      } else {
+        const timestamp = on ? new Date().toISOString() : undefined;
+        if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
+        this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
+        this.results = { ...this.results, albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album) };
+        if (on && albumRecord) {
+          this.starred = { ...this.starred, albums: [...this.starred.albums.filter((album) => album.id !== id), { ...albumRecord, starred: timestamp }] };
+        } else {
+          this.starred = { ...this.starred, albums: this.starred.albums.filter((album) => album.id !== id) };
+        }
       }
-      await this.loadStarred(true);
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : "That star did not stick";
+      this.error = error instanceof Error ? error.message : "That like did not save";
+      return on;
     }
   }
 
@@ -816,8 +864,9 @@ export class Library {
     try {
       this.starred = await this.#server.starred();
     this.starredIds = new Set(this.starred.songs.map((song) => song.id));
+    this.starredLoaded = true;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "Favourites did not load";
+      this.error = error instanceof Error ? error.message : "Liked songs did not load";
     }
   }
 

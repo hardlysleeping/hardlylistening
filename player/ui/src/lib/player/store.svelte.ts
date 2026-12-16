@@ -110,6 +110,7 @@ export class PlayerStore {
   #engine: AudioEngine;
   #events: EngineEvents;
   #server: MusicServer | null = null;
+  #likeHandler: ((songId: string) => Promise<boolean>) | null = null;
   /** A kept copy's address, when this device holds the song. Asked before the server. */
   #local: ((id: string) => Promise<string | null>) | null = null;
   #coverSource: ((id: string | undefined) => Promise<string | null>) | null = null;
@@ -624,9 +625,17 @@ export class PlayerStore {
 
   async toggleLike(): Promise<void> {
     const song = this.track;
-    if (!song || !this.#server) return;
+    if (!song) return;
     const nextLiked = !this.liked;
     this.liked = nextLiked;
+    if (this.#likeHandler) {
+      this.liked = await this.#likeHandler(song.id);
+      return;
+    }
+    if (!this.#server) {
+      this.liked = !nextLiked;
+      return;
+    }
     try {
       if (nextLiked) await this.#server.star(song.id);
       else await this.#server.unstar(song.id);
@@ -634,6 +643,14 @@ export class PlayerStore {
       this.liked = !nextLiked;
       this.error = error instanceof Error ? error.message : "That favourite did not save";
     }
+  }
+
+  /** Let the app shell route player likes through the same library state as song rows. */
+  useLikeHandler(handler: (songId: string) => Promise<boolean>): () => void {
+    this.#likeHandler = handler;
+    return () => {
+      if (this.#likeHandler === handler) this.#likeHandler = null;
+    };
   }
 
   /* ---- what a song looks like, and what starts it ------------------------------------------ */
