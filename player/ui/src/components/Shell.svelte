@@ -680,6 +680,20 @@
     <span class="libcount" id="libcount">{count ? String(count) : ""}</span>
     <button
       type="button"
+      class="iconbtn small mobile-shuffle"
+      id="btn-shuffle-mobile"
+      title={shuffleTitle}
+      aria-label={shuffleTitle}
+      disabled={shuffling}
+      aria-busy={shuffling}
+      onclick={() => void shuffleContext()}
+    >
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 7h4l5 10h4"/><path d="M3 17h4l1.6-3.2"/><path d="M14 7h3"/><path d="M18.5 4.5 21 7l-2.5 2.5"/><path d="M18.5 14.5 21 17l-2.5 2.5"/>
+      </svg>
+    </button>
+    <button
+      type="button"
       id="btn-search"
       class="iconbtn small"
       aria-pressed={searching}
@@ -1319,6 +1333,20 @@
   @media (max-width: 700px) {
     .player-shell {
       padding: 6px 10px 0;
+    }
+  }
+
+  .mobile-shuffle {
+    display: none;
+  }
+
+  @media (max-width: 760px), (display-mode: standalone) and (pointer: coarse) {
+    .player-shell > header {
+      display: none;
+    }
+
+    .mobile-shuffle {
+      display: inline-grid;
     }
   }
 

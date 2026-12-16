@@ -316,7 +316,10 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) 
         .iter()
         .find(|(name, _)| name == "range")
         .map(|(_, value)| value.as_str());
-    let content_type = format!("audio/{}", suffix_from("", &row.suffix));
+    // Use registered media types here. `audio/mp3` and `audio/m4a` are common-looking
+    // aliases, but WebKit on iOS rejects them for local playback; MP3 is audio/mpeg and
+    // M4A/AAC-in-MP4 is audio/mp4.
+    let content_type = audio_content_type(&row.suffix);
     let mut file = std::fs::File::open(&file)?;
     match parse_range(range, size) {
         Wanted::Impossible => reply(
@@ -375,6 +378,21 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) 
                 None,
             )
         }
+    }
+}
+
+/// Registered media type for a kept file. Keep `suffix_from` focused on filenames: a filename
+/// extension and an HTTP media type are related, but they are not interchangeable strings.
+fn audio_content_type(suffix: &str) -> String {
+    match suffix.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "mp3" => "audio/mpeg".into(),
+        "m4a" | "aac" => "audio/mp4".into(),
+        "flac" => "audio/flac".into(),
+        "ogg" => "audio/ogg".into(),
+        "opus" => "audio/opus".into(),
+        "wav" => "audio/wav".into(),
+        "webm" => "audio/webm".into(),
+        _ => "application/octet-stream".into(),
     }
 }
 
@@ -832,6 +850,15 @@ mod tests {
         assert_eq!(suffix_from("audio/ogg", ""), "ogg");
         assert_eq!(suffix_from("application/octet-stream", "M4A"), "m4a");
         assert_eq!(suffix_from("application/octet-stream", ""), "bin");
+    }
+
+    #[test]
+    fn kept_audio_uses_registered_media_types_for_webkit() {
+        assert_eq!(audio_content_type("mp3"), "audio/mpeg");
+        assert_eq!(audio_content_type("M4A"), "audio/mp4");
+        assert_eq!(audio_content_type("flac"), "audio/flac");
+        assert_eq!(audio_content_type("opus"), "audio/opus");
+        assert_eq!(audio_content_type("bin"), "application/octet-stream");
     }
 
     #[test]
