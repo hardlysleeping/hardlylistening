@@ -14,6 +14,7 @@ const KEPT: KeptSong = {
   title: "A song",
   artist: "Someone",
   album: "Somewhere",
+  coverArt: "cover-42",
   suffix: "mp3",
   bytes: 1_000,
   keptAt: 1,

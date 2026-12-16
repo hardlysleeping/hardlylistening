@@ -735,8 +735,13 @@ export class Library {
 
   /** Rename the open playlist, add one song to it, or remove one position from it. */
   async editPlaylist(change: PlaylistChange): Promise<boolean> {
-    if (!this.#server || !this.playlist) return false;
-    const id = this.playlist.id;
+    if (!this.playlist) return false;
+    return this.editPlaylistById(this.playlist.id, change);
+  }
+
+  /** Edit any playlist for a bulk action, even when its detail page is not open. */
+  async editPlaylistById(id: string, change: PlaylistChange, refresh = true): Promise<boolean> {
+    if (!this.#server) return false;
     this.error = null;
     try {
       await this.#server.updatePlaylist(id, change);
@@ -747,8 +752,17 @@ export class Library {
     // Both screens re-read from the server after a write. A locally patched membership would
     // disagree with the server the first time it refused something, and the member would be
     // looking at a list they do not have.
-    await this.#reloadPlaylist(id);
+    if (refresh) await this.refreshPlaylist(id);
     return true;
+  }
+
+  async refreshPlaylist(id: string): Promise<void> {
+    if (!this.#server) return;
+    if (this.playlist?.id === id) await this.#reloadPlaylist(id);
+    else {
+      try { this.playlists = await this.#server.playlists(); }
+      catch (error) { this.error = error instanceof Error ? error.message : "The playlists did not reload"; }
+    }
   }
 
   async #reloadPlaylist(id: string): Promise<void> {

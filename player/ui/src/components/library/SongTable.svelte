@@ -30,6 +30,10 @@
     onqueue: (index: number) => void;
     onstar: (song: Song) => void;
     ondownload: (song: Song) => void;
+    selected?: ReadonlySet<string>;
+    selectionMode?: boolean;
+    onselect?: (song: Song) => void;
+    onaction?: (song: Song) => void;
     /** Present where a row can be dropped from the list it is shown in. */
     onremove?: (index: number) => void;
     empty?: string;
@@ -50,6 +54,10 @@
     onqueue,
     onstar,
     ondownload,
+    selected = new Set<string>(),
+    selectionMode = false,
+    onselect,
+    onaction,
     onremove,
     empty = "Nothing here yet.",
     canStar = true,
@@ -109,11 +117,15 @@
         starred={starred.has(song.id)}
         kept={offline?.has(song.id) ?? false}
         busy={offline?.stateOf(song.id) ?? null}
+        selected={selected.has(song.id)}
+        {selectionMode}
         onplay={() => onplay(index)}
         onqueue={() => onqueue(index)}
         onstar={() => onstar(song)}
         ondownload={() => ondownload(song)}
         onremove={onremove ? () => onremove(index) : undefined}
+        onselect={onselect ? () => onselect(song) : undefined}
+        onaction={onaction ? () => onaction(song) : undefined}
       />
     {/each}
   {:else}

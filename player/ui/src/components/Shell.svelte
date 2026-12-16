@@ -195,6 +195,8 @@
   });
 
   function open(next: Tab): void {
+    selectionMode = false;
+    selectedIds = new Set();
     tab = next;
     library.closeDetail();
     if (next === "albums") void library.loadAlbums({ reset: false });
@@ -214,6 +216,7 @@
       ...library.albums.map((album) => album.coverArt),
       ...(library.album?.song ?? []).map((song) => song.coverArt),
       ...library.songs.map((song) => song.coverArt),
+      ...keep.rows.map((song) => song.coverArt),
       ...library.results.albums.map((album) => album.coverArt),
       ...library.artists.map((artist) => artist.coverArt),
     ];
@@ -355,15 +358,28 @@
      `+` looked broken: the row does not change, the bar does not change, and the only way to
      confirm would be to open the queue. `#toast` is the host sheet's own element and CSS. */
   let notice = $state("");
+  let noticeUndo = $state<(() => void | Promise<void>) | null>(null);
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
-  function say(message: string): void {
+  function say(message: string, undo: (() => void | Promise<void>) | null = null): void {
     notice = message;
+    noticeUndo = undo;
     if (noticeTimer) clearTimeout(noticeTimer);
     noticeTimer = setTimeout(() => {
       notice = "";
+      noticeUndo = null;
       noticeTimer = null;
-    }, 2600);
+    }, undo ? 6500 : 2600);
+  }
+
+  async function undoNotice(): Promise<void> {
+    const undo = noticeUndo;
+    if (!undo) return;
+    noticeUndo = null;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    notice = "Undoing…";
+    await undo();
+    if (notice === "Undoing…") say("Restored");
   }
 
   $effect(() => () => {
@@ -471,15 +487,14 @@
   }
 
   async function removeAt(index: number): Promise<void> {
-    await library.editPlaylist({ removeIndex: index });
-  }
-
-  /* The server removes by position in its own list, and this table may be sorted differently, so
-     the row's song is what is asked for and the position is looked up in the server's order. */
-  async function removeSong(song: Song): Promise<void> {
-    const entry = library.playlist?.entry ?? [];
-    const index = entry.findIndex((row) => row.id === song.id);
-    if (index >= 0) await removeAt(index);
+    const song = library.playlist?.entry?.[index];
+    if (!song || !library.playlist) return;
+    const playlistId = library.playlist.id;
+    if (await library.editPlaylist({ removeIndex: index })) {
+      say("Removed from playlist", async () => {
+        if (await library.editPlaylistById(playlistId, { add: song.id })) say("Restored to playlist");
+      });
+    }
   }
 
   /* A load that failed is not a library with nothing in it: `albumsDone` is set on failure too, so
@@ -564,6 +579,7 @@
     if (index < 0 || index >= nav.entries.length) return;
     const entry = nav.entries[index] ?? null;
     navPending = true;
+    clearSelection();
     try {
       if (!entry) {
         library.closeDetail();
@@ -627,6 +643,139 @@
 
   const songsById = $derived(new Map(library.songs.map((song) => [song.id, song])));
   const keptSongs = $derived(keep.rows.map((song) => ({ ...songsById.get(song.id), ...song })));
+  const selectionList = $derived(library.playlist?.entry ?? library.album?.song ?? (tab === "kept" ? keptSongs : shown));
+  const selectedSongs = $derived(selectionList.filter((song) => selectedIds.has(song.id)));
+  const allSelectedStarred = $derived(selectedSongs.length > 0 && selectedSongs.every((song) => library.starredIds.has(song.id)));
+  const allSelectedKept = $derived(selectedSongs.length > 0 && selectedSongs.every((song) => keep.has(song.id)));
+
+  let selectionMode = $state(false);
+  let selectedIds = $state<Set<string>>(new Set());
+  let actionSong = $state<Song | null>(null);
+  let playlistPickerSongs = $state<Song[] | null>(null);
+
+  function toggleSelection(song: Song): void {
+    const next = new Set(selectedIds);
+    if (next.has(song.id)) next.delete(song.id);
+    else next.add(song.id);
+    selectedIds = next;
+    selectionMode = next.size > 0;
+  }
+
+  function clearSelection(): void {
+    selectedIds = new Set();
+    selectionMode = false;
+  }
+
+  function selectAllVisible(): void {
+    selectedIds = new Set(selectionList.map((song) => song.id));
+  }
+
+  function openAlbumDetail(id: string): Promise<Album | null> {
+    clearSelection();
+    return library.openAlbum(id);
+  }
+
+  function openArtistDetail(id: string) {
+    clearSelection();
+    return library.openArtist(id);
+  }
+
+  function openPlaylistDetail(id: string) {
+    clearSelection();
+    return library.openPlaylist(id);
+  }
+
+  async function openPlaylistPicker(list: Song[]): Promise<void> {
+    playlistPickerSongs = list;
+    actionSong = null;
+    if (!library.playlists.length) await library.loadPlaylists(true);
+  }
+
+  async function addToPlaylist(playlistId: string): Promise<void> {
+    const list = playlistPickerSongs ?? [];
+    let added = 0;
+    for (const song of list) {
+      if (await library.editPlaylistById(playlistId, { add: song.id }, false)) added += 1;
+      else break;
+    }
+    await library.refreshPlaylist(playlistId);
+    playlistPickerSongs = null;
+    clearSelection();
+    if (added) say(`Added ${added} song${added === 1 ? "" : "s"} to playlist`);
+  }
+
+  async function removeFromPlaylist(list: Song[]): Promise<void> {
+    const playlist = library.playlist;
+    if (!playlist) return;
+    const ids = new Set(list.map((song) => song.id));
+    const entries = playlist.entry ?? [];
+    const positions = entries.flatMap((song, index) => ids.has(song.id) ? [index] : []);
+    const removed: Song[] = [];
+    let failed = false;
+    for (const index of [...positions].reverse()) {
+      if (!await library.editPlaylistById(playlist.id, { removeIndex: index }, false)) { failed = true; break; }
+      const song = entries[index];
+      if (song) removed.push(song);
+    }
+    await library.refreshPlaylist(playlist.id);
+    actionSong = null;
+    clearSelection();
+    if (!removed.length) return;
+    say(`${failed ? "Some songs could not be removed. " : ""}Removed ${removed.length} song${removed.length === 1 ? "" : "s"} from playlist`, async () => {
+      for (const song of removed) await library.editPlaylistById(playlist.id, { add: song.id }, false);
+      await library.refreshPlaylist(playlist.id);
+      say("Restored to playlist");
+    });
+  }
+
+  async function removeDownloads(list: Song[]): Promise<void> {
+    const removed: Song[] = [];
+    for (const song of list) if (await keep.forget(song.id)) removed.push(song);
+    actionSong = null;
+    clearSelection();
+    if (!removed.length) {
+      if (keep.error) say(keep.error);
+      return;
+    }
+    say(`Removed ${removed.length} download${removed.length === 1 ? "" : "s"}`, async () => {
+      for (const song of removed) await keep.keep(song);
+      say("Downloads restored");
+    });
+  }
+
+  async function removeFromFavorites(list: Song[]): Promise<void> {
+    const removed = list.filter((song) => library.starredIds.has(song.id));
+    for (const song of removed) await library.toggleStar("song", song.id);
+    actionSong = null;
+    clearSelection();
+    if (!removed.length) return;
+    say(`Removed ${removed.length} from Favorites`, async () => {
+      for (const song of removed) if (!library.starredIds.has(song.id)) await library.toggleStar("song", song.id);
+      say("Favorites restored");
+    });
+  }
+
+  async function removeFromCurrentList(list: Song[]): Promise<void> {
+    if (library.playlist) return removeFromPlaylist(list);
+    if (tab === "kept") return removeDownloads(list);
+    if (tab === "favorites") return removeFromFavorites(list);
+    say("This server does not allow removing songs from its library");
+  }
+
+  async function toggleStars(list: Song[]): Promise<void> {
+    const shouldUnstar = list.length > 0 && list.every((song) => library.starredIds.has(song.id));
+    for (const song of list) {
+      if (library.starredIds.has(song.id) === shouldUnstar) await library.toggleStar("song", song.id);
+    }
+    actionSong = null;
+    if (selectionMode) clearSelection();
+    say(shouldUnstar ? "Removed from Favorites" : "Added to Favorites");
+  }
+
+  function menuFor(song: Song): void {
+    actionSong = song;
+    clearSelection();
+  }
 
   function albumArt(album: Album): string { return library.covers[album.coverArt ?? ""] ?? ""; }
 
@@ -726,7 +875,57 @@
       <button type="button" class="tab" onclick={() => (settingsOpen = true)}>Settings</button>
     </div>
   </nav>
-  <div id="toast" class:on={!!notice} role="status" aria-live="polite">{notice}</div>
+  <div id="toast" class:on={!!notice} role="status" aria-live="polite">
+    <span>{notice}</span>
+    {#if noticeUndo}<button type="button" class="toast-undo" onclick={() => void undoNotice()}>Undo</button>{/if}
+  </div>
+
+  {#if actionSong}
+    <div class="song-action-scrim">
+      <button type="button" class="song-action-backdrop" aria-label="Close song actions" onclick={() => (actionSong = null)}></button>
+      <div class="song-action-sheet" role="dialog" aria-modal="true" aria-label={`Actions for ${actionSong.title}`} tabindex="-1">
+        <div class="song-action-heading">
+          <div><b>{actionSong.title}</b><span>{actionSong.artist ?? ""}</span></div>
+          <button type="button" aria-label="Close actions" onclick={() => (actionSong = null)}>×</button>
+        </div>
+        <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void player.playSong(song); }}>Play now</button>
+        <button type="button" onclick={() => { if (actionSong) queue(actionSong); actionSong = null; }}>Play next</button>
+        <button type="button" onclick={() => { if (actionSong) void toggleStars([actionSong]); }}> {actionSong && library.starredIds.has(actionSong.id) ? "Unlike" : "Like"}</button>
+        {#if keep.ready}
+          {#if actionSong && keep.has(actionSong.id)}
+            <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void removeDownloads([song]); }}>Delete download</button>
+          {:else}
+            <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) { void download(song); say("Downloading for offline"); } }}>Download for offline</button>
+          {/if}
+        {/if}
+        <button type="button" onclick={() => { if (actionSong) void openPlaylistPicker([actionSong]); }}>Add to playlist</button>
+        {#if library.playlist}
+          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeFromPlaylist([actionSong]); }}>Remove from this playlist</button>
+        {:else if tab === "kept"}
+          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeDownloads([actionSong]); }}>Remove download</button>
+        {:else if tab === "favorites" || (actionSong && library.starredIds.has(actionSong.id))}
+          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeFromFavorites([actionSong]); }}>Remove from Favorites</button>
+        {/if}
+        <button type="button" onclick={() => { if (actionSong) toggleSelection(actionSong); actionSong = null; }}>Select for bulk actions</button>
+      </div>
+    </div>
+  {/if}
+
+  {#if playlistPickerSongs}
+    <div class="song-action-scrim">
+      <button type="button" class="song-action-backdrop" aria-label="Close playlist picker" onclick={() => (playlistPickerSongs = null)}></button>
+      <div class="song-action-sheet playlist-picker" role="dialog" aria-modal="true" aria-label="Add to playlist" tabindex="-1">
+        <div class="song-action-heading"><div><b>Add to playlist</b><span>{playlistPickerSongs.length} selected</span></div><button type="button" aria-label="Close" onclick={() => (playlistPickerSongs = null)}>×</button></div>
+        {#if library.playlists.length}
+          {#each library.playlists as playlist (playlist.id)}
+            <button type="button" onclick={() => void addToPlaylist(playlist.id)}>{playlist.name}<span>{playlist.songCount ?? 0} songs</span></button>
+          {/each}
+        {:else}
+          <p class="hint">No playlists are available.</p>
+        {/if}
+      </div>
+    </div>
+  {/if}
 
   {#if offline}
     <p class="hint" role="status">No connection. Showing what this device has — kept songs still play.</p>
@@ -885,6 +1084,23 @@
   </div>
 
   <div id="liblist">
+  {#if selectionMode}
+    <div class="bulkbar" role="toolbar" aria-label="Selected song actions">
+      <span>{selectedIds.size} selected</span>
+      <button type="button" onclick={selectAllVisible}>Select all</button>
+      {#if selectedSongs.length}
+        <button type="button" onclick={() => void toggleStars(selectedSongs)}>{allSelectedStarred ? "Unlike" : "Like"}</button>
+        {#if keep.ready}
+          <button type="button" onclick={() => allSelectedKept ? void removeDownloads(selectedSongs) : void keepSongs(selectedSongs)}>{allSelectedKept ? "Delete downloads" : "Download"}</button>
+        {/if}
+        <button type="button" onclick={() => void openPlaylistPicker(selectedSongs)}>Add to playlist</button>
+        {#if library.playlist || tab === "kept" || tab === "favorites"}
+          <button type="button" class="destructive" onclick={() => void removeFromCurrentList(selectedSongs)}>Remove</button>
+        {/if}
+      {/if}
+      <button type="button" class="bulk-done" onclick={clearSelection}>Done</button>
+    </div>
+  {/if}
   {#if library.error}
     <p class="hint" role="status">{library.error}</p>
     <button type="button" class="chip small" onclick={retry}>Try again</button>
@@ -936,6 +1152,10 @@
           {dir}
           starred={library.starredIds}
           offline={keepView}
+          selected={selectedIds}
+          {selectionMode}
+          onselect={toggleSelection}
+          onaction={menuFor}
           onsort={setSort}
           onplay={(index) => playRow(sortSongs(album.song ?? [], sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(album.song ?? [], sort, dir)[index]; if (song) queue(song);}}
@@ -963,9 +1183,9 @@
             {album}
 
             starred={Boolean(album.starred)}
-            onopen={() => void library.openAlbum(album.id)}
-            onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
-            onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
+            onopen={() => void openAlbumDetail(album.id)}
+            onplay={() => void openAlbumDetail(album.id).then((full) => full?.song && play(full.song, 0))}
+            onqueue={() => void openAlbumDetail(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
             onstar={() => void library.toggleStar("album", album.id)}
             ondownload={() => keepAlbum(album)}
           />
@@ -1031,6 +1251,10 @@
           {dir}
           starred={library.starredIds}
           offline={keepView}
+          selected={selectedIds}
+          {selectionMode}
+          onselect={toggleSelection}
+          onaction={menuFor}
           onsort={setSort}
           onplay={(index) => playRow(sortSongs(playlist.entry ?? [], sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(playlist.entry ?? [], sort, dir)[index]; if (song) queue(song);}}
@@ -1038,7 +1262,8 @@
           ondownload={(song) => download(song)}
           onremove={(index) => {
             const song = sortSongs(playlist.entry ?? [], sort, dir)[index];
-            if (song) void removeSong(song);
+            const at = song ? (playlist.entry ?? []).indexOf(song) : -1;
+            if (at >= 0) void removeAt(at);
           }}
         />
       </div>
@@ -1047,7 +1272,7 @@
     {#if layout === "list"}
       <div class="songtable">
         {#each orderedAlbums as album (album.id)}
-          <button type="button" class="songrow albumrow" onclick={() => void library.openAlbum(album.id)}>
+          <button type="button" class="songrow albumrow" onclick={() => void openAlbumDetail(album.id)}>
             <div class="idx"></div>
             <div class="thumb">
               {#if albumArt(album)}<img src={albumArt(album)} alt="" loading="lazy" />{/if}
@@ -1071,7 +1296,7 @@
               data-id={album.id}
               title={album.name}
               aria-label={`${album.name} — open`}
-              onclick={() => void library.openAlbum(album.id)}
+              onclick={() => void openAlbumDetail(album.id)}
             >
               {#if albumArt(album)}<img class="coverart" src={albumArt(album)} alt="" loading="lazy" />{/if}
               <span class="covername"><b>{album.name}</b></span>
@@ -1082,9 +1307,9 @@
               {album}
 
               starred={Boolean(album.starred)}
-              onopen={() => void library.openAlbum(album.id)}
-              onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
-              onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
+              onopen={() => void openAlbumDetail(album.id)}
+              onplay={() => void openAlbumDetail(album.id).then((full) => full?.song && play(full.song, 0))}
+              onqueue={() => void openAlbumDetail(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
               onstar={() => void library.toggleStar("album", album.id)}
               ondownload={() => keepAlbum(album)}
             />
@@ -1108,6 +1333,14 @@
         {dir}
         starred={library.starredIds}
         offline={keepView}
+        selected={selectedIds}
+        {selectionMode}
+        onselect={toggleSelection}
+        onaction={menuFor}
+        onremove={tab === "favorites" ? (index) => {
+          const song = sortSongs(shown, sort, dir)[index];
+          if (song) void removeFromFavorites([song]);
+        } : undefined}
         empty={searching ? "No songs match that." : tab === "favorites" ? "Nothing is starred on this server yet." : "No songs here."}
         onsort={setSort}
         onplay={(index) => playRow(sortSongs(shown, sort, dir), index)}
@@ -1124,9 +1357,9 @@
             {library}
             {album}
 
-            onopen={() => void library.openAlbum(album.id)}
-            onplay={() => void library.openAlbum(album.id).then((full) => full?.song && play(full.song, 0))}
-            onqueue={() => void library.openAlbum(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
+            onopen={() => void openAlbumDetail(album.id)}
+            onplay={() => void openAlbumDetail(album.id).then((full) => full?.song && play(full.song, 0))}
+            onqueue={() => void openAlbumDetail(album.id).then((full) => full?.song?.[0] && queue(full.song[0]))}
             onstar={() => void library.toggleStar("album", album.id)}
             ondownload={() => keepAlbum(album)}
           />
@@ -1137,7 +1370,7 @@
       <h3 class="kicker">Artists</h3>
       <div class="songgrid">
         {#each library.results.artists as artist (artist.id)}
-          <button type="button" class="songcard acard" onclick={() => void library.openArtist(artist.id)}>
+          <button type="button" class="songcard acard" onclick={() => void openArtistDetail(artist.id)}>
             <div class="thumb"><Cover {library} coverArt={artist.coverArt} label={artist.name} /></div>
             <div class="st"><span class="sttext"><b>{artist.name}</b></span></div>
             <div class="sartist">{artist.albumCount ?? artist.album?.length ?? 0} albums</div>
@@ -1148,7 +1381,7 @@
   {:else if tab === "artists"}
     <div class="songgrid">
       {#each library.artists as artist (artist.id)}
-        <button type="button" class="songcard acard" onclick={() => void library.openArtist(artist.id)}>
+        <button type="button" class="songcard acard" onclick={() => void openArtistDetail(artist.id)}>
           <div class="thumb"><Cover {library} coverArt={artist.coverArt} label={artist.name} /></div>
           <div class="st"><span class="sttext"><b>{artist.name}</b></span></div>
           <div class="sartist">{artist.albumCount ?? artist.album?.length ?? 0} albums</div>
@@ -1179,7 +1412,7 @@
         <div class="songrow albumrow">
           <div class="idx"></div>
           <div class="thumb"></div>
-          <button type="button" class="st playlist-open" onclick={() => void library.openPlaylist(playlist.id)}><span class="sttext"><b>{playlist.name}</b></span></button>
+          <button type="button" class="st playlist-open" onclick={() => void openPlaylistDetail(playlist.id)}><span class="sttext"><b>{playlist.name}</b></span></button>
           <div class="sartist">Playlist</div>
           <div class="salbum">{playlist.songCount ?? 0} songs</div>
           <div class="votes"></div>
@@ -1209,20 +1442,25 @@
       <div class="detaillist tracklist">
         <SongTable
           songs={keptSongs}
+          covers={library.covers}
           currentId={player.track?.id ?? null}
           playing={player.playing}
           {sort}
           {dir}
+          selected={selectedIds}
+          {selectionMode}
+          onselect={toggleSelection}
+          onaction={menuFor}
           canStar={false}
           empty="No songs are kept on this device."
           onsort={setSort}
           onplay={(index) => playRow(sortSongs(keptSongs, sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(keptSongs, sort, dir)[index]; if (song) queue(song);}}
           onstar={() => {}}
-          ondownload={(song) => void keep.forget(song.id)}
+          ondownload={(song) => void removeDownloads([song])}
           onremove={(index) => {
             const song = sortSongs(keptSongs, sort, dir)[index];
-            if (song) void keep.forget(song.id);
+            if (song) void removeDownloads([song]);
           }}
         />
       </div>
@@ -1329,6 +1567,111 @@
     justify-content: space-between;
     margin-bottom: 8px;
   }
+
+  :global(#toast:has(.toast-undo)) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: auto;
+    padding: 8px 10px 8px 14px;
+  }
+
+  :global(.toast-undo) {
+    border: 0;
+    border-radius: 7px;
+    padding: 6px 10px;
+    min-height: 32px;
+    background: var(--accent);
+    color: #101014;
+    font-weight: 700;
+  }
+
+  .bulkbar {
+    position: sticky;
+    top: 0;
+    z-index: 18;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    overflow-x: auto;
+    padding: 8px;
+    margin: 0 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--panel) 94%, var(--accent));
+    scrollbar-width: none;
+  }
+
+  .bulkbar span { flex: 0 0 auto; padding: 0 5px; color: var(--dim); font-size: 12px; }
+  .bulkbar button,
+  .song-action-sheet > button {
+    flex: 0 0 auto;
+    min-height: 36px;
+    padding: 7px 11px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel2);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+  }
+  .bulkbar .bulk-done { margin-left: auto; }
+  .bulkbar .destructive,
+  .song-action-sheet > .destructive { color: #ffb3b3; }
+
+  .song-action-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 14px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+    background: #0009;
+    backdrop-filter: blur(3px);
+  }
+
+  .song-action-backdrop {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+  }
+
+  .song-action-sheet {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    gap: 7px;
+    width: min(100%, 460px);
+    max-height: min(82vh, 680px);
+    overflow: auto;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    background: var(--panel);
+    box-shadow: 0 18px 54px #0009;
+  }
+
+  .song-action-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 3px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .song-action-heading > div { display: grid; min-width: 0; gap: 3px; }
+  .song-action-heading b,
+  .song-action-heading span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .song-action-heading span { color: var(--dim); font-size: 12px; }
+  .song-action-heading > button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--panel2); color: var(--text); font-size: 22px; }
+  .song-action-sheet > button { width: 100%; text-align: left; }
+  .song-action-sheet > button span { float: right; color: var(--dim); font-size: 12px; }
+  .song-action-sheet > button:active,
+  .bulkbar button:active { transform: scale(.98); }
 
   @media (max-width: 700px) {
     .player-shell {

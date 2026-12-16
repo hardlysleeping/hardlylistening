@@ -28,11 +28,76 @@
     onqueue: () => void;
     onstar: () => void;
     ondownload: () => void;
+    selected?: boolean;
+    selectionMode?: boolean;
+    onselect?: () => void;
+    onaction?: () => void;
     /** Present where this row can be dropped from the list it is shown in. */
     onremove?: () => void;
   }
 
-  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, onplay, onqueue, onstar, ondownload, onremove }: Props = $props();
+  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, onplay, onqueue, onstar, ondownload, onremove, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
+  let swiped = $state(false);
+  let pressTimer: ReturnType<typeof setTimeout> | null = null;
+  let pointerStart: { x: number; y: number; id: number; type: string } | null = null;
+  let suppressClick = false;
+  let swipeGesture = false;
+
+  function cancelPress(): void {
+    if (pressTimer) clearTimeout(pressTimer);
+    pressTimer = null;
+  }
+
+  function pointerDown(event: PointerEvent): void {
+    if (!onaction || event.button !== 0 || (event.pointerType !== "touch" && event.pointerType !== "pen")) return;
+    if ((event.target as HTMLElement).closest("button, input, a")) return;
+    pointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId, type: event.pointerType };
+    cancelPress();
+    pressTimer = setTimeout(() => {
+      pressTimer = null;
+      suppressClick = true;
+      onaction();
+    }, 480);
+  }
+
+  function pointerMove(event: PointerEvent): void {
+    if (!pointerStart || event.pointerId !== pointerStart.id) return;
+    const dx = event.clientX - pointerStart.x;
+    const dy = event.clientY - pointerStart.y;
+    if (Math.abs(dy) > 12) cancelPress();
+    if (onremove && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) cancelPress();
+    if (onremove && dx < -48 && Math.abs(dx) > Math.abs(dy)) {
+      swiped = true;
+      swipeGesture = true;
+    } else if (dx > 48 && Math.abs(dx) > Math.abs(dy)) {
+      swiped = false;
+      swipeGesture = true;
+    }
+  }
+
+  function pointerEnd(event: PointerEvent): void {
+    if (pointerStart?.id === event.pointerId) pointerStart = null;
+    cancelPress();
+  }
+
+  function activate(): void {
+    if (suppressClick) { suppressClick = false; return; }
+    if (swipeGesture) { swipeGesture = false; return; }
+    if (swiped) { swiped = false; return; }
+    if (selectionMode) onselect?.();
+    else onplay();
+  }
+
+  function keyboard(event: KeyboardEvent): void {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      activate();
+    } else if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && onaction) {
+      event.preventDefault();
+      onaction();
+    }
+  }
 
   function clock(seconds: number | undefined): string {
     if (!seconds || !Number.isFinite(seconds)) return "";
@@ -44,20 +109,29 @@
 <div
   class="songrow"
   class:playing={current}
+  class:selected
+  class:selection-mode={selectionMode}
+  class:swiped
+  class:has-remove={Boolean(onremove)}
   data-id={song.id}
   tabindex="0"
   role="row"
   aria-label={`${song.title}${current ? " — playing" : ""}`}
-  onclick={onplay}
-  onkeydown={(event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onplay();
-    }
+  aria-selected={selected}
+  onclick={activate}
+  onpointerdown={pointerDown}
+  onpointermove={pointerMove}
+  onpointerup={pointerEnd}
+  onpointercancel={pointerEnd}
+  oncontextmenu={(event) => {
+    if (onaction) { event.preventDefault(); onaction(); }
   }}
+  onkeydown={keyboard}
 >
   <div class="idx" class:playing={current}>
-    {#if current}
+    {#if selectionMode}
+      <span class="select-mark" aria-hidden="true">{selected ? "✓" : ""}</span>
+    {:else if current}
       <span class="nowbars" aria-hidden="true"><i></i><i></i><i></i></span>
     {:else}
       {index + 1}
@@ -140,17 +214,25 @@
     >
       {@html SVG.toNext(16)}
     </button>
+    {#if onaction}<button
+      type="button"
+      class="song-action-trigger"
+      aria-label={`Actions for ${song.title}`}
+      title="Song actions"
+      onclick={(event) => { event.stopPropagation(); onaction(); }}
+    >⋯</button>{/if}
     {#if onremove}<button
       type="button"
-      class="ghost lremove"
-      title="Remove from this list"
-      aria-label="Remove from this list"
+      class="swipe-remove"
+      title="Remove"
+      aria-label={`Remove ${song.title}`}
       onclick={(event) => {
         event.stopPropagation();
+        swiped = false;
         onremove();
       }}
     >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 7h12"/><path d="M10 7V5.5h4V7"/><path d="M8 7l.8 12h6.4L16 7"/></svg>
+      Remove
     </button>{/if}
   </div>
 </div>
@@ -179,6 +261,50 @@
     padding: 0;
     display: grid;
     place-items: center;
+  }
+
+  .songrow { touch-action: pan-y; }
+  .songrow.has-remove { overflow: hidden; }
+  .songrow.has-remove > .idx,
+  .songrow.has-remove > .thumb,
+  .songrow.has-remove > .st,
+  .songrow.has-remove > .salbum,
+  .songrow.has-remove > .votes,
+  .songrow.has-remove > .sdur,
+  .songrow.has-remove .rowacts > :not(.swipe-remove) {
+    transition: transform 160ms ease;
+  }
+  .songrow .swipe-remove {
+    position: absolute;
+    z-index: 3;
+    inset: 0 0 0 auto;
+    width: 88px;
+    min-width: 88px;
+    height: auto;
+    border: 0;
+    border-radius: 0 10px 10px 0;
+    background: #a93443;
+    color: white;
+    font-weight: 650;
+    transform: translateX(102%);
+    transition: transform 160ms ease;
+  }
+  .songrow.swiped > .idx,
+  .songrow.swiped > .thumb,
+  .songrow.swiped > .st,
+  .songrow.swiped > .salbum,
+  .songrow.swiped > .votes,
+  .songrow.swiped > .sdur,
+  .songrow.swiped .rowacts > :not(.swipe-remove) { transform: translateX(-88px); }
+  .songrow.swiped .swipe-remove { transform: translateX(0); }
+  .songrow .song-action-trigger { font-size: 22px; line-height: 1; color: var(--dim); }
+  .songrow .select-mark { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--dim); border-radius: 6px; font-size: 14px; }
+  .songrow.selected .select-mark { border-color: var(--accent); background: var(--accent); color: #101014; }
+  .songrow.selection-mode { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+  @media (prefers-reduced-motion: reduce) {
+    .songrow.has-remove > *,
+    .songrow.has-remove .rowacts > *,
+    .songrow .swipe-remove { transition: none; }
   }
 
 /* The row's artist line, under the title, the same as the host's compact row. */

@@ -40,6 +40,8 @@ pub struct Kept {
     pub artist: String,
     #[serde(default)]
     pub album: String,
+    #[serde(default, rename = "coverArt", alias = "cover_art")]
+    pub cover_art: String,
     pub suffix: String,
     pub bytes: u64,
     #[serde(default)]
@@ -496,6 +498,8 @@ pub struct KeepSong {
     #[serde(default)]
     pub album: String,
     #[serde(default)]
+    pub cover_art: String,
+    #[serde(default)]
     pub suffix: String,
 }
 
@@ -625,6 +629,7 @@ async fn fetch_into(
         title: song.title.clone(),
         artist: song.artist.clone(),
         album: song.album.clone(),
+        cover_art: song.cover_art.clone(),
         suffix,
         bytes: written,
         kept_at: now(),
@@ -785,6 +790,7 @@ mod tests {
             title: "A song".into(),
             artist: "Someone".into(),
             album: "Somewhere".into(),
+            cover_art: "cover-42".into(),
             suffix: "mp3".into(),
             bytes: 10,
             kept_at: 7,

@@ -17,6 +17,7 @@ export interface KeptSong {
   title: string;
   artist: string;
   album: string;
+  coverArt?: string;
   suffix: string;
   bytes: number;
   keptAt: number;
@@ -128,7 +129,7 @@ export class KeepStore {
         this.error = null;
         await invoke("keep_add", { accountId, song: {
           id: song.id, title: song.title ?? "", artist: song.artist ?? "",
-          album: song.album ?? "", suffix: song.suffix ?? "",
+          album: song.album ?? "", coverArt: song.coverArt ?? "", suffix: song.suffix ?? "",
         } });
         if (generation !== this.#generation) return false;
         await this.refresh();
@@ -159,14 +160,17 @@ export class KeepStore {
     }
   }
 
-  async forget(id: string): Promise<void> {
+  async forget(id: string): Promise<KeptSong | null> {
     const invoke = this.#invoke;
-    if (!invoke) return;
+    if (!invoke) return null;
+    const forgotten = this.rows.find((row) => row.id === id) ?? null;
     try {
       await invoke("keep_remove", { songId: id });
       this.rows = this.rows.filter((row) => row.id !== id);
+      return forgotten;
     } catch (error) {
       this.error = error instanceof Error ? error.message : "That song could not be removed";
+      return null;
     }
   }
 
