@@ -1228,6 +1228,12 @@
   {/if}
 
   {#if detail}
+    {#if canGoBack}
+      <button type="button" class="native-detail-back" onclick={() => void goTo(nav.at - 1)}>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        Back
+      </button>
+    {/if}
     {#if library.album}
       {@const album = library.album}
       <div class="hero">
@@ -1639,6 +1645,28 @@
   :global(html[data-native-phone="on"]) .libbar,
   :global(html[data-native-phone="on"]) #floatingnav {
     display: none !important;
+  }
+
+  .native-detail-back {
+    display: none;
+  }
+
+  :global(html[data-native-phone="on"]) .native-detail-back {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 7px;
+    min-height: 40px;
+    margin: 0 0 2px;
+    padding: 0 14px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
   }
 
   @media (max-width: 760px) {
