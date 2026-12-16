@@ -6,7 +6,7 @@
  * accents, and signing out must not repaint the login screen.
  */
 
-export type Accent = "mint" | "violet" | "amber" | "rose" | "ice";
+export type Accent = "mint" | "violet" | "amber" | "rose" | "ice" | "custom";
 export type Density = "roomy" | "cozy";
 export type Theme = "system" | "light" | "dark" | "oled";
 
@@ -22,6 +22,7 @@ const KEY = "hl.player.appearance.v1";
 
 interface Stored {
   accent: Accent;
+  customAccent: string;
   density: Density;
   coverRadius: number;
   theme: Theme;
@@ -33,7 +34,8 @@ function load(): Stored {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Stored> | null;
     return {
-      accent: ACCENTS.some((entry) => entry.id === raw?.accent) ? (raw!.accent as Accent) : "mint",
+      accent: [...ACCENTS.map((entry) => entry.id), "custom"].includes(raw?.accent as Accent) ? (raw!.accent as Accent) : "mint",
+      customAccent: typeof raw?.customAccent === "string" && /^#[\da-f]{6}$/i.test(raw.customAccent) ? raw.customAccent : "#3ddc97",
       density: raw?.density === "cozy" ? "cozy" : "roomy",
       coverRadius: typeof raw?.coverRadius === "number" ? Math.min(Math.max(raw.coverRadius, 0), 22) : 12,
       theme: (["system", "light", "dark", "oled"] as const).includes(raw?.theme as Theme) ? (raw!.theme as Theme) : "system",
@@ -41,12 +43,13 @@ function load(): Stored {
       artMotion: raw?.artMotion !== false,
     };
   } catch {
-    return { accent: "mint", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true };
+    return { accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true };
   }
 }
 
 export class Appearance {
   accent = $state<Accent>("mint");
+  customAccent = $state("#3ddc97");
   density = $state<Density>("roomy");
   coverRadius = $state(12);
   theme = $state<Theme>("system");
@@ -59,6 +62,7 @@ export class Appearance {
   constructor() {
     const stored = load();
     this.accent = stored.accent;
+    this.customAccent = stored.customAccent;
     this.density = stored.density;
     this.coverRadius = stored.coverRadius;
     this.theme = stored.theme;
@@ -68,11 +72,16 @@ export class Appearance {
   }
 
   get accentValue(): string {
-    return ACCENTS.find((entry) => entry.id === this.accent)?.value ?? "#3ddc97";
+    return this.accent === "custom" ? this.customAccent : ACCENTS.find((entry) => entry.id === this.accent)?.value ?? "#3ddc97";
   }
 
   get accentInk(): string {
-    return ACCENTS.find((entry) => entry.id === this.accent)?.ink ?? "#08110d";
+    if (this.accent !== "custom") return ACCENTS.find((entry) => entry.id === this.accent)?.ink ?? "#08110d";
+    const hex = this.customAccent.slice(1);
+    const r = Number.parseInt(hex.slice(0, 2), 16);
+    const g = Number.parseInt(hex.slice(2, 4), 16);
+    const b = Number.parseInt(hex.slice(4, 6), 16);
+    return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#08110d" : "#ffffff";
   }
 
   /** Paint the choice. Called on every change and once on mount. */
@@ -92,14 +101,15 @@ export class Appearance {
 
   save(): void {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground, artMotion: this.artMotion }));
+      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, customAccent: this.customAccent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground, artMotion: this.artMotion }));
     } catch {
       /* a full or private store is not a reason to fail a colour change */
     }
   }
 
-  set(next: Partial<{ accent: Accent; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean; artMotion: boolean }>): void {
+  set(next: Partial<{ accent: Accent; customAccent: string; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean; artMotion: boolean }>): void {
     if (next.accent) this.accent = next.accent;
+    if (typeof next.customAccent === "string" && /^#[\da-f]{6}$/i.test(next.customAccent)) this.customAccent = next.customAccent;
     if (next.density) this.density = next.density;
     if (typeof next.coverRadius === "number") this.coverRadius = next.coverRadius;
     if (next.theme) this.theme = next.theme;

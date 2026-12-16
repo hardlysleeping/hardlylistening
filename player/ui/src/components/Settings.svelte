@@ -64,7 +64,7 @@
     <div class="sheet-body">
       <h3>Profile</h3>
       <div class="signed-in">
-        <div class="who">
+        <div class="settings-identity">
           <b>{who}</b>
           <span>{serverLabel}</span>
         </div>
@@ -116,6 +116,14 @@
             {/if}
           </button>
         {/each}
+        <label class="swatch custom-swatch" class:on={appearance.accent === "custom"} title="Custom accent colour" style={`--sw:${appearance.customAccent}`}>
+          {#if appearance.accent === "custom"}
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+          {:else}
+            <span aria-hidden="true">+</span>
+          {/if}
+          <input type="color" value={appearance.customAccent} aria-label="Custom accent colour" oninput={(event) => appearance.set({ accent: "custom", customAccent: event.currentTarget.value })} />
+        </label>
       </div>
 
       <h3>Theme</h3>
@@ -231,7 +239,7 @@
     padding: 10px 14px;
   }
 
-  .who {
+  .settings-identity {
     display: grid;
     min-width: 0;
   }
@@ -243,14 +251,14 @@
     font-size: 16px;
   }
 
-  .who b {
+  .settings-identity b {
     font-size: 14px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .who span,
+  .settings-identity span,
   .ver {
     font-size: 11.5px;
     color: var(--dim);
@@ -267,6 +275,12 @@
     letter-spacing: -0.01em;
     font-weight: 650;
     color: var(--text);
+  }
+
+  .sheet-body > h3:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
   }
 
   .accents {
@@ -290,6 +304,23 @@
   .swatch.on {
     border-color: var(--text);
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--sw) 40%, transparent);
+  }
+
+  .custom-swatch {
+    position: relative;
+    overflow: hidden;
+    color: var(--accent-ink, #08110d);
+    font-size: 24px;
+    line-height: 1;
+  }
+
+  .custom-swatch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
   }
 
   .slider,
