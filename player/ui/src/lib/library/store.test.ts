@@ -225,8 +225,19 @@ describe("a playlist is the one thing this client writes", () => {
     const read = await library.readPlaylistById("p2");
 
     expect(server.playlist).toHaveBeenLastCalledWith("p2");
-    expect(read).toBe(target);
+    expect(read).toEqual(target);
     expect(library.playlist?.id).toBe("p1");
+  });
+
+  it("treats an omitted entry on a successfully fetched empty playlist as an empty list", async () => {
+    const server = fake({ playlist: vi.fn(async (id: string) => ({ id, name: "Empty" }) as Playlist) });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    const read = await library.readPlaylistById("p-empty");
+
+    expect(read?.entry).toEqual([]);
+    expect(library.error).toBeNull();
   });
 
   it("keeps the screen as it was when the server refuses the edit", async () => {

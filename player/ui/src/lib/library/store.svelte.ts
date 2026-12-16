@@ -771,7 +771,10 @@ export class Library {
     if (!this.#server) return null;
     this.error = null;
     try {
-      const playlist = await this.#server.playlist(id);
+      const fetched = await this.#server.playlist(id);
+      // Subsonic omits `entry` when a playlist is empty. A successful read is still a known
+      // empty sequence; recovery must distinguish it from a failed read (`null`).
+      const playlist = { ...fetched, entry: fetched.entry ?? [] };
       if (this.playlist?.id === id) this.playlist = playlist;
       return playlist;
     } catch (error) {
