@@ -215,6 +215,20 @@ describe("a playlist is the one thing this client writes", () => {
     expect(server.playlists).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a playlist by id without replacing a different open detail", async () => {
+    const target = { id: "p2", name: "Other list", entry: [{ id: "s2", title: "Song 2" }] } as Playlist;
+    const server = fake({ playlist: vi.fn(async (id: string) => id === "p2" ? target : { id, name: `List ${id}`, entry: [] }) });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.openPlaylist("p1");
+
+    const read = await library.readPlaylistById("p2");
+
+    expect(server.playlist).toHaveBeenLastCalledWith("p2");
+    expect(read).toBe(target);
+    expect(library.playlist?.id).toBe("p1");
+  });
+
   it("keeps the screen as it was when the server refuses the edit", async () => {
     const server = fake({
       updatePlaylist: vi.fn(async () => {

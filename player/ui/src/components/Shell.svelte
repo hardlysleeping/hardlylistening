@@ -550,9 +550,8 @@
     if (playlistMutationBusy) return;
     playlistMutationBusy = true;
     try {
-      library.error = null;
-      await library.refreshPlaylist(playlistId);
-      const current = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
+      const currentPlaylist = await library.readPlaylistById(playlistId);
+      const current = currentPlaylist?.entry ?? null;
       if (library.error || !current) {
         const reason = library.error ?? "Could not check the playlist";
         preservePlaylistRecovery(playlistId, original, removedAt, progress, `Playlist restore paused: ${reason}.`);
@@ -600,15 +599,14 @@
         const error = library.error ?? reason;
         // Refresh can reveal that a request committed even though its response failed. Advance
         // only one step, and only when the server shows that exact next state.
-        library.error = null;
-        await library.refreshPlaylist(playlistId);
+        const refreshed = await library.readPlaylistById(playlistId);
         if (library.error) {
           // The store keeps the last good detail when refresh fails. It is stale evidence, so
           // preserve mayHaveCommitted and let Retry perform a fresh read before interpreting it.
           preservePlaylistRecovery(playlistId, original, removedAt, progress, `Playlist restore paused: ${library.error}.`);
           return;
         }
-        const latest = library.playlist?.id === playlistId ? (library.playlist.entry ?? []).map((song) => song.id) : null;
+        const latest = refreshed?.entry?.map((song) => song.id) ?? null;
         if (!latest) {
           preservePlaylistRecovery(playlistId, original, removedAt, progress, "Playlist restore paused: could not read the playlist.");
           return;
@@ -660,9 +658,8 @@
         progress.added += 1;
         progress.mayHaveCommitted = false;
       }
-      library.error = null;
-      await library.refreshPlaylist(playlistId);
-      const restored = library.playlist?.id === playlistId ? library.playlist.entry ?? [] : null;
+      const restoredPlaylist = await library.readPlaylistById(playlistId);
+      const restored = restoredPlaylist?.entry ?? null;
       if (!restored || library.error || restored.length !== original.length || restored.some((song, index) => song.id !== original[index]?.id)) {
         preservePlaylistRecovery(playlistId, original, removedAt, progress, "Playlist restore is still unverified.");
         return;

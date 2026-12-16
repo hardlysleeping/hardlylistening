@@ -765,6 +765,21 @@ export class Library {
     }
   }
 
+  /** Read a playlist by id without changing the current detail page. Undo recovery can outlive
+   * the screen that started it, so verification must not depend on whichever detail is open. */
+  async readPlaylistById(id: string): Promise<Playlist | null> {
+    if (!this.#server) return null;
+    this.error = null;
+    try {
+      const playlist = await this.#server.playlist(id);
+      if (this.playlist?.id === id) this.playlist = playlist;
+      return playlist;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : "That playlist did not reload";
+      return null;
+    }
+  }
+
   async #reloadPlaylist(id: string): Promise<void> {
     if (!this.#server) return;
     try {
