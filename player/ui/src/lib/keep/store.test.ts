@@ -14,6 +14,7 @@ const KEPT: KeptSong = {
   title: "A song",
   artist: "Someone",
   album: "Somewhere",
+  coverArt: "cover-42",
   suffix: "mp3",
   bytes: 1_000,
   keptAt: 1,
@@ -87,12 +88,12 @@ describe("keeping a song", () => {
     keep.attach(invoke, "acct");
     await vi.waitFor(() => expect(keep.ready).toBe(true));
 
-    const added = await keep.keep(song("42"));
+    const added = await keep.keep({ ...song("42"), coverArt: "cover-42" });
 
     const add = calls.find((call) => call.command === "keep_add");
     expect(add?.args).toEqual({
       accountId: "acct",
-      song: { id: "42", title: "A song", artist: "Someone", album: "Somewhere", suffix: "mp3" },
+      song: { id: "42", title: "A song", artist: "Someone", album: "Somewhere", coverArt: "cover-42", suffix: "mp3" },
     });
     expect(added).toBe(true);
     expect(calls.filter((call) => call.command === "keep_list").length).toBeGreaterThan(1);
@@ -250,4 +251,26 @@ describe("the progress event", () => {
     bridge.handle?.({ id: "42", received: 10, total: 10 });
     expect(keep.progress["42"]).toBeUndefined();
   });
+});
+
+it("serializes overlapping collection/song downloads and shares duplicate requests", async () => {
+  const held: KeptSong[]=[];
+  let finishFirst!: () => void;
+  let concurrent=0, maxConcurrent=0;
+  const invoke=vi.fn(async(command: string,args?: Record<string,unknown>)=>{
+    if(command==="keep_list")return [...held];
+    if(command!=="keep_add")return null;
+    const entry=args?.song as KeptSong;
+    maxConcurrent=Math.max(maxConcurrent,++concurrent);
+    if(entry.id==="1")await new Promise<void>(resolve=>{finishFirst=resolve;});
+    held.push({...entry,bytes:100,keptAt:1});concurrent--;
+    return entry;
+  });
+  const keep=new KeepStore();keep.attach(invoke,"acct");await keep.refresh();
+  const one=keep.keep(song("1")),duplicate=keep.keep(song("1")),two=keep.keep(song("2"));
+  await vi.waitFor(()=>expect(invoke.mock.calls.filter(([command])=>command==="keep_add")).toHaveLength(1));
+  finishFirst();
+  expect(await Promise.all([one,duplicate,two])).toEqual([true,true,true]);
+  expect(maxConcurrent).toBe(1);
+  expect(held.map(row=>row.id)).toEqual(["1","2"]);
 });

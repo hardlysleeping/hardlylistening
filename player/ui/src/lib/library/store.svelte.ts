@@ -57,6 +57,7 @@ export class Library {
   loadingAlbums = $state(false);
   loadingArtists = $state(false);
   loadingPlaylists = $state(false);
+  playlistsError = $state<string | null>(null);
   loadingDetail = $state(false);
   error = $state<string | null>(null);
 
@@ -70,6 +71,7 @@ export class Library {
    * so the screen names what it is showing rather than echoing what is being typed. */
   lastQuery = $state("");
   starred = $state<SearchResults>({ artists: [], albums: [], songs: [] });
+  starredLoaded = $state(false);
 
   /** The flat song pool the Songs view draws: one `getRandomSongs` page, which every server
    *  that speaks the protocol answers. Not the whole catalogue — a page of it, on purpose. */
@@ -96,6 +98,10 @@ export class Library {
   failedDetail = $state<{ kind: "album" | "artist" | "playlist"; id: string } | null>(null);
 
   #server: MusicServer | null = null;
+  #generation = 0;
+  #coverRequests = new Map<string, Promise<string | null>>();
+  #songsRequest: Promise<boolean> | null = null;
+  #playlistsRequest: Promise<void> | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
   #details: Details = emptyDetails();
@@ -141,6 +147,17 @@ export class Library {
   }
 
   #reset(): void {
+    this.#generation++;
+    this.#coverRequests.clear();
+    this.covers = {};
+    this.#cancelSave();
+    this.#songsRequest = null;
+    this.#playlistsRequest = null;
+    this.songs = [];
+    this.loadingSongs = false;
+    this.loadingPlaylists = false;
+    this.playlistsError = null;
+    this.syncing = false;
     this.albums = [];
     this.artists = [];
     this.playlists = [];
@@ -183,8 +200,9 @@ export class Library {
    */
   async restore(): Promise<boolean> {
     if (!this.#server || this.albums.length) return false;
+    const generation = this.#generation;
     const snapshot = await loadSnapshot(this.#invoke, this.#accountId);
-    if (!snapshot || !this.#server) return false;
+    if (!snapshot || !this.#server || generation !== this.#generation) return false;
     this.albums = snapshot.albums;
     // The refresh decides this again: a snapshot saying "no more pages" would hide new albums.
     this.albumsDone = false;
@@ -194,6 +212,7 @@ export class Library {
     this.songs = snapshot.songs;
     this.starred = snapshot.starred;
     this.starredIds = new Set(snapshot.starredIds);
+    this.starredLoaded = true;
     this.fromDevice = true;
     this.savedAt = snapshot.savedAt;
     // What was open before is openable again without a single request.
@@ -212,36 +231,43 @@ export class Library {
    */
   async sync(): Promise<void> {
     if (!this.#server || this.syncing) return;
+    const generation = this.#generation;
     this.syncing = true;
+    this.error = null;
     try {
-      await this.#syncAlbums();
-      await this.#syncSides();
-      this.error = null;
-      this.fromDevice = false;
-    } catch (error) {
-      // No connection is not a failure when the last sync is already on the wall. It is only an
-      // error when there is nothing to show and nothing to fall back to.
-      if (!this.albums.length && !this.artists.length && !this.playlists.length) {
-        this.error = error instanceof Error ? error.message : "The library did not load";
+      // Playlists and the shuffle pool must not wait behind hundreds of album pages,
+      // or disappear because one album request failed.
+      const results = await Promise.allSettled([this.#syncAlbums(), this.#syncSides()]);
+      if (generation !== this.#generation) return;
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed?.status === "rejected") {
+        if (!this.albums.length && !this.artists.length && !this.playlists.length)
+          this.error = failed.reason instanceof Error ? failed.reason.message : "The library did not load";
+      } else {
+        this.fromDevice = false;
       }
     } finally {
-      this.syncing = false;
-      await this.save();
+      if (generation === this.#generation) {
+        this.syncing = false;
+        await this.save();
+      }
     }
   }
 
   async #syncAlbums(): Promise<void> {
-    if (!this.#server) return;
+    const server = this.#server, generation = this.#generation;
+    if (!server) return;
     const pages: Album[][] = [];
     let offset = 0;
     let lastIds = "";
     let done = false;
     for (let page = 0; page < MAX_SYNC_PAGES && !done; page += 1) {
-      const answer = await this.#server.albums({
+      const answer = await server.albums({
         type: this.#listType,
         offset,
         size: PAGE_SIZE,
       });
+      if (generation !== this.#generation) return;
       if (!answer.albums.length) {
         done = true;
         break;
@@ -269,25 +295,20 @@ export class Library {
 
   /** Artists, playlists, favourites and the song pool: one call each, none of them fatal. */
   async #syncSides(): Promise<void> {
-    const server = this.#server;
+    const server = this.#server, generation = this.#generation;
     if (!server) return;
-    const [artists, playlists, starred] = await Promise.all([
+    const [artists, starred] = await Promise.all([
       server.artists().catch(() => null),
-      server.playlists().catch(() => null),
       server.starred().catch(() => null),
+      this.loadPlaylists(true),
+      this.loadSongs(true),
     ]);
+    if (generation !== this.#generation) return;
     if (artists) this.artists = artists;
-    if (playlists) this.playlists = playlists;
     if (starred) {
       this.starred = starred;
       this.starredIds = new Set(starred.songs.map((song) => song.id));
-    }
-    if (!this.songs.length) {
-      try {
-        this.songs = await server.randomSongs(500);
-      } catch {
-        /* an empty pool is what the Songs view already says */
-      }
+      this.starredLoaded = true;
     }
   }
 
@@ -368,16 +389,28 @@ export class Library {
   }
 
   /** The Songs view. One page of the server's random pool, kept after the first load. */
-  async loadSongs(): Promise<void> {
-    if (!this.#server || this.loadingSongs || this.songs.length) return;
+  loadSongs(refresh = false): Promise<boolean> {
+    if (this.#songsRequest) return this.#songsRequest;
+    const server = this.#server;
+    if (!server) return Promise.resolve(false);
+    if (!refresh && this.songs.length) return Promise.resolve(true);
     this.loadingSongs = true;
-    try {
-      this.songs = await this.#server.randomSongs(500);
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : "The song list did not load";
-    } finally {
-      this.loadingSongs = false;
-    }
+    const request = Promise.resolve().then(() => server.randomSongs(500))
+      .then((songs) => {
+        if (this.#songsRequest !== request) return false;
+        this.songs = songs;
+        this.#queueSave();
+        return true;
+      })
+      .catch((error: unknown) => {
+        if (this.#songsRequest === request && !this.syncing)
+          this.error = error instanceof Error ? error.message : "The song list did not load";
+        return false;
+      }).finally(() => {
+        if (this.#songsRequest === request) { this.loadingSongs = false; this.#songsRequest = null; }
+      });
+    this.#songsRequest = request;
+    return request;
   }
 
   /**
@@ -389,17 +422,20 @@ export class Library {
     if (!id) return null;
     const known = this.covers[id];
     if (known) return known;
-    const held = await this.#artHeld(id, size);
-    if (held) {
-      this.#setCover(id, held);
-      return held;
-    }
-    const url = await this.serverCover(id, size);
-    if (url) {
-      this.#setCover(id, url);
-      void this.#artKeep(id, size);
-    }
-    return url;
+    const pending = this.#coverRequests.get(id);
+    if (pending) return pending;
+    const generation = this.#generation;
+    const request = (async () => {
+      const held = await this.#artHeld(id, size);
+      if (generation !== this.#generation) return null;
+      if (held) { this.#setCover(id, held); return held; }
+      const url = await this.serverCover(id, size);
+      if (generation !== this.#generation) return null;
+      if (url) { this.#setCover(id, url); void this.#artKeep(id, size); }
+      return url;
+    })().finally(() => { if (this.#coverRequests.get(id) === request) this.#coverRequests.delete(id); });
+    this.#coverRequests.set(id, request);
+    return request;
   }
 
   /** The address of artwork this device already holds, if any. Synchronous on the Rust side. */
@@ -416,11 +452,11 @@ export class Library {
 
   /** Fetch one cover and keep it. Quiet: the wall already has a picture by the time this runs. */
   async #artKeep(id: string, size: number): Promise<void> {
-    const invoke = this.#invoke;
+    const invoke = this.#invoke, generation = this.#generation;
     if (!invoke || !this.#accountId) return;
     try {
       const url = await invoke("art_keep", { accountId: this.#accountId, coverArt: id, size });
-      if (typeof url === "string" && url) this.#setCover(id, url);
+      if (generation === this.#generation && typeof url === "string" && url) this.#setCover(id, url);
     } catch {
       /* a server that will not serve artwork is answered by the network URL already in place */
     }
@@ -437,25 +473,70 @@ export class Library {
     for (const id of wanted.slice(0, 120)) await this.rememberCover(id, size);
   }
 
-  /** Star or unstar one thing, then paint the answer immediately. */
-  async toggleStar(kind: "song" | "album", id: string): Promise<void> {
-    if (!this.#server) return;
-    const on = kind === "song" ? this.starredIds.has(id) : Boolean(this.album?.starred);
+  /** Like or unlike one thing, then paint the answer immediately. */
+  async toggleStar(kind: "song" | "album", id: string): Promise<boolean> {
+    const albumRecord = kind === "album"
+      ? [this.album, ...this.albums, ...this.results.albums, ...this.starred.albums].find((album) => album?.id === id) ?? null
+      : null;
+    const on = kind === "song" ? this.starredIds.has(id) : Boolean(albumRecord?.starred);
+    if (!this.#server) return on;
+    const nextOn = !on;
+    const timestamp = nextOn ? new Date().toISOString() : undefined;
+    if (kind === "song") {
+      const next = new Set(this.starredIds);
+      if (nextOn) next.add(id);
+      else next.delete(id);
+      this.starredIds = next;
+      this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: timestamp } : song);
+      const matching = this.songs.find((song) => song.id === id) ?? this.starred.songs.find((song) => song.id === id);
+      this.starred = {
+        ...this.starred,
+        songs: nextOn && matching
+          ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: timestamp }]
+          : this.starred.songs.filter((song) => song.id !== id),
+      };
+    } else {
+      if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
+      this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
+      this.results = { ...this.results, albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album) };
+      if (nextOn && albumRecord) {
+        this.starred = { ...this.starred, albums: [...this.starred.albums.filter((album) => album.id !== id), { ...albumRecord, starred: timestamp }] };
+      } else {
+        this.starred = { ...this.starred, albums: this.starred.albums.filter((album) => album.id !== id) };
+      }
+    }
     try {
       if (on) await this.#server.unstar(id);
       else await this.#server.star(id);
+      await this.loadStarred(true);
+      return nextOn;
+    } catch (error) {
       if (kind === "song") {
         const next = new Set(this.starredIds);
-        if (on) next.delete(id);
-        else next.add(id);
+        if (on) next.add(id);
+        else next.delete(id);
         this.starredIds = next;
-        this.songs = this.songs.map((song) => (song.id === id ? { ...song, starred: on ? undefined : new Date().toISOString() } : song));
-      } else if (this.album && this.album.id === id) {
-        this.album = { ...this.album, starred: on ? undefined : new Date().toISOString() };
+        this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: on ? new Date().toISOString() : undefined } : song);
+        const matching = this.songs.find((song) => song.id === id) ?? this.starred.songs.find((song) => song.id === id);
+        this.starred = {
+          ...this.starred,
+          songs: on && matching
+            ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: new Date().toISOString() }]
+            : this.starred.songs.filter((song) => song.id !== id),
+        };
+      } else {
+        const timestamp = on ? new Date().toISOString() : undefined;
+        if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
+        this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
+        this.results = { ...this.results, albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album) };
+        if (on && albumRecord) {
+          this.starred = { ...this.starred, albums: [...this.starred.albums.filter((album) => album.id !== id), { ...albumRecord, starred: timestamp }] };
+        } else {
+          this.starred = { ...this.starred, albums: this.starred.albums.filter((album) => album.id !== id) };
+        }
       }
-      await this.loadStarred(true);
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : "That star did not stick";
+      this.error = error instanceof Error ? error.message : "That like did not save";
+      return on;
     }
   }
 
@@ -473,15 +554,48 @@ export class Library {
     }
   }
 
-  async loadPlaylists(): Promise<void> {
-    if (!this.#server || this.loadingPlaylists || this.playlists.length) return;
+  loadPlaylists(refresh = false): Promise<void> {
+    if (this.#playlistsRequest) return this.#playlistsRequest;
+    const server = this.#server;
+    if (!server || (!refresh && this.playlists.length)) return Promise.resolve();
     this.loadingPlaylists = true;
+    this.playlistsError = null;
+    const request = Promise.resolve().then(() => server.playlists())
+      .then((playlists) => { if (this.#playlistsRequest === request) { this.playlists = playlists; this.#queueSave(); } })
+      .catch((error: unknown) => {
+        if (this.#playlistsRequest === request)
+          this.playlistsError = error instanceof Error ? error.message : "Playlists could not be refreshed";
+      }).finally(() => {
+        if (this.#playlistsRequest === request) { this.loadingPlaylists = false; this.#playlistsRequest = null; }
+      });
+    this.#playlistsRequest = request;
+    return request;
+  }
+
+  /** Fetch/cache a complete collection for a download without navigating away from the list. */
+  async offlineAlbum(id: string): Promise<Album> {
+    if (!this.#server) throw new Error("Connect to a server to download an album");
     try {
-      this.playlists = await this.#server.playlists();
+      const album = await this.#server.album(id);
+      this.#remember("albums", id, album);
+      return album;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "The playlists did not load";
-    } finally {
-      this.loadingPlaylists = false;
+      const held = this.#held<Album>("albums", error, id);
+      if (held) return held;
+      throw error;
+    }
+  }
+
+  async offlinePlaylist(id: string): Promise<Playlist> {
+    if (!this.#server) throw new Error("Connect to a server to download a playlist");
+    try {
+      const playlist = await this.#server.playlist(id);
+      this.#remember("playlists", id, playlist);
+      return playlist;
+    } catch (error) {
+      const held = this.#held<Playlist>("playlists", error, id);
+      if (held) return held;
+      throw error;
     }
   }
 
@@ -669,8 +783,13 @@ export class Library {
 
   /** Rename the open playlist, add one song to it, or remove one position from it. */
   async editPlaylist(change: PlaylistChange): Promise<boolean> {
-    if (!this.#server || !this.playlist) return false;
-    const id = this.playlist.id;
+    if (!this.playlist) return false;
+    return this.editPlaylistById(this.playlist.id, change);
+  }
+
+  /** Edit any playlist for a bulk action, even when its detail page is not open. */
+  async editPlaylistById(id: string, change: PlaylistChange, refresh = true): Promise<boolean> {
+    if (!this.#server) return false;
     this.error = null;
     try {
       await this.#server.updatePlaylist(id, change);
@@ -681,8 +800,35 @@ export class Library {
     // Both screens re-read from the server after a write. A locally patched membership would
     // disagree with the server the first time it refused something, and the member would be
     // looking at a list they do not have.
-    await this.#reloadPlaylist(id);
+    if (refresh) await this.refreshPlaylist(id);
     return true;
+  }
+
+  async refreshPlaylist(id: string): Promise<void> {
+    if (!this.#server) return;
+    if (this.playlist?.id === id) await this.#reloadPlaylist(id);
+    else {
+      try { this.playlists = await this.#server.playlists(); }
+      catch (error) { this.error = error instanceof Error ? error.message : "The playlists did not reload"; }
+    }
+  }
+
+  /** Read a playlist by id without changing the current detail page. Undo recovery can outlive
+   * the screen that started it, so verification must not depend on whichever detail is open. */
+  async readPlaylistById(id: string): Promise<Playlist | null> {
+    if (!this.#server) return null;
+    this.error = null;
+    try {
+      const fetched = await this.#server.playlist(id);
+      // Subsonic omits `entry` when a playlist is empty. A successful read is still a known
+      // empty sequence; recovery must distinguish it from a failed read (`null`).
+      const playlist = { ...fetched, entry: fetched.entry ?? [] };
+      if (this.playlist?.id === id) this.playlist = playlist;
+      return playlist;
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : "That playlist did not reload";
+      return null;
+    }
   }
 
   async #reloadPlaylist(id: string): Promise<void> {
@@ -718,8 +864,9 @@ export class Library {
     try {
       this.starred = await this.#server.starred();
     this.starredIds = new Set(this.starred.songs.map((song) => song.id));
+    this.starredLoaded = true;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "Favourites did not load";
+      this.error = error instanceof Error ? error.message : "Liked songs did not load";
     }
   }
 

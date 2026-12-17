@@ -7,10 +7,10 @@
    * `min(86vw,520px,54vh,calc(100vh - 360px))`, the 55 px foot glyphs, the 44 px heart box) are
    * the record's numbers.
    *
-   * What is not here is what the host puts there and this client does not own: cue pads, the
-   * equalizer, AutoDJ, and the "add to my library" chip. Those write to a HardlyListening
+   * What is not here is what the host puts there and this client does not own: cue pads, AutoDJ, and the "add to my library" chip. Those write to a HardlyListening
    * catalogue. The Lyrics reading stays because a Subsonic server can answer it.
    */
+  import { EQ_LABELS } from "../lib/player/equalizer";
   import { tick } from "svelte";
   import { SVG } from "../lib/ui/icons";
   import type { PlayerStore } from "../lib/player/store.svelte";
@@ -26,6 +26,8 @@
     onclose: () => void;
     queueOpen: boolean;
     onqueue: () => void;
+    /** Native phones use their hardware and OS volume controls. */
+    hideVolume?: boolean;
     /**
      * Opens or closes the reading. It comes from the page rather than the store because the
      * queue and the words share one square: the queue slot is drawn over the disc and the
@@ -41,8 +43,14 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, open, onclose, queueOpen, onqueue, onartist, onalbum }: Props = $props();
+  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, onartist, onalbum }: Props = $props();
 
+  let eqOpen = $state(false);
+  $effect(() => { if (!open || queueOpen) eqOpen = false; });
+  function eqBand(index: number, value: number): void {
+    const gains = [...player.equalizer.gains]; gains[index] = value;
+    player.setEqualizer({ ...player.equalizer, enabled: true, gains });
+  }
   let seeking = $state(false);
   let seekAt = $state(0);
 
@@ -313,7 +321,7 @@
   }
 
   $effect(() => {
-    if (!open || !queueOpen) {
+    if (!open || (!queueOpen && !eqOpen)) {
       landed = false;
       headTravel = 0;
       slotTop = null;
@@ -332,7 +340,7 @@
         if (cancelled) return;
         landed = true;
         requestAnimationFrame(() => {
-          if (!cancelled) capList();
+          if (!cancelled && queueOpen) capList();
         });
       });
     });
@@ -347,6 +355,7 @@
   id="player-full"
   class:on={open}
   class:queue-open={landed}
+  class:eq-open={eqOpen}
   role="dialog"
   aria-modal="true"
   aria-label="Now playing"
@@ -434,7 +443,29 @@
         ? `display:flex;${slotTop ? `--pf-slot-top:${slotTop};` : ""}${slotBottom ? `bottom:${slotBottom}` : ""}`
         : ""}
     >
-      <QueuePanel player={player} open={queueOpen} onclose={() => onqueue()} />
+      {#if open}
+        <QueuePanel player={player} open={queueOpen} onclose={() => onqueue()} />
+      {/if}
+    </div>
+
+    <div
+      class="pf-eq"
+      id="pf-eq"
+      hidden={!eqOpen}
+      style={eqOpen ? `--pf-slot-top:${slotTop ?? "120px"};${slotBottom ? `bottom:${slotBottom};` : ""}` : ""}
+    >
+      <div class="pf-eq-head"><b>Equalizer</b>
+        <button type="button" id="pf-eq-bypass" aria-pressed={!player.equalizer.enabled} onclick={() => player.setEqualizer({...player.equalizer, enabled: !player.equalizer.enabled})}>Bypass</button>
+        <button type="button" id="pf-eq-flat" onclick={() => player.setEqualizer({...player.equalizer, gains: [0,0,0,0,0,0], enabled: false, loudness: false})}>Flat</button>
+        <button type="button" id="pf-eq-close" onclick={() => (eqOpen = false)}>Close</button>
+      </div>
+      <div class="pf-eq-bands" id="pf-eq-bands">
+        {#each EQ_LABELS as label, index (label)}
+          <label class="pf-eq-band"><span>{label}</span><input type="range" min="-12" max="12" step="1" value={player.equalizer.gains[index]} aria-label={`${label} gain`} oninput={(event) => eqBand(index, Number(event.currentTarget.value))} /><output>{player.equalizer.gains[index]} dB</output></label>
+        {/each}
+      </div>
+      <label class="pf-eq-loud"><input type="checkbox" checked={player.equalizer.loudness} onchange={(event) => player.setEqualizer({...player.equalizer, enabled: true, loudness: event.currentTarget.checked})} /><span><b>Loudness</b> — bass lift and softer highs.</span></label>
+      <p class="pf-eq-note">On iPhone, bypass the equalizer for playback with the screen locked.</p>
     </div>
 
     <input
@@ -470,7 +501,7 @@
       <button class="iconbtn small" id="pfrepeat" type="button" title={repeatLabel} aria-label="Repeat" class:on={player.repeat !== "off"} aria-pressed={player.repeat !== "off"} onclick={() => player.cycleRepeat()}>{@html player.repeat === "one" ? SVG.repeatOne(16) : SVG.repeat(16)}</button>
     </div>
     <div class="pf-foot">
-      <div class="pf-side pf-start"></div>
+      <div class="pf-side pf-start"><button type="button" class="iconbtn" id="pfeq" aria-label="Equalizer" title="Equalizer" aria-expanded={eqOpen} aria-controls="pf-eq" class:on={eqOpen} onclick={() => { if (queueOpen) onqueue(); eqOpen = !eqOpen; }}><svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6.2m0 4.4V20M12 4v2.6m0 4.4V20M18 4v10.4m0 4.4V20"/><circle cx="6" cy="12.4" r="2.2"/><circle cx="12" cy="8.8" r="2.2"/><circle cx="18" cy="16.6" r="2.2"/></svg></button></div>
       <button
         type="button"
         class="iconbtn"
@@ -481,13 +512,14 @@
         class:on={queueOpen}
         onclick={() => onqueue()}>☰</button>
       <div class="pf-side pf-end">
-        <button type="button" class="iconbtn" id="pflike" title="Like song" aria-label="Like song" aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
+        <button type="button" class="iconbtn" id="pflike" title={player.liked ? "Unlike song" : "Like song"} aria-label={player.liked ? "Unlike song" : "Like song"} aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
       </div>
     </div>
     <!-- The filled part of the track is the `--vol` stop the stylesheet reads; the host paints
          it from the audio element itself (`paintVolume()`), and mute counts as zero without
          losing the level. -->
-    <div class="pf-vol">
+    {#if !hideVolume}
+      <div class="pf-vol">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 9v6h3.5L13 19V5L7.5 9H4Z"/><path d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       <input
         type="range"
@@ -501,7 +533,8 @@
         aria-label="Volume"
         oninput={(event) => player.setVolume(Number(event.currentTarget.value) / 100)}
       />
-    </div>
+      </div>
+    {/if}
     <!-- The reading's own line, under the volume, as in the host: a secondary action, not a
          fifth control in the foot. Switched off (2026-12-07) with the site's copy — see
          `LYRICS_ENABLED` in `lib/player/store.svelte.ts`; uncomment and flip that switch.

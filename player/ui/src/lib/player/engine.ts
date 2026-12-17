@@ -12,6 +12,7 @@
  * track, and the store asks the server for each source as it goes.
  */
 
+import { Equalizer, type EqualizerSettings } from "./equalizer";
 import type { Song } from "../subsonic";
 
 export type Repeat = "off" | "all" | "one";
@@ -44,6 +45,7 @@ export interface AudioEngine {
   setVolume(volume: number): void;
   setMuted(muted: boolean): void;
   destroy(): void;
+  setEqualizer?(settings: EqualizerSettings): void;
 
   /**
    * Fetch a source that is expected next, without playing it.
@@ -79,13 +81,47 @@ export class WebAudioEngine implements AudioEngine {
   /** The second buffer. Its bytes were fetched ahead of the press; it is silent until it swaps. */
   #standby: HTMLAudioElement;
   #events: EngineEvents;
+  #makeAudio: () => HTMLAudioElement;
+  /** iOS WebKit is less reliable when sequential tracks move between media elements. */
+  #singleElementPlayback: boolean;
   #lastDuration = 0;
+  #sourceGeneration = 0;
+  #equalizer: Equalizer | null = null;
+  #equalizerSetup: Promise<void> | null = null;
+  #pendingEqualizerSettings: EqualizerSettings | null = null;
+  /** Latest user intent, including while a replacement element is loading metadata. */
+  #playIntent = false;
+  /** Invalidates play promises when the user pauses or a media reload supersedes them. */
+  #playRequestGeneration = 0;
+  /** Position and source captured before WebAudio reloads an element and resets its playhead. */
+  #equalizerRestore: {
+    source: string;
+    standbySource: string | null;
+    position: number;
+    generation: number;
+  } | null = null;
+  /** Ordinary-element restore still waiting for metadata, kept across a quick EQ re-enable. */
+  #ordinaryRestore: {
+    source: string;
+    standbySource: string | null;
+    position: number;
+    generation: number;
+  } | null = null;
 
   /** The factory is injectable so a test can drive two fake elements instead of a browser's. */
-  constructor(events: EngineEvents, make: () => HTMLAudioElement = () => new Audio()) {
+  constructor(
+    events: EngineEvents,
+    make: () => HTMLAudioElement = () => new Audio(),
+    options: { singleElementPlayback?: boolean } = {},
+  ) {
     this.#events = events;
-    this.#active = this.#element(make);
-    this.#standby = this.#element(make);
+    this.#makeAudio = make;
+    const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+    const platform = typeof navigator === "undefined" ? "" : navigator.platform;
+    this.#singleElementPlayback = options.singleElementPlayback ??
+      (/iPhone|iPad|iPod/i.test(agent) || (platform === "MacIntel" && navigator.maxTouchPoints > 1));
+    this.#active = this.#element(this.#makeAudio);
+    this.#standby = this.#element(this.#makeAudio);
   }
 
   /**
@@ -148,6 +184,56 @@ export class WebAudioEngine implements AudioEngine {
     audio.muted = muted;
   }
 
+  /** Replace elements that have been connected to WebAudio with ordinary media elements. */
+  #restoreOrdinaryElements(
+    activeSource: string | null,
+    standbySource: string | null,
+    position = 0,
+    wasPlaying = false,
+  ): void {
+    const oldActive = this.#active;
+    const oldStandby = this.#standby;
+    const volume = oldActive.volume;
+    const muted = oldActive.muted;
+    this.#equalizer?.destroy();
+    this.#equalizer = null;
+
+    const generation = ++this.#sourceGeneration;
+    this.#playIntent = wasPlaying;
+    this.#equalizerRestore = null;
+    this.#ordinaryRestore = activeSource && (position > 0 || wasPlaying)
+      ? { source: activeSource, standbySource, position, generation }
+      : null;
+    const active = this.#element(this.#makeAudio);
+    const standby = this.#element(this.#makeAudio);
+    this.#active = active;
+    this.#standby = standby;
+    this.#level(active, volume, muted);
+    this.#level(standby, volume, muted);
+
+    if (standbySource && standbySource !== activeSource) {
+      standby.preload = "auto";
+      standby.src = standbySource;
+      standby.load();
+    }
+    if (activeSource) {
+      if (position > 0 || wasPlaying) {
+        active.addEventListener("loadedmetadata", () => {
+          if (generation !== this.#sourceGeneration || this.#active !== active) return;
+          this.#ordinaryRestore = null;
+          active.currentTime = position;
+          if (this.#playIntent) void active.play().catch(() => {});
+        }, { once: true });
+      }
+      active.src = activeSource;
+      active.load();
+    }
+    // The element listeners check whether they are still active, so dropping these after the
+    // replacement cannot report a stale pause or error to the store.
+    this.#drop(oldActive);
+    this.#drop(oldStandby);
+  }
+
   /** The element itself, for a caller that needs the platform's own hooks. */
   get element(): HTMLAudioElement {
     return this.#active;
@@ -164,14 +250,27 @@ export class WebAudioEngine implements AudioEngine {
 
   setSource(url: string | null): void {
     if (url === null) {
+      if (this.#equalizer) {
+        this.#restoreOrdinaryElements(null, null);
+        return;
+      }
+      this.#sourceGeneration += 1;
+      this.#ordinaryRestore = null;
       this.#drop(this.#active);
       this.#drop(this.#standby);
       return;
     }
     if (this.#active.src === url) return;
+    if (this.#equalizer) {
+      const standbySource = this.#standby.currentSrc || this.#standby.src;
+      this.#restoreOrdinaryElements(url, standbySource);
+      return;
+    }
     // The warmed copy: swap rather than load. The element the press lands on has already got
     // its bytes, so `play()` starts from the buffer instead of from a request.
-    if (this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
+    if (!this.#singleElementPlayback && this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
+      this.#sourceGeneration += 1;
+      this.#ordinaryRestore = null;
       const spent = this.#active;
       this.#active = this.#standby;
       this.#standby = spent;
@@ -180,12 +279,19 @@ export class WebAudioEngine implements AudioEngine {
       this.#drop(spent);
       return;
     }
+    this.#sourceGeneration += 1;
+    this.#ordinaryRestore = null;
     this.#events.loading(true);
     this.#active.src = url;
     this.#active.load();
   }
 
   preload(url: string | null): void {
+    // Keep iOS WebKit on one media element from the first tap through automatic track changes.
+    // Moving to a second <audio> at `ended` can lose the car/Bluetooth audio session and leave
+    // the queue silent. The store still resolves the next stream URL in advance, so the handoff
+    // does not wait on JavaScript after the current track stops.
+    if (this.#singleElementPlayback) return;
     if (url === null) {
       this.#drop(this.#standby);
       return;
@@ -199,12 +305,19 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   play(): void {
+    this.#playIntent = true;
+    this.#equalizer?.resume();
+    const requestGeneration = ++this.#playRequestGeneration;
+    const sourceGeneration = this.#sourceGeneration;
+    const active = this.#active;
     /* A rejected `play()` is the autoplay policy, not a broken track: the store keeps the
        queue and the button stays a play button, which is the honest state. What is not honest
        is silence about *which* refusal it was — that reads as a track that ended for no
        reason. In a WebKit WebView the names are specific (`NotAllowedError` is the media
        policy, `NotSupportedError` an undecodable file), so the refusal reaches the surface. */
-    void this.#active.play().catch((error: unknown) => {
+    void active.play().catch((error: unknown) => {
+      if (requestGeneration !== this.#playRequestGeneration || sourceGeneration !== this.#sourceGeneration || active !== this.#active) return;
+      this.#playIntent = false;
       const name = error instanceof Error ? error.name : "";
       this.#events.playing(false);
       this.#events.error(
@@ -218,7 +331,13 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   pause(): void {
+    this.#playIntent = false;
+    this.#playRequestGeneration += 1;
     this.#active.pause();
+    // A replacement element may already be paused while waiting for metadata, in which case
+    // HTMLMediaElement.pause() emits no event. Publish the user's intent explicitly so the
+    // store cannot remain stuck in the previous element's playing state.
+    this.#events.playing(false);
   }
 
   seekFraction(fraction: number): void {
@@ -240,7 +359,94 @@ export class WebAudioEngine implements AudioEngine {
     this.#standby.muted = muted;
   }
 
+  setEqualizer(settings: EqualizerSettings): void {
+    this.#pendingEqualizerSettings = settings;
+    if (this.#equalizer) {
+      if (!settings.enabled) {
+        const source = this.#active.currentSrc || this.#active.src;
+        const pending = this.#equalizerRestore;
+        const sameRestore = pending && pending.generation === this.#sourceGeneration && pending.source === source;
+        const standbySource = sameRestore ? pending.standbySource : this.#standby.currentSrc || this.#standby.src;
+        const position = sameRestore ? pending.position : this.#active.currentTime;
+        this.#restoreOrdinaryElements(source || null, standbySource || null, position, this.#playIntent);
+        return;
+      }
+      this.#equalizer.apply(settings);
+      return;
+    }
+    if (!settings.enabled && !this.#equalizerSetup) return;
+    // Slider, Flat and Bypass changes can all arrive while the CORS probe is in flight.
+    // Keep one probe and let its continuation read the newest settings.
+    if (this.#equalizerSetup) return;
+    // A WebAudio source silences cross-origin media unless the server grants CORS. Probe
+    // before changing the playing element: servers without CORS keep their ordinary media
+    // path and remain audible, with an explicit message that EQ is unavailable.
+    const url = this.#active.currentSrc || this.#active.src;
+    if (!url) { this.#events.error("Start a track before enabling the equalizer"); return; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    this.#equalizerSetup = (async () => {
+      try {
+        const response = await fetch(url, { mode: "cors", headers: { Range: "bytes=0-0" }, signal: controller.signal });
+        if (!response.ok && response.status !== 206) throw new Error("CORS unavailable");
+        await response.body?.cancel();
+        const latest = this.#pendingEqualizerSettings;
+        if (!latest?.enabled) return;
+        const active = this.#active, standby = this.#standby;
+        const source = active.currentSrc || active.src;
+        // A track may change during the probe. Do not enable WebAudio on an unprobed URL;
+        // the finally block will start one fresh probe for the current source.
+        if (source !== url) return;
+        const ordinaryPending = this.#ordinaryRestore;
+        const sameOrdinaryRestore = ordinaryPending && ordinaryPending.generation === this.#sourceGeneration && ordinaryPending.source === source;
+        const standbySource = sameOrdinaryRestore ? ordinaryPending.standbySource : standby.currentSrc || standby.src;
+        const position = sameOrdinaryRestore ? ordinaryPending.position : active.currentTime;
+        const wasPlaying = this.#playIntent || !active.paused;
+        // The load below intentionally supersedes any unresolved play() promise on this
+        // element. Advance both generations before it can reject with AbortError.
+        const sourceGeneration = ++this.#sourceGeneration;
+        this.#playRequestGeneration += 1;
+        this.#playIntent = wasPlaying;
+        this.#ordinaryRestore = null;
+        this.#equalizerRestore = { source, standbySource: standbySource || null, position, generation: sourceGeneration };
+        active.crossOrigin = "anonymous";
+        standby.crossOrigin = "anonymous";
+        this.#equalizer = new Equalizer([active, standby]);
+        this.#equalizer.apply(latest);
+        // Reload through the now-authorized WebAudio path and resume at the same playhead.
+        active.addEventListener("loadedmetadata", () => {
+          if (sourceGeneration !== this.#sourceGeneration || this.#active !== active) return;
+          active.currentTime = position;
+          this.#equalizerRestore = null;
+          if (this.#playIntent) {
+            this.#equalizer?.resume();
+            void active.play().catch(() => {});
+          }
+        }, { once: true });
+        active.src = source;
+        active.load();
+        if (standbySource) { standby.src = standbySource; standby.load(); }
+      }
+      catch {
+        if (this.#pendingEqualizerSettings?.enabled && (this.#active.currentSrc || this.#active.src) === url) {
+          this.#events.error("This server does not allow equalizer access; playback continues without EQ");
+        }
+      } finally {
+        clearTimeout(timer);
+        this.#equalizerSetup = null;
+        const latest = this.#pendingEqualizerSettings;
+        const currentSource = this.#active.currentSrc || this.#active.src;
+        if (latest?.enabled && !this.#equalizer && currentSource && currentSource !== url) {
+          this.setEqualizer(latest);
+        }
+      }
+    })();
+  }
+
   destroy(): void {
+    this.#sourceGeneration += 1;
+    this.#playRequestGeneration += 1;
+    this.#equalizer?.destroy();
     this.#drop(this.#active);
     this.#drop(this.#standby);
   }

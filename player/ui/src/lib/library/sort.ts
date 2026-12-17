@@ -53,6 +53,22 @@ export function sortSongs(songs: readonly Song[], key: SongSortKey, dir: SortDir
   });
 }
 
+/** Keep each playlist occurrence's source position while presenting a sorted copy. */
+export function sortSongEntries(songs: readonly Song[], key: SongSortKey, dir: SortDir): { song: Song; sourceIndex: number }[] {
+  const sourcePositions = new Map<Song, number[]>();
+  songs.forEach((song, index) => {
+    const positions = sourcePositions.get(song) ?? [];
+    positions.push(index);
+    sourcePositions.set(song, positions);
+  });
+  const seen = new Map<Song, number>();
+  return sortSongs(songs, key, dir).map((song) => {
+    const occurrence = seen.get(song) ?? 0;
+    seen.set(song, occurrence + 1);
+    return { song, sourceIndex: sourcePositions.get(song)?.[occurrence] ?? -1 };
+  });
+}
+
 /** Albums sort by the same vocabulary the songs do, on the columns an album carries. */
 export type AlbumSortKey = "title" | "artist" | "album" | "duration" | "added";
 

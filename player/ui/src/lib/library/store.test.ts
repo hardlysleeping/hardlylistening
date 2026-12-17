@@ -215,6 +215,31 @@ describe("a playlist is the one thing this client writes", () => {
     expect(server.playlists).toHaveBeenCalledTimes(1);
   });
 
+  it("reads a playlist by id without replacing a different open detail", async () => {
+    const target = { id: "p2", name: "Other list", entry: [{ id: "s2", title: "Song 2" }] } as Playlist;
+    const server = fake({ playlist: vi.fn(async (id: string) => id === "p2" ? target : { id, name: `List ${id}`, entry: [] }) });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.openPlaylist("p1");
+
+    const read = await library.readPlaylistById("p2");
+
+    expect(server.playlist).toHaveBeenLastCalledWith("p2");
+    expect(read).toEqual(target);
+    expect(library.playlist?.id).toBe("p1");
+  });
+
+  it("treats an omitted entry on a successfully fetched empty playlist as an empty list", async () => {
+    const server = fake({ playlist: vi.fn(async (id: string) => ({ id, name: "Empty" }) as Playlist) });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    const read = await library.readPlaylistById("p-empty");
+
+    expect(read?.entry).toEqual([]);
+    expect(library.error).toBeNull();
+  });
+
   it("keeps the screen as it was when the server refuses the edit", async () => {
     const server = fake({
       updatePlaylist: vi.fn(async () => {
@@ -526,5 +551,68 @@ describe("opening one thing with no server", () => {
     const put = calls.find((call) => call.command === "cache_put");
     const written = JSON.parse(String(put?.args?.["value"]));
     expect(written.details.albums["al-1"].name).toBe("Full al-1");
+  });
+});
+
+describe("independent library refreshes", () => {
+  it("waits for one song request shared by the Songs tab and header shuffle", async () => {
+    let release!: (songs: {id:string;title:string}[]) => void;
+    const server = fake({randomSongs: vi.fn(() => new Promise<{id:string;title:string}[]>(resolve => {release=resolve;}))});
+    const library = new Library(); library.attach(server,{refresh:false});
+    const first=library.loadSongs(), second=library.loadSongs();
+    await vi.waitFor(()=>expect(server.randomSongs).toHaveBeenCalledTimes(1));
+    release([{id:"s1",title:"One"}]);
+    expect(await Promise.all([first,second])).toEqual([true, true]);
+    expect(library.songs.map(song=>song.id)).toEqual(["s1"]);
+  });
+
+  it("reports whether a remote song request verified server availability", async () => {
+    const server = fake({
+      randomSongs: vi.fn()
+        .mockResolvedValueOnce([{ id: "s1", title: "Remote song" }])
+        .mockRejectedValueOnce(new Error("Server unreachable")),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    expect(await library.loadSongs(true)).toBe(true);
+    expect(await library.loadSongs(true)).toBe(false);
+    expect(library.songs.map((song) => song.id)).toEqual(["s1"]);
+  });
+
+  it("refreshes playlists and songs before a slow album catalogue finishes", async () => {
+    let release!: () => void;
+    const wait=new Promise<void>(resolve=>{release=resolve;});
+    const server=fake({albums:vi.fn(async()=>{await wait;return page([]);}),playlists:vi.fn(async()=>[{id:"fresh",name:"New playlist"}]),randomSongs:vi.fn(async()=>[{id:"new",title:"New song"}])});
+    const library=new Library();library.attach(server,{refresh:false});
+    library.playlists=[{id:"stale",name:"Old playlist"}];library.songs=[{id:"old",title:"Old song"}];
+    const syncing=library.sync();
+    await vi.waitFor(()=>expect(library.playlists[0]?.id).toBe("fresh"));
+    expect(library.songs[0]?.id).toBe("new");
+    expect(library.syncing).toBe(true);
+    release();await syncing;
+  });
+
+  it("still loads playlists if album paging fails", async () => {
+    const server=fake({albums:vi.fn(async()=>{throw new Error("Album request failed");}),playlists:vi.fn(async()=>[{id:"p",name:"My playlist"}])});
+    const library=new Library();library.attach(server,{refresh:false});await library.sync();
+    expect(library.playlists[0]?.id).toBe("p");
+  });
+
+  it("retains cached playlists and exposes a refresh failure", async () => {
+    const server=fake({playlists:vi.fn(async()=>{throw new Error("Server unreachable");})});
+    const library=new Library();library.attach(server,{refresh:false});library.playlists=[{id:"p",name:"Saved playlist"}];
+    await library.loadPlaylists(true);
+    expect(library.playlists[0]?.name).toBe("Saved playlist");
+    expect(library.playlistsError).toBe("Server unreachable");
+  });
+
+  it("fetches full offline collections without changing the open page", async () => {
+    const server=fake({playlist:vi.fn(async id=>({id,name:"Mix",entry:[{id:"s1",title:"One"}]}))});
+    const library=new Library();library.attach(server,{refresh:false});
+    expect((await library.offlinePlaylist("p")).entry?.[0]?.id).toBe("s1");
+    expect(library.playlist).toBeNull();
+    expect(library.snapshot().details?.playlists["p"]?.entry?.[0]?.id).toBe("s1");
+    await library.offlineAlbum("a");expect(library.album).toBeNull();
   });
 });

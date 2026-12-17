@@ -6,7 +6,7 @@
    * arrow come from the stylesheet rather than from a second set of styles.
    */
   import type { Song } from "../../lib/subsonic";
-  import { headState, sortSongs, type SongSortKey, type SortDir } from "../../lib/library/sort";
+  import { headState, sortSongEntries, type SongSortKey, type SortDir } from "../../lib/library/sort";
   import SongRow from "./SongRow.svelte";
 
   /** What a row may say about a song's kept copy: any store that can answer these three. */
@@ -30,6 +30,10 @@
     onqueue: (index: number) => void;
     onstar: (song: Song) => void;
     ondownload: (song: Song) => void;
+    selected?: ReadonlySet<string>;
+    selectionMode?: boolean;
+    onselect?: (song: Song) => void;
+    onaction?: (song: Song, sourceIndex: number, opener: HTMLElement) => void;
     /** Present where a row can be dropped from the list it is shown in. */
     onremove?: (index: number) => void;
     empty?: string;
@@ -50,12 +54,17 @@
     onqueue,
     onstar,
     ondownload,
+    selected = new Set<string>(),
+    selectionMode = false,
+    onselect,
+    onaction,
     onremove,
     empty = "Nothing here yet.",
     canStar = true,
   }: Props = $props();
 
-  const ordered = $derived(sortSongs(songs, sort, dir));
+  const orderedEntries = $derived(sortSongEntries(songs, sort, dir));
+  const ordered = $derived(orderedEntries.map((entry) => entry.song));
   const time = $derived(headState("duration", sort, dir));
   const cells: { key: SongSortKey; label: string; cls: string }[] = [
     { key: "title", label: "Title", cls: "h-title" },
@@ -109,11 +118,15 @@
         starred={starred.has(song.id)}
         kept={offline?.has(song.id) ?? false}
         busy={offline?.stateOf(song.id) ?? null}
+        selected={selected.has(song.id)}
+        {selectionMode}
         onplay={() => onplay(index)}
         onqueue={() => onqueue(index)}
         onstar={() => onstar(song)}
         ondownload={() => ondownload(song)}
         onremove={onremove ? () => onremove(index) : undefined}
+        onselect={onselect ? () => onselect(song) : undefined}
+        onaction={onaction ? (opener) => onaction(song, orderedEntries[index]?.sourceIndex ?? -1, opener) : undefined}
       />
     {/each}
   {:else}

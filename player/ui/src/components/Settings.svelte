@@ -62,8 +62,9 @@
     </header>
 
     <div class="sheet-body">
+      <h3>Profile</h3>
       <div class="signed-in">
-        <div class="who">
+        <div class="settings-identity">
           <b>{who}</b>
           <span>{serverLabel}</span>
         </div>
@@ -92,8 +93,7 @@
           }}
         />
         <p class="hint">
-          A phone signs in as a device, so there is no name to read from the server. This is
-          only what this app calls you, and it is not sent anywhere.
+          Shown in this app on this device. This name is not sent to your server.
         </p>
       </div>
 
@@ -116,6 +116,14 @@
             {/if}
           </button>
         {/each}
+        <label class="swatch custom-swatch" class:on={appearance.accent === "custom"} title="Custom accent colour" style={`--sw:${appearance.customAccent}`}>
+          {#if appearance.accent === "custom"}
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
+          {:else}
+            <span aria-hidden="true">+</span>
+          {/if}
+          <input type="color" value={appearance.customAccent} aria-label="Custom accent colour" oninput={(event) => appearance.set({ accent: "custom", customAccent: event.currentTarget.value })} />
+        </label>
       </div>
 
       <h3>Theme</h3>
@@ -127,6 +135,10 @@
       <label class="row">
         <span>Art behind the page <b>{appearance.artBackground ? "On" : "Off"}</b></span>
         <input type="checkbox" checked={appearance.artBackground} aria-label="Art behind the page" onchange={(event) => appearance.set({ artBackground: event.currentTarget.checked })} />
+      </label>
+      <label class="row">
+        <span>Subtle artwork motion <b>{appearance.artMotion ? "On" : "Static"}</b></span>
+        <input type="checkbox" checked={appearance.artMotion} aria-label="Subtle artwork motion" onchange={(event) => appearance.set({ artMotion: event.currentTarget.checked })} />
       </label>
       <label class="row">
         <span>Glass panels <b>{appearance.glass ? "On" : "Off"}</b></span>
@@ -165,23 +177,25 @@
     position: fixed;
     inset: 0;
     background: #000a;
-    z-index: 60;
+    z-index: 100;
   }
 
   .sheet {
     position: fixed;
-    z-index: 61;
+    z-index: 101;
     left: 50%;
     transform: translateX(-50%);
     bottom: 0;
     width: min(560px, 100vw);
-    max-height: min(86vh, 720px);
+    max-height: min(88dvh, 760px);
     overflow: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: var(--panel);
     color: var(--text);
     border: 1px solid var(--line);
     border-radius: 18px 18px 0 0;
-    padding: 14px 16px calc(18px + env(safe-area-inset-bottom));
+    padding: 12px 16px calc(20px + env(safe-area-inset-bottom, 0px));
     display: grid;
     gap: 12px;
     box-shadow: 0 -18px 50px #0009;
@@ -191,17 +205,26 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    min-height: 46px;
+    position: sticky;
+    top: -12px;
+    z-index: 2;
+    margin: -12px -4px 0;
+    padding: 6px 4px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
   }
 
   .sheet-head h2 {
     margin: 0;
-    font-size: 17px;
+    font-size: 20px;
+    font-weight: 700;
     letter-spacing: -0.01em;
   }
 
   .sheet-body {
     display: grid;
-    gap: 12px;
+    gap: 14px;
   }
 
   .signed-in {
@@ -209,13 +232,14 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    min-height: 58px;
     background: var(--panel2);
     border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 10px 12px;
+    border-radius: 14px;
+    padding: 10px 14px;
   }
 
-  .who {
+  .settings-identity {
     display: grid;
     min-width: 0;
   }
@@ -227,14 +251,14 @@
     font-size: 16px;
   }
 
-  .who b {
+  .settings-identity b {
     font-size: 14px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .who span,
+  .settings-identity span,
   .ver {
     font-size: 11.5px;
     color: var(--dim);
@@ -244,11 +268,19 @@
   }
 
   h3 {
-    margin: 4px 0 0;
-    font-size: 11px;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: var(--dim);
+    margin: 8px 0 -4px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    letter-spacing: -0.01em;
+    font-weight: 650;
+    color: var(--text);
+  }
+
+  .sheet-body > h3:first-child {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
   }
 
   .accents {
@@ -258,8 +290,8 @@
   }
 
   .swatch {
-    width: 38px;
-    height: 38px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     border: 2px solid var(--line);
     background: var(--sw);
@@ -274,6 +306,23 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--sw) 40%, transparent);
   }
 
+  .custom-swatch {
+    position: relative;
+    overflow: hidden;
+    color: var(--accent-ink, #08110d);
+    font-size: 24px;
+    line-height: 1;
+  }
+
+  .custom-swatch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+  }
+
   .slider,
   .row {
     display: grid;
@@ -284,16 +333,46 @@
   .row {
     grid-template-columns: 1fr auto;
     align-items: center;
+    min-height: 48px;
+    padding: 4px 0;
   }
 
   .row input[type="checkbox"] {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     accent-color: var(--accent);
   }
 
   .themes {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .themes button,
+  .seg:not(.themes) button {
+    min-height: 44px;
+    border-radius: 12px;
+  }
+
+  .sheet :global(.field) {
+    gap: 8px;
+  }
+
+  .sheet :global(.field label),
+  .slider > span,
+  .row > span {
+    font-size: 14px;
+    font-weight: 550;
+  }
+
+  .sheet :global(.field .hint) {
+    margin: 0;
+    line-height: 1.4;
+  }
+
+  .ver {
+    flex: none;
   }
 
   .slider b {
@@ -303,6 +382,8 @@
 
   .signout {
     justify-self: start;
+    min-height: 44px;
+    padding-inline: 16px;
   }
 
   .confirm {
@@ -332,7 +413,8 @@
     background: #2a1118;
     color: #ffd7df;
     border-radius: 999px;
-    padding: 7px 16px;
+    min-height: 44px;
+    padding: 7px 18px;
     font-weight: 600;
     cursor: pointer;
   }

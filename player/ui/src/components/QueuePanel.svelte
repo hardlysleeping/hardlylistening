@@ -113,7 +113,9 @@
     const caret = document.activeElement;
     const inside = caret === null || caret === document.body || !!caret.closest?.("#playback-panel");
     if (!inside) return;
-    document.querySelector<HTMLElement>("#pfqueue")?.focus({ preventScroll: true });
+    const panel = document.getElementById("playback-panel");
+    const opener = panel?.closest("#player-full") ? "#pfqueue" : "#qgrip";
+    document.querySelector<HTMLElement>(opener)?.focus({ preventScroll: true });
   });
 
   /* Tap plays, × removes, Alt+arrow moves, and a pointer drag reorders — one gesture

@@ -46,6 +46,8 @@ border-top:1px solid var(--line);backdrop-filter:blur(10px)}
 
 #player .pmeta{min-width:0;flex:0 1 240px}
 
+#player button.ptitle{display:block;width:100%;min-height:0;border:0;border-radius:0;padding:0;background:none;color:inherit;box-shadow:none}
+
 #player .ptitle{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* The second line is two controls: the artist, then the release. They sit in one row so
@@ -136,6 +138,7 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   padding:0 20px calc(22px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}
 
 #player-full.on{display:flex}
+#player-full.drag-preview{display:flex;pointer-events:none;animation:none;will-change:transform}
 
 @media(prefers-reduced-motion:reduce){
   #player.on,#player-full.on{animation:none}
@@ -531,10 +534,6 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 
 @media(max-width:640px){#player-full .pf-body{gap:14px}}
 
-/* The compact bar owns its vertical gesture: without this the browser treats the drag as a
-   page scroll and cancels the pointer before the swipe threshold is reached. */
-#player{touch-action:none}
-
 /* ---- Fullscreen queue: two moves, one motion -------------------------------
    The record leaves upward (translate + fade, its layout space stays put so nothing
    re-flows), the title and the permanent divider rise to the top edge, and the queue
@@ -755,24 +754,6 @@ html:has(body.fullplayer){overflow:hidden;height:100%;overscroll-behavior:none}
 
 body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
 
-/* Compact player: 90% of its width, 5% shorter overall. */
-#player{width:min(972px,calc((100vw - 24px) * .9));padding:7px 15px}
-
-#player #plartwrap{width:57px;height:57px;border-radius:14px}
-
-@media(max-width:720px){#player{width:calc((100vw - 24px) * .9)}}
-
-@media(max-width:720px){
-  /* Phone compact bar: 90% width, 5% shorter. */
-  #player.on{left:7%;right:7%;width:auto;padding:7px 11px;gap:7px}
-  #player.on #plartwrap{width:48px;height:48px}
-}
-
-/* The compact bar lines up with the library content box, so its edges meet the card edges. */
-#player{right:auto;left:50%;transform:translateX(-50%);width:calc(min(1120px,100vw) - 48px)}
-
-@media(max-width:720px){#player.on{right:auto;left:50%;transform:translateX(-50%);width:calc(100vw - 28px)}}
-
 /* The duplicate copy exists only while the marquee runs, so nothing ever shows twice. */
 .mqt .mt2{display:none}
 
@@ -857,11 +838,8 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
   #player-full.on{animation:hl-full-rise .26s cubic-bezier(.2,.7,.3,1)}
 }
 
-/* The pull-up belongs to the bar: without this the browser treats a vertical drag as a
-   page scroll / pull-to-refresh and cancels the pointer stream mid-gesture. Horizontal
-   stays native so the scrubber can still be dragged. */
+/* The pull-up belongs to the bar: horizontal stays native for the scrubber. */
 #player{touch-action:pan-x}
-
 #player input[type=range]{touch-action:auto}
 
 /* List rows scroll their cut-off title the same way cards do: the clip stays on the <b>. */
@@ -945,7 +923,7 @@ body.fullplayer{top:0}
    seek 85..(right-95) on y85 with the two times at its ends. */
 body #player,body #player.on{position:fixed;left:14px;right:14px;bottom:calc(var(--nav-h,0px) + var(--safe-b,0px));
   z-index:60;display:none;width:auto;max-width:none;height:112px;box-sizing:border-box;
-  margin:0;padding:0;transform:none;animation:none;overflow:hidden;
+  margin:0;padding:0;transform:scaleY(.9);transform-origin:bottom center;animation:none;overflow:hidden;
   --cbar-r:14px;
   background:linear-gradient(180deg,rgba(27,27,35,.91) 0%,rgba(16,16,20,.91) 62%);
   border:1px solid var(--line);border-bottom:0;border-radius:14px 14px 0 0;
@@ -986,9 +964,9 @@ body #player.on #plartwrap{position:absolute;left:1px;top:1px;width:72px;height:
 
 body #player.on #plartwrap img{display:block;width:100%;height:100%;object-fit:cover;border-radius:inherit}
 
-/* Text column: starts at the drawing's x=83 and stops 90 px from the right edge, so the
-   title truncates before it can reach the heart in the bar's top-right corner. */
-body #player.on #plmeta{position:absolute;left:83px;right:90px;top:2px;margin:0;padding:0;
+/* Text and duration share an end edge 50 px from the right. The like control sits in the
+   bar's corner, with only its inner 7 px overlapping the text column. */
+body #player.on #plmeta{position:absolute;left:83px;right:50px;top:2px;margin:0;padding:0;
   min-width:0;max-width:none;display:block;text-align:left;cursor:pointer;z-index:2}
 
 body #player.on #pltitle{font-size:13px;font-weight:600;line-height:18px;margin:0;text-align:left;
@@ -1023,6 +1001,8 @@ body #player.on .pctrl{position:absolute;left:0;right:0;top:32px;height:44px;mar
    stays on the bar's centre line (measured +3 px at 390, 430, 1280 and 1440). */
 body #player.on .ptrans{display:flex;align-items:center;justify-content:center;gap:0;margin:0 -6px 0 0;
   transform:none;pointer-events:auto}
+
+body #player.on.native-volume-hidden .ptrans{margin-right:0}
 
 body #player.on .ptrans .iconbtn{width:30px;height:30px;min-width:30px;min-height:30px;margin:0;
   padding:0;border-radius:50%;background:transparent;color:var(--text);opacity:.62}
@@ -1158,7 +1138,7 @@ body #player.on.has-art{background:linear-gradient(180deg,rgba(16,16,20,.72),rgb
 
 @media (min-width:761px){
   body #player,body #player.on{
-    left:50%;right:auto;transform:translateX(-50%);
+    left:50%;right:auto;transform:translateX(-50%) scaleY(.9);transform-origin:bottom center;
     bottom:calc(16px + var(--nav-h,0px) + var(--safe-b,0px));
     width:min(1072px,calc(100vw - 48px));max-width:none;
     --cbar-r:16px;border:1px solid var(--line);border-radius:16px}

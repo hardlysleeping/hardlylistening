@@ -18,6 +18,7 @@
  * owns the browser's rule, where a page is always running when a track ends.
  */
 
+import { equalizerSettings, type EqualizerSettings } from "./equalizer";
 import type { Lyrics, MusicServer, Song } from "../subsonic";
 import { WebAudioEngine, type AudioEngine, type EngineEvents } from "./engine";
 
@@ -94,9 +95,12 @@ export class PlayerStore {
   shuffle = $state(false);
   repeat = $state<RepeatMode>("off");
   liked = $state(false);
+  equalizer = $state<EqualizerSettings>(equalizerSettings(null));
   volume = $state(0.85);
   muted = $state(false);
   cover = $state<string | null>(null);
+  waveSource = $state<string | null>(null);
+  envelope = $state<Float32Array | null>(null);
   /** The current song's lyrics, once the server has answered. `null` means none, as usual. */
   lyrics = $state<Lyrics | null>(null);
   /** Whether the overlay is showing. It lives here because both surfaces can open it. */
@@ -106,8 +110,10 @@ export class PlayerStore {
   #engine: AudioEngine;
   #events: EngineEvents;
   #server: MusicServer | null = null;
+  #likeHandler: ((songId: string) => Promise<boolean>) | null = null;
   /** A kept copy's address, when this device holds the song. Asked before the server. */
   #local: ((id: string) => Promise<string | null>) | null = null;
+  #coverSource: ((id: string | undefined) => Promise<string | null>) | null = null;
   /** The address of the server the queue came from; the saved copy is filed under it. */
   #origin = "";
   /** Whether the playing song's bytes were ever asked for. A restored queue has none yet. */
@@ -154,6 +160,8 @@ export class PlayerStore {
     const stored = Number(localStorage.getItem(VOLUME_KEY) ?? "0.85");
     this.volume = Number.isFinite(stored) ? Math.max(0, Math.min(1, stored)) : 0.85;
     this.#engine.setVolume(this.volume);
+    try { this.equalizer = equalizerSettings(JSON.parse(localStorage.getItem("hl.player.eq") || "null")); } catch { /* defaults */ }
+    // Restore the settings now; open the output graph only from a user gesture.
 
     /* The modes come back as state only. The order that plays is the order that was saved, so a
        restored queue is not shuffled a second time on the way in. */
@@ -204,6 +212,15 @@ export class PlayerStore {
     }
   }
 
+  /** Native phones route output through the OS volume controls. Ignore an old app-level
+   * volume/mute value so an upgrade cannot leave the hidden WebView output permanently silent. */
+  useSystemVolume(): void {
+    this.volume = 1;
+    this.muted = false;
+    this.#engine.setVolume(1);
+    this.#engine.setMuted(false);
+  }
+
   attach(server: MusicServer, origin = ""): void {
     this.#server = server;
     this.#origin = origin;
@@ -215,6 +232,10 @@ export class PlayerStore {
    * server: a song held on this device is the one case where a bad connection cannot stop the
    * music. Returns `null` for a song that is not held, and the player falls back to the stream.
    */
+  useCoverSource(resolver: ((id: string | undefined) => Promise<string | null>) | null): void {
+    this.#coverSource = resolver;
+  }
+
   useLocalSource(resolver: ((id: string) => Promise<string | null>) | null): void {
     this.#local = resolver;
   }
@@ -519,6 +540,7 @@ export class PlayerStore {
     }
     if (this.repeat === "one") {
       this.#engine.seekFraction(0);
+      this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
       return;
     }
@@ -528,6 +550,12 @@ export class PlayerStore {
   seekTo(fraction: number): void {
     this.#engine.seekFraction(fraction);
     this.position = fraction * this.duration;
+  }
+
+  setEqualizer(settings: EqualizerSettings): void {
+    this.equalizer = equalizerSettings(settings);
+    this.#engine.setEqualizer?.(this.equalizer);
+    try { localStorage.setItem("hl.player.eq", JSON.stringify(this.equalizer)); } catch { /* session only */ }
   }
 
   setVolume(volume: number): void {
@@ -597,16 +625,34 @@ export class PlayerStore {
 
   async toggleLike(): Promise<void> {
     const song = this.track;
-    if (!song || !this.#server) return;
+    if (!song) return;
+    const isStillCurrent = () => this.track?.id === song.id;
     const nextLiked = !this.liked;
     this.liked = nextLiked;
+    if (this.#likeHandler) {
+      const result = await this.#likeHandler(song.id);
+      if (isStillCurrent()) this.liked = result;
+      return;
+    }
+    if (!this.#server) {
+      if (isStillCurrent()) this.liked = !nextLiked;
+      return;
+    }
     try {
       if (nextLiked) await this.#server.star(song.id);
       else await this.#server.unstar(song.id);
     } catch (error) {
-      this.liked = !nextLiked;
+      if (isStillCurrent()) this.liked = !nextLiked;
       this.error = error instanceof Error ? error.message : "That favourite did not save";
     }
+  }
+
+  /** Let the app shell route player likes through the same library state as song rows. */
+  useLikeHandler(handler: (songId: string) => Promise<boolean>): () => void {
+    this.#likeHandler = handler;
+    return () => {
+      if (this.#likeHandler === handler) this.#likeHandler = null;
+    };
   }
 
   /* ---- what a song looks like, and what starts it ------------------------------------------ */
@@ -620,6 +666,8 @@ export class PlayerStore {
   #present(song: Song): void {
     this.error = null;
     this.track = song;
+    this.waveSource = null;
+    this.envelope = null;
     this.position = 0;
     this.duration = song.duration ?? 0;
     this.liked = Boolean(song.starred);
@@ -637,8 +685,7 @@ export class PlayerStore {
     const server = this.#server;
     if (!server) return;
 
-    void server
-      .cover(song.coverArt, 300)
+    void (this.#coverSource ? this.#coverSource(song.coverArt) : server.cover(song.coverArt, 300))
       .then((url) => {
         if (this.track?.id === song.id) this.cover = url;
       })
@@ -691,7 +738,9 @@ export class PlayerStore {
     if (warm && warm.id === song.id) {
       this.#loaded = true;
       this.#warm = null;
+      this.waveSource = warm.url;
       this.#engine.setSource(warm.url);
+      this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
       this.#preloadNext();
       return;
@@ -706,15 +755,19 @@ export class PlayerStore {
       if (this.track?.id !== song.id) return;
       if (local) {
         this.#loaded = true;
-        this.#engine.setSource(local);
-        this.#engine.play();
+        this.waveSource = local;
+      this.#engine.setSource(local);
+        this.#engine.setEqualizer?.(this.equalizer);
+      this.#engine.play();
         this.#preloadNext();
         return;
       }
       const source = await server.source(song.id);
       if (this.track?.id !== song.id) return;
       this.#loaded = true;
+      this.waveSource = source.url;
       this.#engine.setSource(source.url);
+      this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
       this.#preloadNext();
     } catch (error) {

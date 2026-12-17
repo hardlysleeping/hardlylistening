@@ -1422,3 +1422,59 @@ body #player.on .plsave .ghost.lsave.armed{
   align-self:flex-end;
   margin:-14px 0 0 0
 }
+
+/* Playlist names remain an open action beside the independent offline download control. */
+.songrow .playlist-open{
+  min-width:0;min-height:44px;border:0;padding:0;background:none;color:inherit;
+  font:inherit;text-align:left;white-space:normal
+}
+
+.songtable .playlist-actions{
+  grid-area:more;display:flex;align-items:center;justify-content:flex-end
+}
+.songtable .playlist-actions > button{
+  min-width:44px;min-height:44px;display:grid;place-items:center
+}
+
+/* A playlist is a two-line item, not a title row plus a second grid row. Keeping the
+   subtitle inside its open button makes the row's measured height own all of its content. */
+.songtable .playlistrow{
+  grid-template-columns:44px minmax(0,1fr) auto;
+  grid-template-areas:"art st more";
+  grid-template-rows:minmax(0,1fr);
+  gap:8px 10px;
+  height:auto;
+  min-height:72px;
+}
+.songtable .playlistrow .thumb{grid-area:art}
+.songtable .playlistrow .playlist-open{
+  grid-area:st;
+  min-height:56px;
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:4px;
+  overflow:hidden;
+}
+.songtable .playlistrow .playlist-open b{
+  display:block;
+  width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:14px;
+  line-height:1.2;
+}
+.songtable .playlistrow .playlist-open small{
+  display:block;
+  color:var(--dim);
+  font-size:12px;
+  line-height:1.2;
+}
+.songtable .playlistrow .playlist-cover{
+  display:grid;
+  place-items:center;
+  background:var(--panel2);
+  color:var(--dim);
+}

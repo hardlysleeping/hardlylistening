@@ -19,10 +19,6 @@
 @variant dark (&:where(.dark, .dark *));
 
 :root {
-	/* No tab bar. The host sheet reserves `--nav-h` for its 48 px bottom tabs, and `#player`
-	   sits at `bottom: calc(var(--nav-h) + var(--safe-b))`, so inheriting the host's 48 px put
-	   the bar 48 px off the page edge with nothing under it. The home-indicator inset is real
-	   and stays. */
 	--nav-h: 0px;
 
 	--base-hue: 265;
@@ -210,6 +206,24 @@
   transform: scale(1.08);
 }
 
+/* A very slow transform-only drift gives the blurred cover some life without a WebGL shader,
+   animated filters, or per-frame JavaScript. The browser can composite these two existing layers.
+   Settings can freeze them; reduced-motion and low-power users get the still frame as well. */
+@keyframes page-art-drift-a {
+  0%, 100% { transform: translate3d(-1.2%, -0.6%, 0) scale(1.08); }
+  50% { transform: translate3d(1.2%, 0.8%, 0) scale(1.1); }
+}
+
+@keyframes page-art-drift-b {
+  0%, 100% { transform: translate3d(1%, 0.8%, 0) scale(1.1); }
+  50% { transform: translate3d(-1%, -0.8%, 0) scale(1.12); }
+}
+
+:root[data-bgart="on"][data-artmotion="on"] body::before {
+  animation: page-art-drift-a 42s ease-in-out infinite;
+  will-change: transform;
+}
+
 /* The blooms are the second pass: the same art, much brighter, screened in at two corners. */
 :root[data-bgart="on"] body::after {
   filter: blur(78px) saturate(1.35) brightness(1.05);
@@ -222,6 +236,11 @@
     radial-gradient(52% 44% at 94% 92%, #000 0, transparent 74%);
 }
 
+:root[data-bgart="on"][data-artmotion="on"] body::after {
+  animation: page-art-drift-b 56s ease-in-out infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   :root[data-bgart="on"] body::before {
     filter: blur(30px) saturate(1.05) brightness(0.34);
@@ -231,3 +250,13 @@
     display: none;
   }
 }
+
+@media (prefers-reduced-motion: reduce), (update: slow), (prefers-reduced-data: reduce) {
+  :root[data-bgart="on"] body::before,
+  :root[data-bgart="on"] body::after {
+    animation: none !important;
+    will-change: auto;
+  }
+}
+
+@media (max-width:760px),(display-mode:standalone) and (pointer:coarse){:root{--nav-h:48px}}

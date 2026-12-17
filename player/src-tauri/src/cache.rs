@@ -101,8 +101,7 @@ pub fn art_name(cover_art: &str, size: u32) -> String {
 
 /// The loopback address for a name this process already holds.
 fn loopback(app: &AppHandle, name: &str) -> Option<String> {
-    let port = keep::listen(app)?;
-    Some(format!("http://127.0.0.1:{port}/art/{name}"))
+    keep::local_url(app, &format!("art/{name}"))
 }
 
 /* ---- the snapshot ------------------------------------------------------------------ */

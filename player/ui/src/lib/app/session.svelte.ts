@@ -133,7 +133,7 @@ export class Session {
    */
   restoring = $state(false);
 
-  #client: SubsonicClient | null = null;
+  #client = $state<SubsonicClient | null>(null);
   #vault: Vault;
   #player: PlayerStore;
   #invoke: InvokeLike | null;

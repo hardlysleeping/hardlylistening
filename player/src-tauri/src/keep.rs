@@ -9,8 +9,8 @@
 //! * **The folder is ours.** Files live under the app's own data directory, one per song,
 //!   named by a sanitised id, and the index that describes them is a JSON file beside them.
 //! * **Playback is a loopback URL.** The WebView's `<audio>` needs a URL, not bytes, so a
-//!   listener on `127.0.0.1` serves the file with `Range`, which is what seeking needs. No
-//!   CSP change, no new plugin, no file-path exposure to the page.
+//!   listener on `127.0.0.1` serves the file with `Range`, which is what seeking needs. Every
+//!   URL carries a random per-process capability; no file path is exposed to the page.
 //!
 //! The half that can be tested on a machine without WebKit is here: the index, the naming
 //! rules, the byte arithmetic and a real socket. The Tauri commands below it are glue.
@@ -40,6 +40,8 @@ pub struct Kept {
     pub artist: String,
     #[serde(default)]
     pub album: String,
+    #[serde(default, rename = "coverArt", alias = "cover_art")]
+    pub cover_art: String,
     pub suffix: String,
     pub bytes: u64,
     #[serde(default)]
@@ -261,9 +263,9 @@ pub fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<(String, Stri
 }
 
 /// Answer one request from one connection, then close it. The page's `<audio>` sends a `GET`
-/// with an optional `Range`; an `<img>` asks for `/art/<name>` and gets the whole file. Anything
-/// else is a bad request rather than a guess.
-pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result<()> {
+/// with an optional `Range`; an `<img>` asks for `<capability>/art/<name>`. Anything else is
+/// refused rather than guessed.
+pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) -> std::io::Result<()> {
     let Some((request, headers)) = read_request(stream) else {
         return reply(stream, 400, "Bad Request", &[], b"", None);
     };
@@ -273,12 +275,18 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result
     if method != "GET" && method != "HEAD" {
         return reply(stream, 405, "Method Not Allowed", &[], b"", None);
     }
-    // `/42?x` is the same song as `/42`; a query is not part of the name.
-    let id = target
-        .trim_start_matches('/')
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("");
+    // The capability is a random per-process path segment. The wildcard CORS header below is
+    // safe only after the caller has presented it; song ids and artwork names alone are public.
+    let route = target.split(['?', '#']).next().unwrap_or("");
+    let Some(path) = route.strip_prefix('/') else {
+        return reply(stream, 403, "Forbidden", &[], b"", None);
+    };
+    let Some((presented, id)) = path.split_once('/') else {
+        return reply(stream, 403, "Forbidden", &[], b"", None);
+    };
+    if !constant_time_eq(presented.as_bytes(), capability.as_bytes()) {
+        return reply(stream, 403, "Forbidden", &[], b"", None);
+    }
 
     if let Some(name) = id.strip_prefix("art/") {
         // A name is one file this process wrote, never a path from the page.
@@ -310,7 +318,10 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result
         .iter()
         .find(|(name, _)| name == "range")
         .map(|(_, value)| value.as_str());
-    let content_type = format!("audio/{}", suffix_from("", &row.suffix));
+    // Use registered media types here. `audio/mp3` and `audio/m4a` are common-looking
+    // aliases, but WebKit on iOS rejects them for local playback; MP3 is audio/mpeg and
+    // M4A/AAC-in-MP4 is audio/mp4.
+    let content_type = audio_content_type(&row.suffix);
     let mut file = std::fs::File::open(&file)?;
     match parse_range(range, size) {
         Wanted::Impossible => reply(
@@ -372,6 +383,30 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path) -> std::io::Result
     }
 }
 
+/// Registered media type for a kept file. Keep `suffix_from` focused on filenames: a filename
+/// extension and an HTTP media type are related, but they are not interchangeable strings.
+fn audio_content_type(suffix: &str) -> String {
+    match suffix.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "mp3" => "audio/mpeg".into(),
+        "m4a" => "audio/mp4".into(),
+        "aac" => "audio/aac".into(),
+        "flac" => "audio/flac".into(),
+        "ogg" => "audio/ogg".into(),
+        "opus" => "audio/opus".into(),
+        "wav" => "audio/wav".into(),
+        "webm" => "audio/webm".into(),
+        _ => "application/octet-stream".into(),
+    }
+}
+
+/// Compare the fixed-size loopback capability without leaking the first differing byte.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().zip(right).fold(0u8, |diff, (a, b)| diff | (*a ^ *b)) == 0
+}
+
 /// What an artwork file is, from its first bytes. The folder stores bytes, not a media type,
 /// and guessing from the extension would be guessing about a name this module made up.
 fn sniff_image(bytes: &[u8]) -> &'static str {
@@ -413,7 +448,7 @@ fn reply(
             }
         }
     }
-    head.push_str("Connection: close\r\n\r\n");
+    head.push_str("Access-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
     stream.write_all(head.as_bytes())?;
     if !body.is_empty() {
         stream.write_all(body)?;
@@ -463,6 +498,8 @@ pub struct KeepSong {
     pub artist: String,
     #[serde(default)]
     pub album: String,
+    #[serde(default)]
+    pub cover_art: String,
     #[serde(default)]
     pub suffix: String,
 }
@@ -593,6 +630,7 @@ async fn fetch_into(
         title: song.title.clone(),
         artist: song.artist.clone(),
         album: song.album.clone(),
+        cover_art: song.cover_art.clone(),
         suffix,
         bytes: written,
         kept_at: now(),
@@ -659,21 +697,27 @@ pub fn keep_clear(app: AppHandle) -> Result<(), Failure> {
 pub fn keep_source(app: AppHandle, song_id: String) -> Option<String> {
     let dir = dir_for(&app).ok()?;
     let index = Index::load(&dir);
-    let row = index.get(&song_id)?;
+    let row = index.get(&song_id).filter(|row| safe_id(&row.id))?;
     if !dir.join(file_name(&row.id, &row.suffix)).exists() {
         return None;
     }
-    let port = listen(&app)?;
-    Some(format!("http://127.0.0.1:{port}/{}", row.id))
+    local_url(&app, &row.id)
+}
+
+/// A loopback resource URL carrying this process's unguessable access capability.
+pub fn local_url(app: &AppHandle, resource: &str) -> Option<String> {
+    let port = listen(app)?;
+    let state = app.try_state::<Listener>()?;
+    Some(format!("http://127.0.0.1:{port}/{}/{resource}", state.capability))
 }
 
 /// Start the loopback listener once, and remember its port.
 ///
-/// One listener, two folders: a kept song is `/42`, cached artwork is `/art/<name>`. Both are
-/// the page's own machine and both answer without a credential.
+/// One listener, two folders: kept songs and cached artwork both require the listener's random
+/// per-process capability, which is returned only to this app's WebView.
 pub fn listen(app: &AppHandle) -> Option<u16> {
     let state = app.try_state::<Listener>()?;
-    let mut port = state.0.lock().ok()?;
+    let mut port = state.port.lock().ok()?;
     if let Some(port) = *port {
         return Some(port);
     }
@@ -684,13 +728,15 @@ pub fn listen(app: &AppHandle) -> Option<u16> {
     std::fs::create_dir_all(&art).ok();
     let listener = TcpListener::bind("127.0.0.1:0").ok()?;
     let bound = listener.local_addr().ok()?.port();
+    let capability = state.capability.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let kept = kept.clone();
             let art = art.clone();
+            let capability = capability.clone();
             std::thread::spawn(move || {
-                let _ = answer(&mut stream, &kept, &art);
+                let _ = answer(&mut stream, &kept, &art, &capability);
             });
         }
     });
@@ -699,11 +745,26 @@ pub fn listen(app: &AppHandle) -> Option<u16> {
 }
 
 /// The listener's port, once one exists.
-pub struct Listener(Mutex<Option<u16>>);
+pub struct Listener {
+    port: Mutex<Option<u16>>,
+    capability: String,
+}
 
 impl Listener {
     pub fn new() -> Listener {
-        Listener(Mutex::new(None))
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes)
+            .expect("the OS must provide randomness for the loopback capability");
+        let digits = b"0123456789abcdef";
+        let mut capability = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            capability.push(digits[(byte >> 4) as usize] as char);
+            capability.push(digits[(byte & 0x0f) as usize] as char);
+        }
+        Listener {
+            port: Mutex::new(None),
+            capability,
+        }
     }
 }
 
@@ -714,6 +775,8 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpListener;
+
+    const TEST_CAPABILITY: &str = "test-capability";
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("hl-keep-test-{name}-{}", std::process::id()));
@@ -728,6 +791,7 @@ mod tests {
             title: "A song".into(),
             artist: "Someone".into(),
             album: "Somewhere".into(),
+            cover_art: "cover-42".into(),
             suffix: "mp3".into(),
             bytes: 10,
             kept_at: 7,
@@ -796,6 +860,16 @@ mod tests {
     }
 
     #[test]
+    fn kept_audio_uses_registered_media_types_for_webkit() {
+        assert_eq!(audio_content_type("mp3"), "audio/mpeg");
+        assert_eq!(audio_content_type("M4A"), "audio/mp4");
+        assert_eq!(audio_content_type("aac"), "audio/aac");
+        assert_eq!(audio_content_type("flac"), "audio/flac");
+        assert_eq!(audio_content_type("opus"), "audio/opus");
+        assert_eq!(audio_content_type("bin"), "application/octet-stream");
+    }
+
+    #[test]
     fn a_range_is_answered_for_the_part_it_names() {
         assert_eq!(parse_range(None, 1000), Wanted::Whole);
         assert_eq!(parse_range(Some("bytes=0-99"), 1000), Wanted::Part { start: 0, end: 99 });
@@ -819,7 +893,7 @@ mod tests {
 
     #[test]
     fn cached_artwork_is_served_beside_the_kept_songs() {
-        // The page's `<img>` asks the same listener the `<audio>` does: `/art/<name>` is a
+        // The page's `<img>` asks the same listener the `<audio>` does: `<cap>/art/<name>` is a
         // different folder, not a different server, and it answers with the bytes' own type.
         let dir = temp_dir("art-served");
         let art = dir.join("art");
@@ -829,18 +903,27 @@ mod tests {
 
         let answer = serve_one(
             dir.clone(),
-            "GET /art/al-1-9-300.img HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            "GET /test-capability/art/al-1-9-300.img HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
         );
         assert!(answer.starts_with("HTTP/1.1 200 OK"), "got: {answer}");
         assert!(answer.contains("Content-Type: image/png"), "got: {answer}");
+        assert!(answer.contains("Access-Control-Allow-Origin: *"), "WebView waveform fetch needs CORS: {answer}");
         assert!(answer.contains(&format!("Content-Length: {}", bytes.len())), "got: {answer}");
 
         // A name is never a path: a traversal attempt is a bad request, not a file.
         let refused = serve_one(
             dir.clone(),
-            "GET /art/../index.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            "GET /test-capability/art/../index.json HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
         );
         assert!(refused.starts_with("HTTP/1.1 400"), "got: {refused}");
+    }
+
+    #[test]
+    fn loopback_files_require_the_process_capability() {
+        let (dir, _) = kept_file("capability", b"private audio");
+        let refused = serve_one(dir, "GET /wrong-capability/42 HTTP/1.1\r\n\r\n");
+        assert!(refused.starts_with("HTTP/1.1 403 Forbidden"), "got: {refused}");
+        assert!(!refused.ends_with("private audio"), "got: {refused}");
     }
 
     #[test]
@@ -857,7 +940,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&art);
         let handle = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("a connection");
-            let _ = answer(&mut stream, &dir, &art);
+            let _ = answer(&mut stream, &dir, &art, TEST_CAPABILITY);
         });
         let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connected");
         client.write_all(request.as_bytes()).expect("sent");
@@ -882,7 +965,7 @@ mod tests {
     #[test]
     fn a_whole_file_answers_200_with_its_bytes() {
         let (dir, _) = kept_file("whole", b"0123456789");
-        let raw = serve_one(dir, "GET /42 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/42 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 200 OK\r\n"), "{raw}");
         assert!(raw.contains("Accept-Ranges: bytes"), "{raw}");
         assert!(raw.contains("Content-Length: 10"), "{raw}");
@@ -892,7 +975,7 @@ mod tests {
     #[test]
     fn a_range_answers_206_with_the_part_and_its_total() {
         let (dir, _) = kept_file("part", b"0123456789");
-        let raw = serve_one(dir, "GET /42 HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/42 HTTP/1.1\r\nRange: bytes=2-4\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 206 Partial Content\r\n"), "{raw}");
         assert!(raw.contains("Content-Range: bytes 2-4/10"), "{raw}");
         assert!(raw.contains("Content-Length: 3"), "{raw}");
@@ -902,7 +985,7 @@ mod tests {
     #[test]
     fn a_range_past_the_end_answers_416_with_the_real_length() {
         let (dir, _) = kept_file("past", b"0123456789");
-        let raw = serve_one(dir, "GET /42 HTTP/1.1\r\nRange: bytes=99-\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/42 HTTP/1.1\r\nRange: bytes=99-\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 416 Range Not Satisfiable\r\n"), "{raw}");
         assert!(raw.contains("Content-Range: bytes */10"), "{raw}");
     }
@@ -910,7 +993,7 @@ mod tests {
     #[test]
     fn a_song_that_is_not_kept_answers_404() {
         let (dir, _) = kept_file("missing", b"0123456789");
-        let raw = serve_one(dir, "GET /nope HTTP/1.1\r\n\r\n");
+        let raw = serve_one(dir, "GET /test-capability/nope HTTP/1.1\r\n\r\n");
         assert!(raw.starts_with("HTTP/1.1 404 Not Found\r\n"), "{raw}");
     }
 }

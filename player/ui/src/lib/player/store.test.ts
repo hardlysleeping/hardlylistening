@@ -82,6 +82,53 @@ describe("a track that will not play", () => {
   });
 });
 
+describe("system controlled phone volume", () => {
+  it("overrides an old zero app volume without replacing the saved preference", () => {
+    const writes: Array<[string, string]> = [];
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: (key: string) => key === "hl.player.volume" ? "0" : null,
+      setItem: (key: string, value: string) => writes.push([key, value]),
+    };
+    const engine = stubEngine();
+    const player = new PlayerStore(engine);
+
+    expect(player.volume).toBe(0);
+    player.useSystemVolume();
+
+    expect(player.volume).toBe(1);
+    expect(player.muted).toBe(false);
+    expect(engine.setVolume).toHaveBeenLastCalledWith(1);
+    expect(engine.setMuted).toHaveBeenLastCalledWith(false);
+    expect(writes).toEqual([]);
+  });
+});
+
+describe("player Like requests", () => {
+  it("does not apply a slow Like result to the next track", async () => {
+    const { player } = store(okServer());
+    const songA = { id: "song-a", title: "A", duration: 100 };
+    const songB = { id: "song-b", title: "B", duration: 100 };
+    let finishLike!: (liked: boolean) => void;
+    player.useLikeHandler(() => new Promise<boolean>((resolve) => {
+      finishLike = resolve;
+    }));
+
+    await player.playQueue([songA, songB], 0);
+    const pendingLike = player.toggleLike();
+    expect(player.liked).toBe(true); // optimistic update for A
+
+    await player.playQueue([songA, songB], 1);
+    expect(player.track?.id).toBe(songB.id);
+    expect(player.liked).toBe(false);
+
+    finishLike(true);
+    await pendingLike;
+
+    expect(player.track?.id).toBe(songB.id);
+    expect(player.liked).toBe(false);
+  });
+});
+
 describe("cueing without a wait", () => {
   const [a, b, c] = ["a", "b", "c"].map((id) => ({ id, title: id.toUpperCase(), duration: 100 }));
 

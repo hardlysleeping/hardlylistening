@@ -206,3 +206,5 @@ body.fullplayer .tabs{display:none!important}
 @media (min-width: 761px){
   #player .pvol,#player .pvol-inline{display:none}
 }
+
+@media (min-width:761px) and (hover:hover){.player-mobile-nav{display:none}}

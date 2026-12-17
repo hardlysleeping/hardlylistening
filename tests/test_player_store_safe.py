@@ -18,7 +18,7 @@ Four claims, and the way each is derived rather than remembered:
     and the activity feed (`sdk/capabilities.py`, `sdk/social.py`), both public reads, both
     derived at test time. Everything else — every Repository route `api/v1.py` registers, every
     social write, every acquisition endpoint in `web/js/repo-discovery.js` — stays forbidden.
-  * **No offline or download machinery survives.** The ten `offline_*` commands, `downloadUrl`,
+  * **No retired offline or acquisition machinery survives.** The ten `offline_*` commands, `downloadUrl`,
     the `/download` route, and the old shell modules are named in a list and searched for in the
     build, in `player/ui/src` and in `player/src-tauri/src`; the module files themselves must not
     exist. The bare word "downloaded" is not on the list: it is prose on the connect screen and
@@ -196,7 +196,9 @@ def audit(root, allowed=()):
                 problems.append(f'{rel} carries offline/download machinery: {token}')
         if '/download' in text:
             problems.append(f'{rel} carries a download route')
-        lowered = text.lower()
+        # Offline copies of playable Subsonic songs are an explicit player capability.
+        # Exempt only these complete button labels; acquisition routes/commands remain banned.
+        lowered = re.sub(r'download (?:album|song) for offline', '', text.lower())
         for phrase in ACQUISITION_VOCABULARY:
             if phrase in lowered:
                 problems.append(f'{rel} carries acquisition vocabulary: "{phrase}"')

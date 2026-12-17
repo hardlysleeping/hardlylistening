@@ -5,6 +5,7 @@
    * tile's own gradient with initials when it does not — a cover that fails to load must read
    * as a release without artwork, not as a broken image.
    */
+  import { untrack } from "svelte";
   import type { Library } from "../lib/library/store.svelte";
 
   interface Props {
@@ -18,6 +19,9 @@
 
   let url = $state<string | null>(null);
   let failed = $state(false);
+  let visible = $state(false);
+  const imageUrl = $derived(library.covers[coverArt ?? ""] ?? url);
+  $effect(() => { void imageUrl; failed = false; });
 
   function hue(text: string): number {
     let h = 0;
@@ -38,15 +42,30 @@
 
   const gradient = $derived(`linear-gradient(140deg,hsl(${hue(label)} 42% 26%),hsl(${(hue(label) + 48) % 360} 38% 16%))`);
 
+  function observeCover(node: HTMLDivElement) {
+    if (!("IntersectionObserver" in window)) {
+      visible = true;
+      return {};
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        visible = true;
+        observer.disconnect();
+      }
+    }, { rootMargin: "300px" });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
+
   $effect(() => {
     let alive = true;
     failed = false;
-    if (!coverArt) {
+    if (!coverArt || !visible) {
       url = null;
       return;
     }
-    void library
-      .serverCover(coverArt, size)
+    const id = coverArt;
+    void untrack(() => library.rememberCover(id, size))
       .then((resolved) => {
         if (alive) url = resolved;
       })
@@ -63,11 +82,11 @@
      each carry the release name beside it. Without this, the initials that stand in for a missing
      cover are *visible text* inside whatever control wraps the card, so the card's accessible
      name had to spell out "AS" to satisfy 2.5.3 — naming a picture after its own fallback. -->
-<div class="acover" aria-hidden="true" style={url && !failed ? "" : `background:${gradient}`}>
-  {#if url && !failed}
+<div class="acover" use:observeCover aria-hidden="true" style={imageUrl && !failed ? "" : `background:${gradient}`}>
+  {#if imageUrl && !failed}
     <img
       class="cover"
-      src={url}
+      src={imageUrl}
       alt=""
       draggable="false"
       loading="lazy"

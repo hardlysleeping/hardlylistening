@@ -14,7 +14,6 @@
   interface Props {
     library: Library;
     album: Album;
-    art?: string;
     starred?: boolean;
     keptCount?: number;
     onopen: () => void;
@@ -24,7 +23,7 @@
     ondownload: () => void;
   }
 
-  let { library, album, art = "", starred = false, keptCount = 0, onopen, onplay, onqueue, onstar, ondownload }: Props = $props();
+  let { library, album, starred = false, keptCount = 0, onopen, onplay, onqueue, onstar, ondownload }: Props = $props();
 
   const count = $derived(album.songCount ?? album.song?.length ?? 0);
 
@@ -52,26 +51,22 @@
   }}
 >
   <div class="thumb">
-    {#if art}
-      <img class="acover" src={art} alt="" loading="lazy" draggable="false" />
-    {:else}
-      <Cover {library} coverArt={album.coverArt} label={album.name} />
-    {/if}
+    <Cover {library} coverArt={album.coverArt} label={album.name} />
     {#if keptCount > 0}
-      <span class="kept-badge cardmark" title={`${keptCount} kept on this device`}>{keptCount}</span>
+      <span class="kept-badge cardmark" title={`${keptCount} tracks available offline`}>{keptCount}</span>
     {/if}
     <button
       type="button"
       class="ghost lsave starchip {starred ? "on" : ""}"
-      title={starred ? "Starred" : "Star this album"}
-      aria-label={starred ? "Starred" : "Star this album"}
+      title={starred ? "Unlike album" : "Like album"}
+      aria-label={starred ? "Unlike album" : "Like album"}
       aria-pressed={starred}
       onclick={(event) => {
         event.stopPropagation();
         onstar();
       }}
     >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill={starred ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z"/></svg>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill={starred ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.7c0 5-8.8 11-8.8 11s-8.8-6-8.8-11a4.7 4.7 0 0 1 8.8-2.1 4.7 4.7 0 0 1 8.8 2.1Z"/></svg>
     </button>
     <button
       type="button"
@@ -89,8 +84,8 @@
     <button
       type="button"
       class="sdl"
-      title="Keep this album on the device"
-      aria-label="Keep this album on the device"
+      title="Download album for offline"
+      aria-label="Download album for offline"
       onclick={(event) => {
         event.stopPropagation();
         ondownload();

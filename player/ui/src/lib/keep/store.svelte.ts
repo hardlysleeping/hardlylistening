@@ -17,6 +17,7 @@ export interface KeptSong {
   title: string;
   artist: string;
   album: string;
+  coverArt?: string;
   suffix: string;
   bytes: number;
   keptAt: number;
@@ -42,26 +43,40 @@ export class KeepStore {
   error = $state<string | null>(null);
 
   #invoke: Invoke | null = null;
+  #attached = $state(false);
   #accountId = "";
   #subscribed = false;
+  #generation = 0;
+  #queue: Promise<void> = Promise.resolve();
+  #pending = new Map<string, Promise<boolean>>();
 
   /** Bind to a signed-in account. Only the transport's `invoke` and the account id are needed. */
   attach(invoke: Invoke, accountId: string): void {
+    if (this.#accountId !== accountId) {
+      this.#generation++;
+      this.#pending.clear();
+      this.rows = [];
+      this.progress = {};
+    }
     this.#invoke = invoke;
+    this.#attached = true;
     this.#accountId = accountId;
     this.#listen();
     void this.refresh();
   }
 
   detach(): void {
+    this.#generation++;
+    this.#pending.clear();
     this.#invoke = null;
+    this.#attached = false;
     this.#accountId = "";
     this.rows = [];
     this.progress = {};
   }
 
   get ready(): boolean {
-    return this.#invoke !== null;
+    return this.#attached;
   }
 
   get bytes(): number {
@@ -79,10 +94,11 @@ export class KeepStore {
 
   /** Re-read the folder's index. Cheap: one file, no network. */
   async refresh(): Promise<void> {
-    const invoke = this.#invoke;
+    const invoke = this.#invoke, generation = this.#generation;
     if (!invoke) return;
     try {
       const rows = await invoke("keep_list");
+      if (generation !== this.#generation) return;
       this.rows = Array.isArray(rows) ? (rows as KeptSong[]) : [];
       this.error = null;
     } catch (error) {
@@ -98,35 +114,44 @@ export class KeepStore {
    * The song's own fields travel with the request so the folder can be read without the
    * server: a phone in a tunnel has no catalogue, and a list of ids would be a list of numbers.
    */
-  async keep(song: Song): Promise<boolean> {
-    const invoke = this.#invoke;
-    if (!invoke) return false;
-    if (!song.id || this.has(song.id) || this.keeping(song.id)) return this.has(song.id);
+  keep(song: Song): Promise<boolean> {
+    const invoke = this.#invoke, accountId = this.#accountId, generation = this.#generation;
+    if (!invoke || !song.id) return Promise.resolve(false);
+    if (this.has(song.id)) return Promise.resolve(true);
+    const pending = this.#pending.get(song.id);
+    if (pending) return pending;
     this.progress = { ...this.progress, [song.id]: { received: 0, total: null } };
-    try {
-      await invoke("keep_add", {
-        accountId: this.#accountId,
-        song: {
-          id: song.id,
-          title: song.title ?? "",
-          artist: song.artist ?? "",
-          album: song.album ?? "",
-          suffix: song.suffix ?? "",
-        },
-      });
-      await this.refresh();
-      return this.has(song.id);
-    } catch (error) {
-      this.error = error instanceof Error ? error.message : "That song could not be kept";
-      return false;
-    } finally {
-      const { [song.id]: _gone, ...rest } = this.progress;
-      this.progress = rest;
-    }
+    // All single-song and collection downloads share one writer, including their
+    // index refresh. Two collections must not race each other's index.json writes.
+    const request = this.#queue.then(async () => {
+      if (generation !== this.#generation) return false;
+      try {
+        this.error = null;
+        await invoke("keep_add", { accountId, song: {
+          id: song.id, title: song.title ?? "", artist: song.artist ?? "",
+          album: song.album ?? "", coverArt: song.coverArt ?? "", suffix: song.suffix ?? "",
+        } });
+        if (generation !== this.#generation) return false;
+        await this.refresh();
+        return this.has(song.id);
+      } catch (error) {
+        if (generation === this.#generation)
+          this.error = error instanceof Error ? error.message : "That song could not be kept";
+        return false;
+      } finally {
+        if (this.#pending.get(song.id) === request) {
+          this.#pending.delete(song.id);
+          const { [song.id]: _gone, ...rest } = this.progress;
+          this.progress = rest;
+        }
+      }
+    });
+    this.#queue = request.then(() => {});
+    this.#pending.set(song.id, request);
+    return request;
   }
 
-  /** Keep everything in a list, one at a time: a queue of fetches is Rust's business, not the
-   * page's, and two at once on a bad connection is how neither finishes. */
+  /** Keep a collection in order; all collections and song taps share the same download queue. */
   async keepAll(songs: readonly Song[]): Promise<void> {
     for (const song of songs) {
       if (this.has(song.id)) continue;
@@ -135,14 +160,17 @@ export class KeepStore {
     }
   }
 
-  async forget(id: string): Promise<void> {
+  async forget(id: string): Promise<KeptSong | null> {
     const invoke = this.#invoke;
-    if (!invoke) return;
+    if (!invoke) return null;
+    const forgotten = this.rows.find((row) => row.id === id) ?? null;
     try {
       await invoke("keep_remove", { songId: id });
       this.rows = this.rows.filter((row) => row.id !== id);
+      return forgotten;
     } catch (error) {
       this.error = error instanceof Error ? error.message : "That song could not be removed";
+      return null;
     }
   }
 
