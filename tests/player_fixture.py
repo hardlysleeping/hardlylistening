@@ -20,6 +20,9 @@ try:
             print(json.dumps({'ids':[row['id'] for row in entries]}),flush=True)
         if command['action']=='add_playlist':
             pid=fixture.store.playlist('Fresh playlist','local','https://fixture.invalid/new')
+            with fixture.store.lock:
+                fixture.store.conn.execute('INSERT INTO member_playlists (playlist_id,member_id) VALUES(?,?)',(pid,fixture.identity['id']))
+                fixture.store.conn.commit()
             fixture.store.add_to_playlist(pid,fixture.ids[2],0)
             fixture.save('playlist',pid)
             print(json.dumps({'id':str(pid)}),flush=True)
