@@ -18,13 +18,18 @@ const server=http.createServer((req,res)=>{
     for(const engine of (process.env.HL_BROWSER || 'chromium,webkit').split(',')) {
       const browser=await engines[engine].launch();
       try {
-        for(const scenario of ['loading','offline','empty']) {
+        for(const scenario of ['loading','offline','empty','scopes']) {
           const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
           page.setDefaultTimeout(6000);
           const errors=[]; page.on('pageerror',e=>errors.push(e.message));
           await page.addInitScript(({scenario})=>{
-            const songs=[1,2,3].map(id=>({id:String(id),title:`Song ${id}`,artist:'Artist'}));
+            const songs=[1,2,3].map(id=>({id:`s${id}`,title:`Song ${id}`,artist:'Artist',album:'Album'}));
             const kept=songs.map(s=>({...s,album:'Album',suffix:'mp3',bytes:100,keptAt:1}));
+            const keptOnly=[1,2].map(id=>({id:`k${id}`,title:`Kept ${id}`,artist:'Artist',album:'Album',suffix:'mp3',bytes:100,keptAt:1}));
+            const liked=[1,2].map(id=>({id:`l${id}`,title:`Liked ${id}`,artist:'Artist',album:'Album'}));
+            const searched=[1,2].map(id=>({id:`q${id}`,title:`Query ${id}`,artist:'Artist',album:'Album'}));
+            const artistSongs=[1,2].map(id=>({id:`ar-s${id}`,title:`Artist song ${id}`,artist:'Artist One',album:'Album One'}));
+            const artist={id:'ar1',name:'Artist One',albumCount:1,album:[{id:'al1',name:'Album One',artist:'Artist One',song:artistSongs}]};
             window.__calls=[];window.__plays=[];window.__random=0;
             let released=false,resolveSongs;
             const gate=new Promise(r=>resolveSongs=r);
@@ -39,7 +44,7 @@ const server=http.createServer((req,res)=>{
               window.__calls.push({command,args});
               if(command==='accounts_mode')return 'file';
               if(command==='native_audio_available')return false;
-              if(command==='keep_list')return scenario==='offline'?kept:[];
+              if(command==='keep_list')return scenario==='scopes'?keptOnly:scenario==='offline'?kept:[];
               if(command==='keep_source')return `${location.origin}/kept/${args.songId}.wav`;
               if(command==='cache_get')return JSON.stringify({version:1,savedAt:1,listType:'alphabeticalByName',albums:[],artists:[],playlists:[],songs:scenario==='offline'?[{id:'remote-only',title:'Not kept'}]:[],starred:{songs:[],artists:[],albums:[]},starredIds:[]});
               if(command==='subsonic_source')return {url:`${location.origin}/remote/${args.songId}.wav`};
@@ -47,9 +52,11 @@ const server=http.createServer((req,res)=>{
                 if(scenario==='offline')throw new Error('The server is unreachable');
                 const endpoint=args.endpoint;
                 if(endpoint==='getAlbumList2')return ok({albumList2:{album:[]}});
-                if(endpoint==='getArtists')return ok({artists:{index:[]}});
+                if(endpoint==='getArtists')return ok({artists:{index:scenario==='scopes'?[{name:'A',artist:[{id:artist.id,name:artist.name,albumCount:1}]}]:[]}});
+                if(endpoint==='getArtist')return ok({artist});
                 if(endpoint==='getPlaylists')return ok({playlists:{playlist:[]}});
-                if(endpoint==='getStarred2')return ok({starred2:{song:[],album:[],artist:[]}});
+                if(endpoint==='getStarred2')return ok({starred2:{song:scenario==='scopes'?liked:[],album:[],artist:[]}});
+                if(endpoint==='search3')return ok({searchResult3:{song:searched,album:[],artist:[]}});
                 if(endpoint==='getRandomSongs'){
                   window.__random++;
                   if(scenario==='loading'&&!released)await gate;
@@ -76,6 +83,60 @@ const server=http.createServer((req,res)=>{
               await page.waitForFunction(()=>window.__plays.length>0);
               const sources=await page.evaluate(()=>window.__plays);
               assert(sources.every(url=>url.includes('/kept/')),'offline shuffle must play kept audio, not remote-only cached rows');
+            } else if(scenario==='scopes'){
+              const nav=page.getByRole('navigation',{name:'Main navigation'});
+              for(const name of ['Library','Queue','Downloads','Settings'])
+                assert.equal(await nav.getByRole('button',{name,exact:true}).count(),1,`bottom navigation offers ${name}`);
+              for(const old of ['Albums','Songs','Artists','Playlists','Liked'])
+                assert.equal(await nav.getByRole('button',{name:old,exact:true}).count(),0,`bottom navigation does not duplicate ${old}`);
+              const resetPlays=async()=>page.evaluate(()=>{window.__plays.length=0;});
+              const assertScoped=async(pattern,count,label)=>{
+                await page.waitForFunction(n=>window.__plays.length>0,n=0);
+                const src=await page.evaluate(()=>window.__plays[0]);
+                assert(pattern.test(src),`${label} shuffle must play its own scope (got ${src})`);
+                const toast=await page.locator('#toast').textContent();
+                assert(toast.includes(`Shuffling ${count} song`),`${label} shuffle reports its own scope (${toast})`);
+              };
+              await nav.getByRole('button',{name:'Downloads',exact:true}).tap();
+              await page.locator('#liblist .songrow').first().waitFor();
+              await resetPlays();
+              await page.locator('#btn-shuffle-mobile').tap();
+              await assertScoped(/\/kept\/k[12]\.wav$/,'2','Downloads');
+              await page.locator('#appnav-queue').tap();
+              await page.locator('#playback-panel.open').waitFor();
+              await page.locator('#appnav-queue').tap();
+              await page.locator('#playback-panel').waitFor({state:'hidden'});
+              await page.locator('#libviews [data-view="favorites"]').tap();
+              await page.locator('#liblist .songrow').first().waitFor();
+              await resetPlays();
+              await page.locator('#btn-shuffle-mobile').tap();
+              await assertScoped(/\/remote\/l[12]\.wav$/,'2','Liked');
+              await page.locator('#libviews [data-view="songs"]').tap();
+              await page.locator('#liblist .songrow').first().waitFor();
+              await resetPlays();
+              await page.locator('#btn-shuffle-mobile').tap();
+              await assertScoped(/\/remote\/s[123]\.wav$/,'3','Songs');
+              await page.locator('#libviews [data-view="playlists"]').tap();
+              await page.locator('#btn-search').tap();
+              await page.locator('.libsearch').fill('query');
+              await page.locator('.libsearch').press('Enter');
+              await page.locator('#liblist .songrow').first().waitFor();
+              await resetPlays();
+              await page.locator('#btn-shuffle-mobile').tap();
+              await assertScoped(/\/remote\/q[12]\.wav$/,'2','search results');
+              await page.locator('#btn-search').tap();
+              await page.locator('#libviews [data-view="artists"]').tap();
+              await page.getByRole('button',{name:/Artist One/}).tap();
+              await page.getByRole('heading',{name:'Artist One',exact:true}).waitFor();
+              await page.setViewportSize({width:1280,height:900});
+              assert.equal(await page.locator('#btn-shuffle').getAttribute('aria-label'),'Shuffle Artist One','artist shuffle title names the open artist');
+              await resetPlays();
+              await page.locator('#btn-shuffle').tap();
+              await assertScoped(/\/remote\/ar-s[12]\.wav$/,'2','artist');
+              await page.setViewportSize({width:390,height:844});
+              await nav.getByRole('button',{name:'Library',exact:true}).tap();
+              await page.waitForFunction(()=>document.querySelector('#libtitle')?.textContent==='Albums');
+              assert.equal(await nav.getByRole('button',{name:'Library',exact:true}).getAttribute('aria-current'),'page','Library destination shows the library root');
             } else {
               await page.locator('#btn-shuffle-mobile').tap();
               await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('No songs'));
