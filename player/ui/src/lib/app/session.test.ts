@@ -314,7 +314,7 @@ describe("a session without the native commands", () => {
   });
 });
 describe("a launch with no connection", () => {
-  it("opens on the library this device holds instead of a sign-in wall", async () => {
+  it.each(["unreachable", "rate-limited"])("opens kept music when the server is %s", async (failure) => {
     storedAccount({
       version: 1,
       activeId: "acc-1",
@@ -348,19 +348,39 @@ describe("a launch with no connection", () => {
 
     const { invoke } = fakeInvoke((command) => {
       if (command === "cache_get") return snapshot;
-      // The server is unreachable, not refusing: a transport failure, not a Subsonic error.
-      if (command === "subsonic_request") throw new Error("Could not reach the server");
+      if (command === "keep_list") return [{id: "held-1", title: "Held song", artist: "Artist", album: "Album", suffix: "mp3", bytes: 100, keptAt: 1}];
+      if (command === "keep_source") return "http://127.0.0.1:1234/held-1";
+      if (command === "subsonic_source") throw new Error("Remote audio must not be requested");
+      if (command === "subsonic_request") {
+        if (failure === "rate-limited") return {
+          "subsonic-response": {status: "failed", error: {code: 10, message: "Rate limit exceeded"}}
+        };
+        throw new Error("Could not reach the server");
+      }
       return undefined;
     });
 
     const library = new Library();
-    const session = new Session(new PlayerStore(engine), { vault: store.vault, invoke, library });
+    const audio = {...engine, setSource: vi.fn(), play: vi.fn()};
+    const player = new PlayerStore(audio);
+    const { KeepStore } = await import("../keep/store.svelte");
+    const keep = new KeepStore();
+    const session = new Session(player, { vault: store.vault, invoke, library });
 
     await session.restore();
 
     expect(session.status).toBe("ready");
     expect(session.offline).toBe(true);
     await vi.waitFor(() => expect(library.albums.map((entry) => entry.id)).toEqual(["c1"]));
+
+    // The same wiring App.svelte installs after restore: playing needs only the
+    // local kept index and loopback source, even if every server request fails.
+    keep.attach(invoke, session.activeId!);
+    player.useLocalSource(id => keep.sourceFor(id));
+    await vi.waitFor(() => expect(keep.has("held-1")).toBe(true));
+    await player.playQueue([{id: "held-1", title: "Held song"}]);
+    expect(audio.setSource).toHaveBeenLastCalledWith("http://127.0.0.1:1234/held-1");
+    expect(audio.play).toHaveBeenCalled();
 
     // Back to the browser's own store for the rest of the file.
     (globalThis as unknown as { localStorage: unknown }).localStorage = {

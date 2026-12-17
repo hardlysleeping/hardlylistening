@@ -294,6 +294,24 @@ describe("the library opens from this device", () => {
     expect(written.albums.map((entry: Album) => entry.id)).toEqual(["n1"]);
   });
 
+  it("reports a refused cache write without claiming a new saved copy, then recovers", async () => {
+    let full = true;
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "cache_put" && full) throw new Error("No space left on device");
+      return null;
+    });
+    const library = new Library();
+    library.attach(fake(), { accountId: "acc_1", invoke, refresh: false });
+    library.savedAt = 5;
+    await library.save();
+    expect(library.savedAt).toBe(5);
+    expect(library.error).toContain("could not save the library for offline use");
+    full = false;
+    await library.save();
+    expect(library.savedAt).toBeGreaterThan(5);
+    expect(library.error).toBeNull();
+  });
+
   it("keeps the wall when the refresh fails, and only errors with nothing to show", async () => {
     const offline = fake({
       albums: vi.fn(async () => {
@@ -379,9 +397,10 @@ describe("opening one thing with no server", () => {
     return { invoke, calls };
   }
 
-  it("opens the copy this device holds when nothing answers", async () => {
+  it.each(["unreachable", "rate-limited"])("opens the copy this device holds when the server is %s", async (failure) => {
     const server = fake({
       album: vi.fn(async () => {
+        if (failure === "rate-limited") throw new SubsonicError(10, "Rate limit exceeded", "getAlbum");
         throw new Error("Could not reach https://music.example.com");
       }),
     });

@@ -191,17 +191,18 @@ export async function loadSnapshot(invoke: Invoke | null, accountId: string): Pr
   }
 }
 
-/** Write the snapshot. Failure is silent for the same reason: the session is unaffected. */
+/** Write the snapshot; report whether it reached disk so a full device cannot promise offline use. */
 export async function saveSnapshot(
   invoke: Invoke | null,
   accountId: string,
   snapshot: Snapshot,
-): Promise<void> {
-  if (!invoke || !accountId) return;
+): Promise<boolean> {
+  if (!invoke || !accountId) return false;
   try {
     await invoke("cache_put", { accountId, key: KEY, value: JSON.stringify(snapshot) });
+    return true;
   } catch {
-    /* a full disk, a locked folder: the next sync tries again */
+    return false;
   }
 }
 

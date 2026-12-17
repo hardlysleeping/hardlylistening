@@ -5,6 +5,7 @@ bytes, a temporary database, no live boot and no audible playback.
 """
 import json
 import unittest
+from unittest.mock import patch
 
 from test_listening import ListeningHTTP
 
@@ -154,9 +155,40 @@ class DeviceRateLimit(unittest.TestCase):
         self.listening = listening
 
     def tearDown(self):
-        self.listening.DEVICE_REQUEST_BUDGET = 240
+        self.listening.DEVICE_REQUEST_BUDGET = 600
         self.listening.DEVICE_ASSET_BUDGET = 6000
         ListeningHTTP.tearDown(self)
+
+    def test_valid_covers_do_not_exhaust_the_failed_auth_budget(self):
+        original = self.sec.limit
+        def short_auth_budget(identity, bucket, maximum):
+            return original(identity, bucket, 2 if bucket == 'device-auth' else maximum)
+        with patch.object(self.sec, 'limit', side_effect=short_auth_budget):
+            for _ in range(4):
+                code, headers, _ = self.rest('getCoverArt', id=self.ids[0])
+                self.assertEqual(code, 200)
+                self.assertTrue(headers.get('Content-Type', '').startswith('image/'))
+            self.assertEqual(self.response('ping')['status'], 'ok')
+
+    def test_failed_auth_is_limited_without_blocking_a_valid_device(self):
+        original = self.sec.limit
+        def short_auth_budget(identity, bucket, maximum):
+            return original(identity, bucket, 2 if bucket == 'device-auth' else maximum)
+        bad = {**self.device, 'password': 'wrong'}
+        with patch.object(self.sec, 'limit', side_effect=short_auth_budget):
+            for _ in range(2):
+                body = json.loads(self.rest('ping', device=bad)[2])['subsonic-response']
+                self.assertEqual(body['error']['code'], 40)
+            body = json.loads(self.rest('ping', device=bad)[2])['subsonic-response']
+            self.assertEqual(body['error']['message'], 'Rate limit exceeded')
+            self.assertEqual(self.response('ping')['status'], 'ok')
+
+    def test_devices_do_not_spend_each_others_request_budget(self):
+        other = self.api('devices', {'label': 'Desktop'})[1]
+        self.listening.DEVICE_REQUEST_BUDGET = 1
+        self.assertEqual(self.response('getPlaylists')['status'], 'ok')
+        self.assertEqual(json.loads(self.rest('ping', device=other)[2])['subsonic-response']['status'], 'ok')
+        self.assertEqual(self.response('getPlaylists')['status'], 'failed')
 
     def test_cover_requests_do_not_spend_the_action_budget(self):
         self.listening.DEVICE_REQUEST_BUDGET = 2
@@ -171,12 +203,14 @@ class DeviceRateLimit(unittest.TestCase):
         self.listening.DEVICE_REQUEST_BUDGET = 2
         self.assertEqual(self.response('getPlaylists')['status'], 'ok')
         self.assertEqual(self.response('getIndexes')['status'], 'ok')
-        code, _, raw = self.rest('getPlaylists')
+        code, headers, raw = self.rest('getPlaylists')
         self.assertEqual(code, 200)          # the surface answers in-band, as Subsonic does
         body = json.loads(raw)['subsonic-response']
         self.assertEqual(body['status'], 'failed')
         self.assertEqual(body['error']['code'], 10)
         self.assertEqual(body['error']['message'], 'Rate limit exceeded')
+        self.assertGreater(body['error']['retryAfter'], 0)
+        self.assertEqual(headers['Retry-After'], str(body['error']['retryAfter']))
 
     def test_an_unknown_endpoint_is_still_an_action(self):
         self.listening.DEVICE_REQUEST_BUDGET = 1

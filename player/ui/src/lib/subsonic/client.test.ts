@@ -81,6 +81,18 @@ describe("refusals", () => {
     expect((failure as SubsonicError).isProtocolFailure).toBe(false);
   });
 
+  it("recognises an in-band cooldown without treating it as an authentication failure", async () => {
+    const client = new SubsonicClient({transport: new FakeTransport({
+      ping: envelope({error: {code: 10, message: "Rate limit exceeded", retryAfter: 27}}, {status: "failed"})
+    })});
+    const failure = await client.ping().catch(error => error) as SubsonicError;
+    expect(failure.isRateLimit).toBe(true);
+    expect(failure.retryAfter).toBe(27);
+    expect(failure.isAuthFailure).toBe(false);
+    expect(new SubsonicError(10, "Invalid parameters").isRateLimit).toBe(false);
+    expect(new SubsonicError(40, "Rate limit exceeded").isRateLimit).toBe(false);
+  });
+
   it("keeps the server's own words when they add something", async () => {
     const transport = new FakeTransport({
       ping: envelope({ error: { code: 30, message: "Version 1.16.1 not supported" } }, { status: "failed" }),

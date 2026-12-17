@@ -94,7 +94,8 @@ function unwrap(raw: unknown, endpoint: string): Bag {
     const said = text(error["message"]).trim();
     const known = KNOWN_ERRORS[code];
     const message = known && said && said !== known ? `${known} — ${said}` : known || said || "The server refused the request";
-    throw new SubsonicError(Number.isFinite(code) ? code : 0, message, endpoint);
+    const retryAfter = typeof error["retryAfter"] === "number" ? error["retryAfter"] : null;
+    throw new SubsonicError(Number.isFinite(code) ? code : 0, message, endpoint, retryAfter);
   }
 
   if (text(envelope["status"]) !== "ok") {
