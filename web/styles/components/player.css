@@ -135,7 +135,7 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 #player-full{display:none;position:fixed;inset:0;z-index:90;background:linear-gradient(180deg,#1b1b23 0%,#101014 62%);flex-direction:column;align-items:center;
   padding:0 20px calc(22px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}
 
-#player-full.on{display:flex;animation:hl-full-in .18s cubic-bezier(.2,.7,.3,1)}
+#player-full.on{display:flex}
 
 @media(prefers-reduced-motion:reduce){
   #player.on,#player-full.on{animation:none}
@@ -853,7 +853,9 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
 @media (min-width:761px){#player #plfull{width:40px;height:40px}}
 
 /* The sheet grows out of the bar rather than fading in from nowhere. */
-#player-full.on{animation:hl-full-rise .26s cubic-bezier(.2,.7,.3,1)}
+@media (prefers-reduced-motion:no-preference){
+  #player-full.on{animation:hl-full-rise .26s cubic-bezier(.2,.7,.3,1)}
+}
 
 /* The pull-up belongs to the bar: without this the browser treats a vertical drag as a
    page scroll / pull-to-refresh and cancels the pointer stream mid-gesture. Horizontal

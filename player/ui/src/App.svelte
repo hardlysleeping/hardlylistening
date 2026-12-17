@@ -10,6 +10,7 @@
   import { Library } from "./lib/library/store.svelte";
   import { KeepStore } from "./lib/keep/store.svelte";
   import { Appearance } from "./lib/app/appearance.svelte";
+  import { lockPlayerScroll } from "./lib/ui/fullscreen";
   import { APP_VERSION } from "./lib/app/version";
   import { seedPreviewDetail, seedPreviewLibrary } from "./lib/app/preview-library";
   import { nativeInvoke, type Song } from "./lib/subsonic";
@@ -141,7 +142,7 @@
   });
 
   $effect(() => {
-    document.body.classList.toggle("fullplayer", fullscreen);
+    if (fullscreen) return lockPlayerScroll();
   });
 
   let restored = false;

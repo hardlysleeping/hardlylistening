@@ -1,5 +1,5 @@
-// Dragging the now-playing record must make the record's own sound: decoded once while
-// the popup is open, read at the hand's speed, reversed for a backward turn, silent when
+// Dragging the now-playing record must make the record's own sound: decoded on the first
+// record gesture, read at the hand's speed, reversed for a backward turn, silent when
 // the record is held still, and released with the popup.
 const http = require("http"), fs = require("fs"), path = require("path");
 const { chromium } = require("./_pw.cjs");
@@ -71,9 +71,18 @@ function check(ok, what){ if(ok) console.log("ok   " + what); else { failures++;
     openFullPlayer();
     await new Promise(r => setTimeout(r, 700));   // decode
   });
+  check(await page.evaluate(() => !pfScratchBuffer && !pfScratchLoading),
+    "opening the popup does not decode the song for scratching");
+  // The first hand on the record, not opening the player, prepares the sound.
+  const warmBox = await page.locator('#pf-disc').boundingBox();
+  await page.mouse.move(warmBox.x + warmBox.width * 0.8, warmBox.y + warmBox.height * 0.5);
+  await page.mouse.down();
+  await page.waitForFunction(() => !!pfScratchBuffer);
   const prepared = await page.evaluate(() => ({ decoded: !!pfScratchBuffer, len: pfScratchBuffer ? +pfScratchBuffer.duration.toFixed(2) : null,
     sampleRate: pfScratchBuffer ? pfScratchBuffer.sampleRate : null,
     duration: playerAudio.duration, open: fullPlayerOpen() }));
+  await page.mouse.up();
+
 
   // Turn the record forwards, then backwards, then hold it still.
   const diag = await page.evaluate(() => ({ open: fullPlayerOpen(), cls: $("#player-full").className,
@@ -123,7 +132,7 @@ function check(ok, what){ if(ok) console.log("ok   " + what); else { failures++;
   }
   const afterUp = await page.evaluate(() => ({ voice: !!pfScratchVoice, plays: window.__plays.length }));
 
-  check(prepared.decoded && prepared.len > 0, "the track is decoded while the popup is open");
+  check(prepared.decoded && prepared.len > 0, "the first record gesture decodes the track");
   check(prepared.sampleRate === 22050, "the scratch copy is decoded at 22.05 kHz, got " + prepared.sampleRate);
   check(forward.voice && forward.plays >= 2, "turning forwards starts reading the track");
   check(forward.drag && forward.drag.omega > 0, "the drag measures a forward angular speed");
@@ -136,6 +145,6 @@ function check(ok, what){ if(ok) console.log("ok   " + what); else { failures++;
   check(afterUp.plays > 0, "sources were actually started (" + afterUp.plays + ")");
   check(errs.length === 0, "no page errors: " + JSON.stringify(errs.slice(0, 3)));
   await browser.close(); server.close();
-  console.log(failures ? failures + " FAILED" : "Disc scratch: decoded once per open, forwards and backwards, rate follows the hand, silent when held, released on close PASS");
+  console.log(failures ? failures + " FAILED" : "Disc scratch: decoded on demand, forwards and backwards, rate follows the hand, silent when held, released on close PASS");
   process.exitCode = failures ? 1 : 0;
 })().catch(e => { console.error(e); process.exitCode = 1; });

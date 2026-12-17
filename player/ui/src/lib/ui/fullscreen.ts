@@ -25,3 +25,16 @@ export function supportsElementFullscreen(proto: FullscreenCapable | null | unde
     typeof proto.webkitRequestFullscreen === "function"
   );
 }
+
+/** Keep the library under the fixed fullscreen surface at its current scroll position. */
+export function lockPlayerScroll(): () => void {
+  const y = window.scrollY;
+  const top = document.body.style.top;
+  document.body.style.top = `${-y}px`;
+  document.body.classList.add("fullplayer");
+  return () => {
+    document.body.classList.remove("fullplayer");
+    document.body.style.top = top;
+    window.scrollTo({ top: y, behavior: "instant" });
+  };
+}

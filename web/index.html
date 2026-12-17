@@ -3931,7 +3931,10 @@ function paintPfTitle(text){
   if (!el.clientWidth){
     if (!el.dataset.mqRetry){
       el.dataset.mqRetry = "1";
-      requestAnimationFrame(() => { delete el.dataset.mqRetry; paintPfTitle(el.dataset.raw || text); });
+      requestAnimationFrame(() => {
+        delete el.dataset.mqRetry;
+        if (fullPlayerOpen() && el.clientWidth) paintPfTitle(el.dataset.raw || text);
+      });
     }
     return;
   }
@@ -4071,7 +4074,10 @@ function paintPlTitle(text){
   if (!el.clientWidth){
     if (!el.dataset.mqRetry){
       el.dataset.mqRetry = "1";
-      requestAnimationFrame(() => { delete el.dataset.mqRetry; paintPlTitle(el.dataset.raw || text); });
+      requestAnimationFrame(() => {
+        delete el.dataset.mqRetry;
+        if (el.clientWidth) paintPlTitle(el.dataset.raw || text);
+      });
     }
     return;
   }
@@ -4111,10 +4117,11 @@ function openFullPlayer(){
   // Hold the page where it is: a fixed body would otherwise snap to the top and every
   // element would be re-laid out under the overlay, which is the jump on open.
   document.body.style.top = (-pfScrollRestore) + 'px';
-  pfScratchPrepare();
-  paintFullPlayer();
-  $("#player-full").classList.add("on");
+  // Make the layout measurable before fitting the title. Scratch decoding belongs
+  // to a hand on the record, not every open of this pane.
+  pane.classList.add("on");
   document.body.classList.add("fullplayer");
+  paintFullPlayer();
   paintPfDisc();
   // If the compact queue was already open, fullscreen opens in the queue, not behind it.
   const panel = document.getElementById("playback-panel");
@@ -4270,7 +4277,7 @@ function hlSwipeBind(el, handler, { blockScroll = false, hold = false, allow = n
 // (a 5-minute song ≈ 52 MB instead of 105 MB) and scratch does not need more.
 const PF_SCRATCH_MAX_SECONDS = 10 * 60, PF_SCRATCH_RATE = 22050;
 let pfScratchCtx = null, pfScratchTrack = null, pfScratchBuffer = null, pfScratchReversed = null;
-let pfScratchLoading = null, pfScratchVoice = null, pfScratchRaf = 0;
+let pfScratchLoading = null, pfScratchVoice = null, pfScratchRaf = 0, pfScratchAbort = null;
 function pfScratchAudio(){
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if(!Ctx) return null;
@@ -4282,8 +4289,12 @@ function pfScratchAudio(){
   return pfScratchCtx;
 }
 function pfScratchRelease(){
+  if (pfScratchRaf){ cancelAnimationFrame(pfScratchRaf); pfScratchRaf = 0; }
+  pfDiscDrag = null;
+  pfDisc?.classList.remove('dragging');
   pfScratchSilence();
   pfNoiseSilence();
+  pfScratchAbort?.abort(); pfScratchAbort = null;
   pfScratchBuffer = null; pfScratchReversed = null; pfScratchTrack = null; pfScratchLoading = null;
 }
 async function pfScratchPrepare(){
@@ -4295,14 +4306,17 @@ async function pfScratchPrepare(){
   if(!ctx) return;
   pfScratchTrack = id; pfScratchBuffer = null; pfScratchReversed = null;
   const url = playerAudio.src || `/api/track/${id}/audio`;
+  const attempt = new AbortController();
+  pfScratchAbort = attempt;
   pfScratchLoading = (async () => {
     // No cache hint: the element is already streaming this URL and the HTTP cache is
     // the right place for the copy the decode wants.
-    const response = await fetch(url);
+    const response = await fetch(url, {signal: attempt.signal});
     if(!response.ok) throw new Error(`scratch ${response.status}`);
     const buffer = await ctx.decodeAudioData(await response.arrayBuffer());
-    if(pfScratchTrack === id) pfScratchBuffer = buffer;
+    if(pfScratchAbort === attempt) pfScratchBuffer = buffer;
   })().catch(error => {
+    if (attempt.signal.aborted || pfScratchAbort !== attempt) return;
     // No scratch sound is a loss of polish, never of playback — but a failed decode
     // used to stick: the track id stayed claimed with no buffer, so the disc fell back to
     // the noise for that song for the rest of the session. Say why once, then forget the
@@ -4310,9 +4324,9 @@ async function pfScratchPrepare(){
     // every animation frame).
     console.warn(`[scratch] track ${id}: ${error && error.message ? error.message : error}`);
     if(pfScratchTrack !== id) return;
-    setTimeout(() => { if(pfScratchTrack === id && !pfScratchBuffer) pfScratchTrack = null; }, 5000);
+    setTimeout(() => { if(pfScratchAbort === attempt && !pfScratchBuffer) pfScratchTrack = null; }, 5000);
   })
-    .finally(() => { if(pfScratchTrack === id) pfScratchLoading = null; });
+    .finally(() => { if(pfScratchAbort === attempt) pfScratchLoading = null; });
 }
 function pfScratchReversedFor(){
   if(pfScratchReversed || !pfScratchBuffer) return pfScratchReversed;
@@ -4546,8 +4560,8 @@ pfDisc.addEventListener('keydown',event=>{
   paintPfDisc();paintFullPlayerPosition(playerAudio.currentTime);event.preventDefault();
 });
 playerAudio.addEventListener('loadstart',()=>{pfDiscPhase=0;pfDisc.classList.remove('spinning','dragging');pfDisc.style.animationDelay='0s';pfDisc.style.transform='rotate(0deg)';pfDiscDrag=null;
-  // A new track invalidates the decoded scratch copy; re-decode only if the popup is open.
-  pfScratchRelease(); if(fullPlayerOpen()) pfScratchPrepare();});
+  // Invalidate the scratch copy; the next record gesture prepares the new track.
+  pfScratchRelease();});
 // One tap swaps the record for the sleeve and the sleeve for the record. The hit test is the
 // cover's own box: 44% of the disc in record mode, the whole disc in art mode, so the same
 // rule reads as "tap the label" and then "tap anywhere on the sleeve". A drag has travelled
@@ -4949,6 +4963,7 @@ function eqPanelBuilt(){
       // A band moved off zero is the member asking for the EQ: engaging it is the
       // whole gesture, not a second hidden switch.
       if (eqState.gains[index] !== 0) eqState.enabled = true;
+      eqApply(true);
       eqPaint();
     });
     // Saved on release, not on every pixel of the drag.
@@ -7297,7 +7312,7 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
   const finePointer = window.matchMedia ? matchMedia('(hover:hover) and (pointer:fine)') : null;
   function headerOnScreen(){
     return !!(wideHeader && wideHeader.matches && finePointer && finePointer.matches &&
-      !(navigator.maxTouchPoints > 0));
+      !(navigator.maxTouchPoints > 0) && !document.body.classList.contains('fullplayer'));
   }
   function graph(){
     if (specSource) return specSource;
@@ -7345,7 +7360,7 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
       eqFilters = filters;
       loudnessNodes = { bass, air, makeup, limiter };
       specAnalyser = an;
-      specData = new Uint8Array(an.frequencyBinCount);
+      specData = new Float32Array(an.frequencyBinCount);
       if (specCtx.state === 'suspended') specCtx.resume().catch(() => {});
     } catch (_) {
       // Keep the sound: a captured element with no route is silence.
@@ -7381,8 +7396,9 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
       if (!specSource && !force && touchDevice()) return false;
       if (!graph()) return false;
       for (let i = 0; i < eqFilters.length; i++){
-        if (Math.abs(eqFilters[i].gain.value - db[i]) < 0.01) continue;
-        eqFilters[i].gain.setTargetAtTime(db[i], specCtx.currentTime, 0.02);
+        const target = enabled ? db[i] : 0;
+        if (Math.abs(eqFilters[i].gain.value - target) < 0.01) continue;
+        eqFilters[i].gain.setTargetAtTime(target, specCtx.currentTime, 0.02);
       }
       if (loudnessNodes){
         // +6 dB of bass and −2.5 dB of air is the shape a consumer "bass" button uses;
@@ -7434,40 +7450,34 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
   let specRaw = null, specRef = 0;
   function spectrumAt(an, n){
     if (!specData || specData.length !== an.frequencyBinCount)
-      specData = new Uint8Array(an.frequencyBinCount);
-    an.getByteFrequencyData(specData);
+      specData = new Float32Array(an.frequencyBinCount);
+    // Bytes clip everything above maxDecibels to 255 before we can normalise it.
+    // Float dB readings preserve the shape even on a hot master. Undo the element's
+    // volume attenuation in the measurement only; listening volume stays untouched.
+    an.getFloatFrequencyData(specData);
     const ranges = bandRanges(n);
     if (!specLevels || specLevels.length !== n){ specLevels = new Float32Array(n); specRef = 0; }
     if (!specRaw || specRaw.length !== n) specRaw = new Float32Array(n);
+    const volume = audio.volume;
     let frameTop = 0;
     for (let i = 0; i < n; i++){
-      const a = ranges[i][0], b = ranges[i][1];
-      let peak = 0;
-      for (let j = a; j < b; j++) if (specData[j] > peak) peak = specData[j];
-      // The spectrum rolls off about 1/f. Without the tilt the kick owns the left half and
-      // everything above 2 kHz sits on the floor.
+      const [a, b] = ranges[i];
+      let peakDb = -Infinity;
+      for (let j = a; j < b; j++) if (specData[j] > peakDb) peakDb = specData[j];
       const tilt = 1 + 0.9 * Math.pow(i / n, 1.15);
-      const v = Math.min(1, (peak / 255) * tilt * 1.5);
+      const v = volume > 0 && !audio.muted
+        ? Math.pow(10, peakDb / 20) / volume * tilt : 0;
       specRaw[i] = v;
-      if (v > frameTop) frameTop = v;
+      frameTop = Math.max(frameTop, v);
     }
-    // Rolling headroom. A fixed gain cannot serve both a quiet verse and a mastered
-    // chorus: low enough to leave headroom and the wave sat at a third of the canvas (which
-    // is what "barely moves" was), high enough to fill it and every band pinned at the
-    // ceiling and the shape stopped reading as a shape. The frame is measured against its
-    // own loudest band, which falls back slowly, so the line keeps the full height across
-    // sections while the relative peaks still draw the motion.
-    specRef = Math.max(frameTop, specRef * 0.9);
-    const gain = 1 / Math.max(0.4, specRef);
+    // Keep headroom and let the reference fall over seconds, not a few frames:
+    // transients can recede instead of every frame stretching itself to the ceiling.
+    specRef = Math.max(frameTop, specRef * 0.985);
+    const ref = Math.max(0.0001, specRef);
     for (let i = 0; i < n; i++){
-      // Expanded after the normalisation, not before: the curve belongs to the shape, so a
-      // loud band keeps its height while the band next to it drops back toward the resting
-      // line. A compressed curve here rounded the lobes into one smooth lozenge.
-      const target = Math.pow(Math.min(1, specRaw[i] * gain), 1.35);
+      const target = 0.88 * Math.pow(Math.min(1, specRaw[i] / ref), 0.75);
       const old = specLevels[i];
-      // Attack nearly instant, release quick: the wave has to hit on the beat and be gone
-      // before the next one, or it looks like a still image that occasionally twitches.
-      specLevels[i] = target > old ? old + (target - old) * 0.92 : old + (target - old) * 0.42;
+      specLevels[i] = old + (target - old) * (target > old ? 0.92 : 0.42);
     }
     return specLevels;
   }
@@ -7660,6 +7670,7 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
     }
   }
   function drawAll(){
+    if (document.body.classList.contains('fullplayer')) return;
     if (!cfg.enabled){ wipe(); return; }
     for (const s of surfaces) draw(s);
   }
@@ -7671,12 +7682,13 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
   let raf = 0, lastAt = 0;
   function tick(){
     raf = 0;
+    if (document.body.classList.contains('fullplayer')) return;
     const now = performance.now();
     if (now - lastAt > (headerOnScreen() ? 32 : 90)){ lastAt = now; keepGraphAwake(); drawAll(); }
     if (!audio.paused && !document.hidden) raf = requestAnimationFrame(tick);
   }
   function run(){
-    if (!cfg.enabled || document.hidden || raf) return;
+    if (!cfg.enabled || document.hidden || raf || document.body.classList.contains('fullplayer')) return;
     if (reduced){ paint(); return; }
     raf = requestAnimationFrame(tick);
   }
@@ -7697,7 +7709,11 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
   audio.addEventListener('pause', () => { if (raf){ cancelAnimationFrame(raf); raf = 0; } paint(); settleSpectrum(); });
   audio.addEventListener('ended', () => { if (raf){ cancelAnimationFrame(raf); raf = 0; } paint(); settleSpectrum(); });
   audio.addEventListener('seeked', paint);
-  audio.addEventListener('emptied', () => { clearTimeout(envTimer); paint(); });
+  audio.addEventListener('emptied', () => {
+    clearTimeout(envTimer); specRef = 0;
+    if (specLevels) specLevels.fill(0);
+    paint();
+  });
   const seekBar = document.getElementById('plseek');
   if (seekBar){
     seekBar.addEventListener('input', markScrub);
@@ -7713,13 +7729,20 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
     if (document.hidden){ if (raf){ cancelAnimationFrame(raf); raf = 0; } }
     else { keepGraphAwake(); paint(); if (!audio.paused) run(); }
   });
-  // The fullscreen surfaces do not exist in the layout until the player opens.
+  // Both canvases are behind the opaque fullscreen pane. Stop their frame loop while
+  // it covers them, then resume from the current playhead on close.
   const full = document.getElementById('player-full');
   if (full && window.MutationObserver){
+    let wasOpen = full.classList.contains('on');
     new MutationObserver(() => {
-      if (full.classList.contains('on')){
-        ensureEnvelope(typeof playingId === 'undefined' ? null : playingId, audio.currentSrc || audio.src);
+      const isOpen = full.classList.contains('on');
+      if (isOpen === wasOpen) return;
+      wasOpen = isOpen;
+      if (isOpen){
+        if (raf){ cancelAnimationFrame(raf); raf = 0; }
+      } else {
         paint();
+        if (!audio.paused) run();
       }
     }).observe(full, {attributes: true, attributeFilter: ['class']});
   }

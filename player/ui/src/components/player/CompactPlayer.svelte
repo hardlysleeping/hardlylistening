@@ -310,10 +310,8 @@
 </div>
 
 <style>
-  /* The open-fullscreen target under the meta block's text. */
-  .pmeta {
-    position: relative;
-  }
+  /* #plmeta is positioned by the shared player sheet and already contains this
+     button. An unlayered position:relative here overrides that absolute layout. */
 
   .pmeta .pmeta-open {
     position: absolute;

@@ -40,7 +40,7 @@ const { chromium } = require("../../../tests/_pw.cjs");
 
 const HERE = __dirname;
 const UI = path.join(HERE, "..");
-const DIST = path.join(UI, "dist");
+const DIST = process.env.HL_PLAYER_DIST || path.join(UI, "dist");
 const WEB = path.join(HERE, "..", "..", "..", "web");
 const BASELINE = path.join(HERE, "..", "..", "..", "tests", "visual", "baseline");
 const ACTUAL = path.join(HERE, "actual");
