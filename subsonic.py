@@ -771,7 +771,7 @@ def handle(endpoint, params, multi, ctx):
         starred_songs = [s for s in songs if int(s['id']) in starred]
         album_ids = {s['albumId'] for s in starred_songs}
         artist_ids = {s['artistId'] for s in starred_songs}
-        return {('getStarred2' if endpoint == 'getStarred2' else 'getStarred'): {
+        return {('starred2' if endpoint == 'getStarred2' else 'starred'): {
             'song': starred_songs,
             'album': [a for a in albums.values() if a['id'] in album_ids],
             'artist': [a for a in artists.values() if a['id'] in artist_ids]}}

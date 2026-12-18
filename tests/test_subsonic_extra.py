@@ -78,12 +78,14 @@ class SubsonicSurface(unittest.TestCase):
 
     def test_star_rating_and_starred_lists(self):
         self.assertEqual(self.response('star', id=self.ids[0])['status'], 'ok')
-        starred = self.response('getStarred2')['getStarred2']
+        starred = self.response('getStarred2')['starred2']
         self.assertIn(str(self.ids[0]), [s['id'] for s in starred['song']])
+        legacy = self.response('getStarred')['starred']
+        self.assertIn(str(self.ids[0]), [s['id'] for s in legacy['song']])
         self.assertEqual(self.response('setRating', id=self.ids[0], rating=4)['status'], 'ok')
         self.assertEqual(self.response('getSong', id=self.ids[0])['song']['userRating'], 4)
         self.response('unstar', id=self.ids[0])
-        starred = self.response('getStarred2')['getStarred2']
+        starred = self.response('getStarred2')['starred2']
         self.assertNotIn(str(self.ids[0]), [s['id'] for s in starred['song']])
 
     def test_scrobble_counts_and_top_songs(self):
