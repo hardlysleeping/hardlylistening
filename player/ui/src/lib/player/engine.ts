@@ -57,6 +57,13 @@ export interface AudioEngine {
    */
   preload?(url: string | null): void;
 
+  /**
+   * The page or head unit came back. Resume only a play the platform interrupted, never a
+   * pause the listener asked for. Optional because a queue-owning player handles its own
+   * interruptions.
+   */
+  recover?(): void;
+
   /* The queue-owning half. A web engine has none of these, because the store does their job. */
 
   /** The playback order, as positions in `songs`, and what to do at the end. No URLs. */
@@ -91,6 +98,8 @@ export class WebAudioEngine implements AudioEngine {
   #pendingEqualizerSettings: EqualizerSettings | null = null;
   /** Latest user intent, including while a replacement element is loading metadata. */
   #playIntent = false;
+  /** The platform paused or refused playback while the listener still wanted it playing. */
+  #interrupted = false;
   /** Invalidates play promises when the user pauses or a media reload supersedes them. */
   #playRequestGeneration = 0;
   /** Position and source captured before WebAudio reloads an element and resets its playhead. */
@@ -153,7 +162,11 @@ export class WebAudioEngine implements AudioEngine {
       if (mine()) this.#events.playing(true);
     });
     audio.addEventListener("pause", () => {
-      if (mine()) this.#events.playing(false);
+      if (!mine()) return;
+      // A pause nobody asked for (car head unit, iOS session deactivation) is an interruption,
+      // not a decision: keep the intent so a later visibility/pageshow signal can resume it.
+      if (this.#playIntent && !audio.ended) this.#interrupted = true;
+      this.#events.playing(false);
     });
     audio.addEventListener("waiting", () => {
       if (mine()) this.#events.loading(true);
@@ -283,7 +296,9 @@ export class WebAudioEngine implements AudioEngine {
     this.#ordinaryRestore = null;
     this.#events.loading(true);
     this.#active.src = url;
-    this.#active.load();
+    // Assigning `src` already starts the media load algorithm. Calling load() again on iOS
+    // aborts that fetch, which can drop the car/Bluetooth audio session at a track handoff.
+    if (!this.#singleElementPlayback) this.#active.load();
   }
 
   preload(url: string | null): void {
@@ -306,10 +321,14 @@ export class WebAudioEngine implements AudioEngine {
 
   play(): void {
     this.#playIntent = true;
+    this.#interrupted = false;
     this.#equalizer?.resume();
     const requestGeneration = ++this.#playRequestGeneration;
     const sourceGeneration = this.#sourceGeneration;
     const active = this.#active;
+    // An ended element is still holding the last song; pressing play at the end of the queue
+    // must start it from the beginning rather than sit on the final frame.
+    if (active.ended) active.currentTime = 0;
     /* A rejected `play()` is the autoplay policy, not a broken track: the store keeps the
        queue and the button stays a play button, which is the honest state. What is not honest
        is silence about *which* refusal it was — that reads as a track that ended for no
@@ -317,8 +336,16 @@ export class WebAudioEngine implements AudioEngine {
        policy, `NotSupportedError` an undecodable file), so the refusal reaches the surface. */
     void active.play().catch((error: unknown) => {
       if (requestGeneration !== this.#playRequestGeneration || sourceGeneration !== this.#sourceGeneration || active !== this.#active) return;
-      this.#playIntent = false;
       const name = error instanceof Error ? error.name : "";
+      // A media-policy refusal while a car session deactivates is temporary: keep the intent
+      // and mark it interrupted so `recover()` can ask again on the next signal. Anything else
+      // is a real failure and should not retry itself forever.
+      if (name === "NotAllowedError") {
+        this.#interrupted = true;
+      } else {
+        this.#playIntent = false;
+        this.#interrupted = false;
+      }
       this.#events.playing(false);
       this.#events.error(
         name === "NotAllowedError"
@@ -330,8 +357,15 @@ export class WebAudioEngine implements AudioEngine {
     });
   }
 
+  recover(): void {
+    if (!this.#playIntent || !this.#interrupted) return;
+    if (!this.#active.paused || this.#active.ended) return;
+    this.play();
+  }
+
   pause(): void {
     this.#playIntent = false;
+    this.#interrupted = false;
     this.#playRequestGeneration += 1;
     this.#active.pause();
     // A replacement element may already be paused while waiting for metadata, in which case

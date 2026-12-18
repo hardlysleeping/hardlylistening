@@ -176,6 +176,42 @@ describe("NowPlaying", () => {
     expect((session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(claimed);
   });
 
+  it("re-claims the transport when the platform pauses playback", () => {
+    const { session, handlers } = fakeSession();
+    const { source, set } = snapshot();
+    const now = new NowPlaying({ source, target: fakeTarget(), session, metadata: null });
+    now.publish();
+    handlers.set("play", null);
+
+    set({ playing: false });
+    now.publish();
+
+    expect(handlers.get("play")).toBeTypeOf("function");
+  });
+
+  it("re-claims the transport and tag when the page resumes", () => {
+    const { session, handlers } = fakeSession();
+    const tag = vi.fn();
+    class Metadata {
+      constructor(init: unknown) {
+        tag(init);
+      }
+    }
+    const now = new NowPlaying({ source: snapshot().source, target: fakeTarget(), session, metadata: Metadata });
+    now.publish();
+    handlers.set("play", null);
+    handlers.set("nexttrack", null);
+    const before = (session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    now.resume();
+
+    expect((session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before);
+    for (const action of TRANSPORT_ACTIONS) {
+      expect(handlers.get(action), action).toBeTypeOf("function");
+    }
+    expect(tag).toHaveBeenCalledTimes(2);
+  });
+
   it("tells the platform whether it is playing, paused, or empty", () => {
     const { session } = fakeSession();
     const { source, set } = snapshot();

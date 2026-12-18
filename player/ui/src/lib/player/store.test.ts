@@ -26,6 +26,7 @@ function stubEngine(): AudioEngine {
     setMuted: vi.fn(),
     setRepeat: vi.fn(),
     preload: vi.fn(),
+    recover: vi.fn(),
     destroy: vi.fn(),
   };
 }
@@ -79,6 +80,14 @@ describe("a track that will not play", () => {
     player.engineEvents.error("the file is gone");
 
     expect(player.error).toBe("the file is gone");
+  });
+
+  it("asks the engine to recover when the page or head unit comes back", () => {
+    const { player, engine } = store(okServer());
+
+    player.recoverPlayback();
+
+    expect(engine.recover).toHaveBeenCalledTimes(1);
   });
 });
 

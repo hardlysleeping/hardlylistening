@@ -90,6 +90,20 @@
     else nowPlaying.publish();
   });
 
+  $effect(() => {
+    const resume = (): void => {
+      if (document.visibilityState !== "visible") return;
+      player.recoverPlayback();
+      nowPlaying.resume();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+    };
+  });
+
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
   let compactQueueOpen = $state(false);

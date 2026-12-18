@@ -600,6 +600,11 @@ export class PlayerStore {
     }
   }
 
+  /** Clear a platform interruption; only an interrupted play is resumed. */
+  recoverPlayback(): void {
+    this.#engine.recover?.();
+  }
+
   /** The line being sung, as an index into `lyrics.line`. `-1` when nothing is timed. */
   get lyricsLine(): number {
     const lines = this.lyrics?.line;

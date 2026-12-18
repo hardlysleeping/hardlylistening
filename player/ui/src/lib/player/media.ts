@@ -205,6 +205,24 @@ export class NowPlaying {
     }
   }
 
+  /**
+   * The page came back, or the car session reactivated. Re-claim the transport and re-tag the
+   * current song: WebKit drops both when a media session goes inactive. A track the listener
+   * paused stays paused; only an unfinished, interrupted play is resumed by the engine.
+   */
+  resume(): void {
+    if (!this.#session) return;
+    if (!this.#source().track) {
+      this.clear();
+      return;
+    }
+    this.#claimed = false;
+    this.#tag = null;
+    this.#state = null;
+    this.#publishedAt = -POSITION_INTERVAL_MS;
+    this.publish();
+  }
+
   #publishTag(state: MediaSnapshot): void {
     const song = state.track;
     if (!song) {
@@ -250,6 +268,9 @@ export class NowPlaying {
     const wanted = state.track ? (state.playing ? "playing" : "paused") : "none";
     if (wanted === this.#state) return;
     this.#state = wanted;
+    // A platform pause deactivates the session and drops the transport handlers; claim them
+    // again immediately so the head unit's play button still reaches this app.
+    if (wanted === "paused") this.claim();
     try {
       this.#session!.playbackState = wanted;
     } catch {
