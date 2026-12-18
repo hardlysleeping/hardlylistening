@@ -342,7 +342,7 @@
       }
 
       if (library.artist) {
-        const list = artistAlbums(library.artist).flatMap((album) => album.song ?? []);
+        const list = await artistSongs(library.artist);
         if (!list.length) {
           say("No songs in this artist yet.");
           return;
@@ -375,9 +375,12 @@
       }
 
       if (tab === "favorites") {
-        const list = library.starred.songs.slice();
+        const local = offline || !navigator.onLine;
+        const list = local
+          ? library.starred.songs.filter((song) => keep.has(song.id))
+          : library.starred.songs.slice();
         if (!list.length) {
-          say(library.error || "No liked songs to shuffle yet.");
+          say(local && library.starred.songs.length ? "No liked songs downloaded for offline shuffle yet." : library.error || "No liked songs to shuffle yet.");
           return;
         }
         await player.playQueue(shuffled(list), 0);
@@ -1144,6 +1147,23 @@
 
   function artistAlbums(artist: Artist): Album[] {
     return artist.album ?? [];
+  }
+
+  /* Standard `getArtist` answers list an artist's albums without tracks; only `getAlbum` carries
+     them. Fetch the missing ones (falling back to the device copy when offline) before shuffling,
+     keeping the albums that do answer so one refusal cannot empty the whole artist. */
+  async function artistSongs(artist: Artist): Promise<Song[]> {
+    const lists = await Promise.all(
+      artistAlbums(artist).map(async (album) => {
+        if (album.song?.length) return album.song;
+        try {
+          return (await library.offlineAlbum(album.id)).song ?? [];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return lists.flat();
   }
 
   function openSettings(): void {

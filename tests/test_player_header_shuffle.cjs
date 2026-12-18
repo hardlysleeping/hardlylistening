@@ -18,7 +18,7 @@ const server=http.createServer((req,res)=>{
     for(const engine of (process.env.HL_BROWSER || 'chromium,webkit').split(',')) {
       const browser=await engines[engine].launch();
       try {
-        for(const scenario of ['loading','offline','empty','scopes']) {
+        for(const scenario of ['loading','offline','offline-liked','empty','scopes']) {
           const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
           page.setDefaultTimeout(6000);
           const errors=[]; page.on('pageerror',e=>errors.push(e.message));
@@ -29,7 +29,8 @@ const server=http.createServer((req,res)=>{
             const liked=[1,2].map(id=>({id:`l${id}`,title:`Liked ${id}`,artist:'Artist',album:'Album'}));
             const searched=[1,2].map(id=>({id:`q${id}`,title:`Query ${id}`,artist:'Artist',album:'Album'}));
             const artistSongs=[1,2].map(id=>({id:`ar-s${id}`,title:`Artist song ${id}`,artist:'Artist One',album:'Album One'}));
-            const artist={id:'ar1',name:'Artist One',albumCount:1,album:[{id:'al1',name:'Album One',artist:'Artist One',song:artistSongs}]};
+            const likedKept=[{...liked[0],suffix:'mp3',bytes:100,keptAt:1}];
+            const artist={id:'ar1',name:'Artist One',albumCount:1,album:[{id:'al1',name:'Album One',artist:'Artist One',songCount:artistSongs.length}]};
             window.__calls=[];window.__plays=[];window.__random=0;
             let released=false,resolveSongs;
             const gate=new Promise(r=>resolveSongs=r);
@@ -44,16 +45,17 @@ const server=http.createServer((req,res)=>{
               window.__calls.push({command,args});
               if(command==='accounts_mode')return 'file';
               if(command==='native_audio_available')return false;
-              if(command==='keep_list')return scenario==='scopes'?keptOnly:scenario==='offline'?kept:[];
+              if(command==='keep_list')return scenario==='scopes'?keptOnly:scenario==='offline'?kept:scenario==='offline-liked'?likedKept:[];
               if(command==='keep_source')return `${location.origin}/kept/${args.songId}.wav`;
-              if(command==='cache_get')return JSON.stringify({version:1,savedAt:1,listType:'alphabeticalByName',albums:[],artists:[],playlists:[],songs:scenario==='offline'?[{id:'remote-only',title:'Not kept'}]:[],starred:{songs:[],artists:[],albums:[]},starredIds:[]});
+              if(command==='cache_get')return JSON.stringify({version:1,savedAt:1,listType:'alphabeticalByName',albums:[],artists:[],playlists:[],songs:scenario==='offline'?[{id:'remote-only',title:'Not kept'}]:[],starred:{songs:scenario==='offline-liked'?liked:[],artists:[],albums:[]},starredIds:scenario==='offline-liked'?liked.map(song=>song.id):[]});
               if(command==='subsonic_source')return {url:`${location.origin}/remote/${args.songId}.wav`};
               if(command==='subsonic_request'){
-                if(scenario==='offline')throw new Error('The server is unreachable');
+                if(scenario==='offline'||scenario==='offline-liked')throw new Error('The server is unreachable');
                 const endpoint=args.endpoint;
                 if(endpoint==='getAlbumList2')return ok({albumList2:{album:[]}});
                 if(endpoint==='getArtists')return ok({artists:{index:scenario==='scopes'?[{name:'A',artist:[{id:artist.id,name:artist.name,albumCount:1}]}]:[]}});
                 if(endpoint==='getArtist')return ok({artist});
+                if(endpoint==='getAlbum')return ok({album:{id:'al1',name:'Album One',artist:'Artist One',song:artistSongs}});
                 if(endpoint==='getPlaylists')return ok({playlists:{playlist:[]}});
                 if(endpoint==='getStarred2')return ok({starred2:{song:scenario==='scopes'?liked:[],album:[],artist:[]}});
                 if(endpoint==='search3')return ok({searchResult3:{song:searched,album:[],artist:[]}});
@@ -83,6 +85,16 @@ const server=http.createServer((req,res)=>{
               await page.waitForFunction(()=>window.__plays.length>0);
               const sources=await page.evaluate(()=>window.__plays);
               assert(sources.every(url=>url.includes('/kept/')),'offline shuffle must play kept audio, not remote-only cached rows');
+            } else if(scenario==='offline-liked'){
+              await page.locator('#libviews [data-view="favorites"]').tap();
+              await page.locator('#liblist .songrow').first().waitFor();
+              assert.equal(await page.locator('#liblist .songrow').count(),2,'offline Liked still lists every liked song');
+              await page.locator('#btn-shuffle-mobile').tap();
+              await page.waitForFunction(()=>window.__plays.length>0);
+              const sources=await page.evaluate(()=>window.__plays);
+              assert.deepEqual(sources.map(url=>new URL(url).pathname),['/kept/l1.wav'],'offline Liked shuffle queues only downloaded liked songs');
+              const toast=await page.locator('#toast').textContent();
+              assert(toast.includes('Shuffling 1 song'),`offline Liked shuffle reports its kept pool (${toast})`);
             } else if(scenario==='scopes'){
               const nav=page.getByRole('navigation',{name:'Main navigation'});
               for(const name of ['Library','Queue','Downloads','Settings'])
