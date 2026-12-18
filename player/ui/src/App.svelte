@@ -90,18 +90,42 @@
     else nowPlaying.publish();
   });
 
+  $effect(() => {
+    const resume = (): void => {
+      if (document.visibilityState !== "visible") return;
+      player.recoverPlayback();
+      nowPlaying.resume();
+    };
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pageshow", resume);
+    return () => {
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pageshow", resume);
+    };
+  });
+
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
   let compactQueueOpen = $state(false);
+  let compactQueueReturnFocus = $state("#qgrip");
 
   function openFullPlayer(): void {
     compactQueueOpen = false;
     fullscreen = true;
   }
 
-  function toggleCompactQueue(): void {
+  function closeCompactQueue(): void {
+    compactQueueOpen = false;
+  }
+
+  function toggleCompactQueue(from = "#qgrip"): void {
     if (fullscreen) return;
-    compactQueueOpen = !compactQueueOpen;
+    if (compactQueueOpen) {
+      compactQueueOpen = false;
+      return;
+    }
+    compactQueueReturnFocus = from;
+    compactQueueOpen = true;
   }
 
   const ready = $derived(session.status === "ready");
@@ -288,6 +312,9 @@
     serverLabel="Preview"
     onsignout={() => {}}
     onrename={() => {}}
+    queueOpen={compactQueueOpen}
+    onqueue={() => toggleCompactQueue("#appnav-queue")}
+    onclosequeue={closeCompactQueue}
   />
   <CompactPlayer
     {player}
@@ -298,7 +325,7 @@
     onlyrics={toggleLyrics}
   />
   {#if !fullscreen}
-    <CompactQueue {player} open={compactQueueOpen} onclose={() => (compactQueueOpen = false)} />
+    <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
   {/if}
 {:else if session.restoring}
   <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
@@ -328,6 +355,9 @@
       ononline={() => { session.offline = false; }}
       onsignout={() => void session.signOut()}
       onrename={(name) => session.rename(name)}
+      queueOpen={compactQueueOpen}
+      onqueue={() => toggleCompactQueue("#appnav-queue")}
+      onclosequeue={closeCompactQueue}
     />
     <CompactPlayer
       {player}
@@ -340,7 +370,7 @@
       onalbum={openAlbum}
     />
     {#if !fullscreen}
-      <CompactQueue {player} open={compactQueueOpen} onclose={() => (compactQueueOpen = false)} />
+      <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
     {/if}
   </div>
   <FullPlayer

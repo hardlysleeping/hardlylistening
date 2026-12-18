@@ -32,9 +32,11 @@
     player: PlayerStore;
     open: boolean;
     onclose: () => void;
+    /** Element id that opened the compact queue sheet; defaults to the bar's queue grip. */
+    returnFocus?: string;
   }
 
-  let { player, open, onclose }: Props = $props();
+  let { player, open, onclose, returnFocus = "#qgrip" }: Props = $props();
 
   /* Escape closes this sheet from `App`, which holds both layers and peels one per press — the
    * host's arrangement, where one document listener in `index.html` closes the queue first and the
@@ -114,7 +116,10 @@
     const inside = caret === null || caret === document.body || !!caret.closest?.("#playback-panel");
     if (!inside) return;
     const panel = document.getElementById("playback-panel");
-    const opener = panel?.closest("#player-full") ? "#pfqueue" : "#qgrip";
+    const preferred = returnFocus.startsWith("#") ? returnFocus : `#${returnFocus}`;
+    const opener = panel?.closest("#player-full")
+      ? "#pfqueue"
+      : document.querySelector(preferred) ? preferred : "#qgrip";
     document.querySelector<HTMLElement>(opener)?.focus({ preventScroll: true });
   });
 

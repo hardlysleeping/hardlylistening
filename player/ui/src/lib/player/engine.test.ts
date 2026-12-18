@@ -21,6 +21,7 @@ class FakeAudio {
   volume = 1;
   muted = false;
   paused = true;
+  ended = false;
   currentTime = 0;
   duration = Number.NaN;
   readyState = 0;
@@ -29,6 +30,7 @@ class FakeAudio {
   load = vi.fn(() => {});
   play = vi.fn(async () => {
     this.paused = false;
+    this.ended = false;
     this.fire("play");
     this.fire("playing");
   });
@@ -512,6 +514,98 @@ describe("the element that is playing", () => {
     expect(engine.element).toBe(active as unknown as HTMLAudioElement);
     expect(active.src).toBe("https://music.example.com/rest/stream?id=two");
     expect(active.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands the next song over on the iOS element without forcing a redundant load", () => {
+    /* Assigning `src` already starts the media element's load algorithm. Calling load() again
+       immediately after a track ends aborts that load on WebKit, which can cost the car/Bluetooth
+       audio session before the next play() gets a chance. */
+    const { engine, elements } = harness(false, true);
+    const [active] = elements as [FakeAudio];
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    const loadsBefore = active.load.mock.calls.length;
+
+    engine.setSource("https://music.example.com/rest/stream?id=two");
+
+    expect(active.src).toBe("https://music.example.com/rest/stream?id=two");
+    expect(active.load.mock.calls.length).toBe(loadsBefore);
+  });
+});
+
+describe("a car Bluetooth interruption", () => {
+  it("keeps the intent to play through an unasked pause and resumes on the next signal", () => {
+    const { engine, events, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    events.playing.mockClear();
+
+    first.currentTime = 32;
+    first.pause(); // the head unit or WebKit pauses the element without our asking
+
+    expect(events.playing).toHaveBeenLastCalledWith(false);
+    expect(first.paused).toBe(true);
+
+    engine.recover();
+
+    expect(first.play).toHaveBeenCalledTimes(2);
+    expect(first.paused).toBe(false);
+  });
+
+  it("leaves a pause the listener asked for paused", () => {
+    const { engine, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    engine.pause();
+    const playsBefore = first.play.mock.calls.length;
+
+    engine.recover();
+
+    expect(first.play).toHaveBeenCalledTimes(playsBefore);
+    expect(first.paused).toBe(true);
+  });
+
+  it("restarts an ended track from zero when play is pressed after the queue ends", () => {
+    const { engine, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    first.currentTime = 200;
+    first.duration = 200;
+    first.ended = true;
+    engine.pause();
+
+    engine.play();
+
+    expect(first.currentTime).toBe(0);
+    expect(first.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the intent through a platform refusal, and a later signal asks again", async () => {
+    const { engine, events, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    first.play.mockRejectedValue(
+      Object.assign(new Error("no gesture while the car session deactivates"), { name: "NotAllowedError" }),
+    );
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events.playing).toHaveBeenLastCalledWith(false);
+    expect(events.error).toHaveBeenCalledWith("The app was not allowed to start the sound");
+
+    first.play.mockImplementation(async () => {
+      first.paused = false;
+      first.ended = false;
+      first.fire("play");
+      first.fire("playing");
+    });
+    const playsBefore = first.play.mock.calls.length;
+    engine.recover();
+
+    expect(first.play.mock.calls.length).toBeGreaterThan(playsBefore);
+    expect(first.paused).toBe(false);
   });
 });
 

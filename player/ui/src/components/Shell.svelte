@@ -46,9 +46,15 @@
     released: string;
     /** No server this launch: the library on screen is what this device remembers. */
     offline?: boolean;
+    /** Whether the player-level queue sheet is open. */
+    queueOpen?: boolean;
+    /** Toggle the player-level queue sheet. */
+    onqueue?: () => void;
+    /** Close the queue sheet when another destination is chosen. */
+    onclosequeue?: () => void;
   }
 
-  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false }: Props = $props();
+  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, queueOpen = false, onqueue, onclosequeue }: Props = $props();
 
   let settingsOpen = $state(false);
 
@@ -138,11 +144,17 @@
   let gridStyle = $state<GridStyle>(rememberedGridStyle);
 
   const detail = $derived(library.album ?? library.artist ?? library.playlist);
-  const shuffleTitle = $derived(
-    library.playlist ? `Shuffle ${library.playlist.name}`
-      : library.album ? `Shuffle ${library.album.name}`
-      : "Shuffle your library",
-  );
+  const libraryDestination = $derived(tab !== "kept");
+  const shuffleTitle = $derived.by(() => {
+    if (library.playlist) return `Shuffle ${library.playlist.name}`;
+    if (library.album) return `Shuffle ${library.album.name}`;
+    if (library.artist) return `Shuffle ${library.artist.name}`;
+    if (searching && query.trim() && tab !== "albums") return "Shuffle search results";
+    if (tab === "kept") return "Shuffle downloads";
+    if (tab === "favorites") return "Shuffle Liked";
+    if (tab === "songs") return "Shuffle Songs";
+    return "Shuffle your library";
+  });
 
   // The host marks the document while its bar is up (`body.hasplayer`), and its own rules lift
   // the floating Back/Forward over the bar and pad the page under it. Setting the same class is
@@ -184,6 +196,12 @@
     return [];
   });
 
+  const shown = $derived.by(() => {
+    const needle = searching ? query : "";
+    if (!needle) return songs;
+    return songs.filter((song) => matches(song, needle));
+  });
+
   const count = $derived.by(() => {
     if (library.album) return library.album.song?.length ?? 0;
     if (library.artist) return library.artist.album?.length ?? 0;
@@ -196,6 +214,7 @@
   });
 
   function open(next: Tab): void {
+    onclosequeue?.();
     selectionMode = false;
     selectedIds = new Set();
     tab = next;
@@ -302,9 +321,9 @@
     if (song) void player.playSong(song);
   }
 
-  /* Shuffle the open collection when there is one; otherwise use the current library/offline
-     pool. The header and the playlist's own Shuffle button share this path, so a playlist
-     detail always replaces the queue with that playlist's shuffled order. */
+  /* Shuffle what the active view is showing. Collection details and the artist page are songs
+     already in hand; Downloads, Liked, search results and Songs are their own pools; the root
+     library (and an offline device) falls back to the server's song page or kept copies. */
   let shuffling = $state(false);
   async function shuffleContext(): Promise<void> {
     if (shuffling) return;
@@ -319,6 +338,68 @@
         }
         await player.playQueue(shuffled(list), 0);
         say(`Shuffling ${collection.name}`);
+        return;
+      }
+
+      if (library.artist) {
+        const local = offline || !navigator.onLine;
+        const all = await artistSongs(library.artist);
+        const list = local ? all.filter((song) => keep.has(song.id)) : all;
+        if (!list.length) {
+          say(local && all.length ? "No songs from this artist downloaded for offline shuffle yet." : "No songs in this artist yet.");
+          return;
+        }
+        await player.playQueue(shuffled(list), 0);
+        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        return;
+      }
+
+      if (searching && query.trim() && tab !== "albums") {
+        const local = offline || !navigator.onLine;
+        const list = local ? shown.filter((song) => keep.has(song.id)) : shown.slice();
+        if (!list.length) {
+          say(local && shown.length ? "No downloaded songs match that for offline shuffle." : "No songs match that.");
+          return;
+        }
+        await player.playQueue(shuffled(list), 0);
+        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        return;
+      }
+
+      if (tab === "kept") {
+        const list = keptSongs.slice();
+        if (!list.length) {
+          say("No songs downloaded for offline shuffle yet.");
+          return;
+        }
+        await player.playQueue(shuffled(list), 0);
+        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        return;
+      }
+
+      if (tab === "favorites") {
+        const local = offline || !navigator.onLine;
+        const list = local
+          ? library.starred.songs.filter((song) => keep.has(song.id))
+          : library.starred.songs.slice();
+        if (!list.length) {
+          say(local && library.starred.songs.length ? "No liked songs downloaded for offline shuffle yet." : library.error || "No liked songs to shuffle yet.");
+          return;
+        }
+        await player.playQueue(shuffled(list), 0);
+        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        return;
+      }
+
+      if (tab === "songs" && !(offline || !navigator.onLine)) {
+        if (!library.songs.length) await library.loadSongs();
+        const list = library.songs.slice();
+        if (!list.length) {
+          say(library.error || "No songs to shuffle yet.");
+          return;
+        }
+        await player.playQueue(shuffled(list), 0);
+        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
         return;
       }
 
@@ -724,12 +805,6 @@
     await library.search(text);
   }
 
-  const shown = $derived.by(() => {
-    const needle = searching ? query : "";
-    if (!needle) return songs;
-    return songs.filter((song) => matches(song, needle));
-  });
-
   // The wall and the album list are drawn from the server's own order, so a sort has to be
   // applied here. Song lists sort themselves (`SongTable`), and nothing else does.
   const orderedAlbums = $derived(sortAlbums(library.albums, sort, dir));
@@ -1076,6 +1151,28 @@
   function artistAlbums(artist: Artist): Album[] {
     return artist.album ?? [];
   }
+
+  /* Standard `getArtist` answers list an artist's albums without tracks; only `getAlbum` carries
+     them. Fetch the missing ones (falling back to the device copy when offline) before shuffling,
+     keeping the albums that do answer so one refusal cannot empty the whole artist. */
+  async function artistSongs(artist: Artist): Promise<Song[]> {
+    const lists = await Promise.all(
+      artistAlbums(artist).map(async (album) => {
+        if (album.song?.length) return album.song;
+        try {
+          return (await library.offlineAlbum(album.id)).song ?? [];
+        } catch {
+          return [];
+        }
+      }),
+    );
+    return lists.flat();
+  }
+
+  function openSettings(): void {
+    onclosequeue?.();
+    settingsOpen = true;
+  }
 </script>
 
 <section id="view-library" class="player-shell" class:detail-open={Boolean(detail)} bind:this={shellRoot}>
@@ -1112,7 +1209,7 @@
           class="who"
           title={`${who} · ${serverLabel} — settings`}
           aria-label={`Signed in as ${who} — open settings`}
-          onclick={() => (settingsOpen = true)}
+          onclick={() => openSettings()}
         >{who}</button>
       </div>
     </div>
@@ -1162,13 +1259,10 @@
 
   <nav id="appnav" class="tabs player-mobile-nav" aria-label="Main navigation">
     <div class="navmain">
-      <button type="button" class="tab" class:on={tab === "albums"} aria-current={tab === "albums" ? "page" : undefined} onclick={() => open("albums")}>Albums</button>
-      <button type="button" class="tab" class:on={tab === "songs"} aria-current={tab === "songs" ? "page" : undefined} onclick={() => open("songs")}>Songs</button>
-      <button type="button" class="tab" class:on={tab === "artists"} aria-current={tab === "artists" ? "page" : undefined} onclick={() => open("artists")}>Artists</button>
-      <button type="button" class="tab" class:on={tab === "playlists"} aria-current={tab === "playlists" ? "page" : undefined} onclick={() => open("playlists")}>Playlists</button>
-      <button type="button" class="tab" class:on={tab === "favorites"} aria-current={tab === "favorites" ? "page" : undefined} onclick={() => open("favorites")}>Liked</button>
-      <button type="button" class="tab" class:on={tab === "kept"} aria-current={tab === "kept" ? "page" : undefined} onclick={() => open("kept")}>Downloads</button>
-      <button type="button" class="tab" onclick={() => (settingsOpen = true)}>Settings</button>
+      <button type="button" class="tab" class:on={libraryDestination} aria-current={libraryDestination ? "page" : undefined} onclick={() => open("albums")}>Library</button>
+      <button type="button" class="tab" id="appnav-queue" class:on={queueOpen} aria-expanded={queueOpen} aria-controls="playback-panel" onclick={() => onqueue?.()}>Queue</button>
+      <button type="button" class="tab" class:on={tab === "kept" && !detail} aria-current={tab === "kept" && !detail ? "page" : undefined} onclick={() => open("kept")}>Downloads</button>
+      <button type="button" class="tab" onclick={() => openSettings()}>Settings</button>
     </div>
   </nav>
   <div id="toast" class:on={!!notice} role="status" aria-live="polite">
