@@ -353,9 +353,10 @@
       }
 
       if (searching && query.trim() && tab !== "albums") {
-        const list = shown.slice();
+        const local = offline || !navigator.onLine;
+        const list = local ? shown.filter((song) => keep.has(song.id)) : shown.slice();
         if (!list.length) {
-          say("No songs match that.");
+          say(local && shown.length ? "No downloaded songs match that for offline shuffle." : "No songs match that.");
           return;
         }
         await player.playQueue(shuffled(list), 0);
