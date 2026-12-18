@@ -755,3 +755,42 @@ describe("a row tap", () => {
     expect(player.upNext).toEqual([]);
   });
 });
+
+describe("now-playing metadata milestones", () => {
+  it("clears the previous song's cover before the next song's cover resolves", async () => {
+    let resolveB!: (url: string | null) => void;
+    const cover = vi.fn((id?: string) => {
+      if (id === "art-a") return Promise.resolve("https://server/art-a");
+      return new Promise<string | null>((resolve) => { resolveB = resolve; });
+    });
+    const server = { ...okServer(), cover } as unknown as MusicServer;
+    const { player } = store(server);
+    const a: Song = { id: "a", title: "A", duration: 100, coverArt: "art-a" };
+    const b: Song = { id: "b", title: "B", duration: 100, coverArt: "art-b" };
+
+    await player.playQueue([a, b], 0);
+    await vi.waitFor(() => expect(player.cover).toBe("https://server/art-a"));
+
+    await player.playQueue([a, b], 1);
+
+    expect(player.track?.id).toBe("b");
+    // The media tag is built from player.cover the moment the track changes: the previous song's
+    // artwork must never stand in for the new one while the new cover is still being fetched.
+    expect(player.cover).toBeNull();
+    resolveB("https://server/art-b");
+    await vi.waitFor(() => expect(player.cover).toBe("https://server/art-b"));
+  });
+
+  it("forwards an engine milestone to the registered handler and stops after unregistering", () => {
+    const { player } = store(okServer());
+    const handler = vi.fn();
+    const stop = player.useMilestoneHandler(handler);
+
+    player.engineEvents.milestone!("emptied");
+    expect(handler).toHaveBeenCalledWith("emptied");
+
+    stop();
+    player.engineEvents.milestone!("loadedmetadata");
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+});

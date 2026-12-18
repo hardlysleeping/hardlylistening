@@ -17,6 +17,9 @@ import type { Song } from "../subsonic";
 
 export type Repeat = "off" | "all" | "one";
 
+/** Load milestones a media element reports; each one re-publishes the now-playing tag. */
+export type MediaMilestone = "loadedmetadata" | "canplay" | "playing" | "emptied";
+
 export interface EngineEvents {
   /** Fired while playing, roughly four times a second. */
   time(positionSeconds: number, durationSeconds: number): void;
@@ -30,6 +33,8 @@ export interface EngineEvents {
    * it was asked to. The store updates what it shows; it does not start anything.
    */
   track?(index: number): void;
+  /** A load milestone on the active element, e.g. `emptied` dropping the lock-screen tag. */
+  milestone?(kind: MediaMilestone): void;
 }
 
 export interface AudioEngine {
@@ -79,6 +84,21 @@ export interface AudioEngine {
 /** What `preload` leaves behind: enough buffered to start without asking the network again. */
 const HAVE_CURRENT_DATA = 2;
 
+/** The slice of the Web Audio Session API a phone WebView exposes (Safari 16.4+). */
+interface PageAudioSession {
+  type?: string;
+  state?: string;
+  addEventListener?(name: string, handler: () => void): void;
+  removeEventListener?(name: string, handler: () => void): void;
+}
+
+function pageAudioSession(): PageAudioSession | null {
+  if (typeof navigator === "undefined") return null;
+  const session = (navigator as Navigator & { audioSession?: unknown }).audioSession;
+  if (!session || typeof session !== "object") return null;
+  return session as PageAudioSession;
+}
+
 export class WebAudioEngine implements AudioEngine {
   readonly kind = "web" as const;
   readonly ownsQueue = false;
@@ -89,6 +109,13 @@ export class WebAudioEngine implements AudioEngine {
   #standby: HTMLAudioElement;
   #events: EngineEvents;
   #makeAudio: () => HTMLAudioElement;
+  #audioSession: PageAudioSession | null;
+  /** A phone may interrupt this page's audio session (the car route, another app) and end it later. */
+  #audioSessionChanged = (): void => {
+    if (!this.#playIntent || !this.#interrupted) return;
+    if (this.#audioSession?.state === "interrupted") return;
+    this.recover();
+  };
   /** iOS WebKit is less reliable when sequential tracks move between media elements. */
   #singleElementPlayback: boolean;
   #lastDuration = 0;
@@ -125,6 +152,14 @@ export class WebAudioEngine implements AudioEngine {
   ) {
     this.#events = events;
     this.#makeAudio = make;
+    this.#audioSession = pageAudioSession();
+    if (this.#audioSession?.addEventListener) {
+      try {
+        this.#audioSession.addEventListener("statechange", this.#audioSessionChanged);
+      } catch {
+        /* A session without events still plays; recovery falls back to visibility/pageshow. */
+      }
+    }
     const agent = typeof navigator === "undefined" ? "" : navigator.userAgent;
     const platform = typeof navigator === "undefined" ? "" : navigator.platform;
     this.#singleElementPlayback = options.singleElementPlayback ??
@@ -172,10 +207,22 @@ export class WebAudioEngine implements AudioEngine {
       if (mine()) this.#events.loading(true);
     });
     audio.addEventListener("playing", () => {
-      if (mine()) this.#events.loading(false);
+      if (!mine()) return;
+      this.#events.loading(false);
+      this.#events.milestone?.("playing");
     });
     audio.addEventListener("canplay", () => {
-      if (mine()) this.#events.loading(false);
+      if (!mine()) return;
+      this.#events.loading(false);
+      this.#events.milestone?.("canplay");
+    });
+    audio.addEventListener("loadedmetadata", () => {
+      if (mine()) this.#events.milestone?.("loadedmetadata");
+    });
+    // Assigning a new src or calling load() on the active element detaches its resource, and
+    // WebKit drops the now-playing tag with it; re-tagging here puts it back.
+    audio.addEventListener("emptied", () => {
+      if (mine()) this.#events.milestone?.("emptied");
     });
     audio.addEventListener("error", () => {
       if (!mine()) return;
@@ -319,9 +366,27 @@ export class WebAudioEngine implements AudioEngine {
     this.#standby.load();
   }
 
+  /**
+   * Declare music playback before asking the element to start.
+   *
+   * iOS chooses the web audio session category when audio starts and defaults to ambient while
+   * nothing is audible. An ambient session mixes with whatever already holds the car route
+   * (Apple Music) instead of interrupting it; an explicit playback session takes over the route.
+   */
+  #claimPlaybackSession(): void {
+    const session = this.#audioSession;
+    if (!session) return;
+    try {
+      if (session.type !== "playback") session.type = "playback";
+    } catch {
+      /* Older WebKit without the Audio Session API keeps its element-driven category. */
+    }
+  }
+
   play(): void {
     this.#playIntent = true;
     this.#interrupted = false;
+    this.#claimPlaybackSession();
     this.#equalizer?.resume();
     const requestGeneration = ++this.#playRequestGeneration;
     const sourceGeneration = this.#sourceGeneration;
@@ -480,6 +545,13 @@ export class WebAudioEngine implements AudioEngine {
   destroy(): void {
     this.#sourceGeneration += 1;
     this.#playRequestGeneration += 1;
+    if (this.#audioSession?.removeEventListener) {
+      try {
+        this.#audioSession.removeEventListener("statechange", this.#audioSessionChanged);
+      } catch {
+        /* nothing to release */
+      }
+    }
     this.#equalizer?.destroy();
     this.#drop(this.#active);
     this.#drop(this.#standby);

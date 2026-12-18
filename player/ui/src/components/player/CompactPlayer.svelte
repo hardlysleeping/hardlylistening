@@ -17,6 +17,8 @@
   import Subtitle from "../Subtitle.svelte";
   import { fitMarquee, MARQUEE_BAR } from "../../lib/ui/marquee";
   import { bindCompactDrag } from "../../lib/ui/compact-drag";
+  import type { KeepStore } from "../../lib/keep/store.svelte";
+  import KeepControl from "./KeepControl.svelte";
 
   interface Props {
     player: PlayerStore;
@@ -27,12 +29,13 @@
     hideVolume?: boolean;
     onlyrics: () => void;
     /**
-     * The host's "add to library" chip. It is `false` in the public player: that control writes
-     * to a HardlyListening catalogue, which this client does not have. The slot is kept behind a
-     * prop so the layout can be proved identical to the baseline while the shipped player
-     * carries only its own controls.
+     * The host's add-to-library slot. The shipped player fills it with the download control when
+     * this device can keep songs (`keep.ready`); the prop also keeps the empty slot present for
+     * the parity preview at `?save=1`, where it matches the baseline's slot geometry.
      */
     saveSlot?: boolean;
+    /** Kept copies: fills the save slot with a download control when this device holds songs. */
+    keep?: KeepStore;
     /** The artist · album line is two links on the host, and each opens a screen here too. */
     onartist?: (id: string, name: string) => void;
     onalbum?: (id: string, name: string) => void;
@@ -42,7 +45,7 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, onqueue, onopen, queueOpen = false, hideVolume = false, saveSlot = false, onartist, onalbum }: Props = $props();
+  let { player, onqueue, onopen, queueOpen = false, hideVolume = false, saveSlot = false, keep, onartist, onalbum }: Props = $props();
 
   let titleEl = $state<HTMLDivElement>();
   let bar = $state<HTMLDivElement>();
@@ -211,8 +214,12 @@
     aria-pressed={player.liked}
     class:on={player.liked}
     onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
-  {#if saveSlot}
-    <span class="plsave" id="plsave"></span>
+  {#if saveSlot || (keep?.ready && player.track)}
+    <span class="plsave" id="plsave">
+      {#if keep?.ready && player.track}
+        <KeepControl {keep} song={player.track} />
+      {/if}
+    </span>
   {/if}
   <button class="plartwrap" id="plartwrap" title="Open album" onclick={() => onopen()}>
     <img id="plart" alt="" src={player.cover ?? ""} style:visibility={player.cover ? "visible" : "hidden"} />

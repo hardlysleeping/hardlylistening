@@ -162,6 +162,50 @@ describe("NowPlaying", () => {
     ]);
   });
 
+  it("re-tags on a media-element milestone even when the song and cover are unchanged", () => {
+    /* WebKit drops the now-playing tag whenever the element detaches its resource (an `emptied`
+       milestone) and the head unit does not ask again. A tag published once per track change is
+       therefore gone until the next song; every milestone re-publishes it. */
+    const { session } = fakeSession();
+    const tag = vi.fn();
+    class Metadata {
+      constructor(init: unknown) {
+        tag(init);
+      }
+    }
+    const now = new NowPlaying({ source: snapshot().source, target: fakeTarget(), session, metadata: Metadata });
+
+    now.publish();
+    expect(tag).toHaveBeenCalledTimes(1);
+    const claimed = (session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    now.retag();
+    now.retag();
+
+    expect(tag).toHaveBeenCalledTimes(3);
+    expect(tag.mock.calls[2]![0]).toEqual(tag.mock.calls[0]![0]);
+    expect((session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(claimed);
+  });
+
+  it("keeps the published timeline high-water mark when a milestone re-tags the same song", () => {
+    const { session } = fakeSession();
+    const time = clock();
+    const { source, set } = snapshot({ position: 60 });
+    const now = new NowPlaying({ source, target: fakeTarget(), session, metadata: null, now: time.now });
+
+    now.publish();
+    expect(session.setPositionState).toHaveBeenLastCalledWith({ duration: 200, playbackRate: 1, position: 60 });
+
+    time.advance(250);
+    now.retag();
+    expect(session.setPositionState).toHaveBeenCalledTimes(1);
+
+    time.advance(POSITION_INTERVAL_MS);
+    set({ position: 59.8 });
+    now.publish();
+    expect(session.setPositionState).toHaveBeenLastCalledWith({ duration: 200, playbackRate: 1, position: 60 });
+  });
+
   it("re-claims the transport on a track change, because a session drops its handlers", () => {
     const { session } = fakeSession();
     const { source, set } = snapshot();

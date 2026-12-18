@@ -62,6 +62,7 @@ function harness(resetOnLoad = false, singleElementPlayback = false) {
     playing: vi.fn(),
     loading: vi.fn(),
     error: vi.fn(),
+    milestone: vi.fn(),
   };
   const engine = new WebAudioEngine(
     events as unknown as EngineEvents,
@@ -74,6 +75,32 @@ function harness(resetOnLoad = false, singleElementPlayback = false) {
     { singleElementPlayback },
   );
   return { engine, events, elements };
+}
+
+function fakeAudioSession(initial = "ambient") {
+  const listeners = new Map<string, Set<() => void>>();
+  const session = {
+    type: initial,
+    state: "inactive",
+    addEventListener: vi.fn((name: string, handler: () => void) => {
+      const set = listeners.get(name) ?? new Set();
+      set.add(handler);
+      listeners.set(name, set);
+    }),
+    removeEventListener: vi.fn((name: string, handler: () => void) => {
+      listeners.get(name)?.delete(handler);
+    }),
+    fire(name: string): void {
+      for (const handler of listeners.get(name) ?? []) handler();
+    },
+  };
+  vi.stubGlobal("navigator", {
+    userAgent: "",
+    platform: "",
+    maxTouchPoints: 0,
+    audioSession: session,
+  });
+  return session;
 }
 
 function fakeAudioContext() {
@@ -484,6 +511,40 @@ describe("the element that is playing", () => {
     expect(events.time).toHaveBeenCalledWith(7, 0);
   });
 
+  it("reports media milestones from the active element only, never from the standby or a spent one", () => {
+    /* The lock screen tag is re-published on every load milestone because WebKit drops it when
+       the element detaches a resource. The standby element loading ahead or the spent element
+       being unloaded after a swap must not re-tag the current song. */
+    const { engine, events, elements } = harness();
+    const [first, second] = elements as [FakeAudio, FakeAudio];
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.preload("https://music.example.com/rest/stream?id=two");
+
+    first.fire("loadedmetadata");
+    first.fire("canplay");
+    first.fire("playing");
+    first.fire("emptied");
+    expect(events.milestone.mock.calls.map(([kind]) => kind)).toEqual([
+      "loadedmetadata", "canplay", "playing", "emptied",
+    ]);
+
+    events.milestone.mockClear();
+    second.fire("loadedmetadata");
+    second.fire("canplay");
+    second.fire("playing");
+    second.fire("emptied");
+    expect(events.milestone).not.toHaveBeenCalled();
+
+    second.readyState = 3;
+    engine.setSource("https://music.example.com/rest/stream?id=two");
+    first.fire("emptied");
+    first.fire("loadedmetadata");
+    expect(events.milestone).not.toHaveBeenCalled();
+
+    second.fire("loadedmetadata");
+    expect(events.milestone.mock.calls.map(([kind]) => kind)).toEqual(["loadedmetadata"]);
+  });
+
   it("keeps the level across a swap", () => {
     const { engine, elements } = harness();
     const [first, second] = elements as [FakeAudio, FakeAudio];
@@ -529,6 +590,73 @@ describe("the element that is playing", () => {
 
     expect(active.src).toBe("https://music.example.com/rest/stream?id=two");
     expect(active.load.mock.calls.length).toBe(loadsBefore);
+  });
+});
+
+describe("taking over from another app on the car audio route", () => {
+  it("declares a playback audio session before calling play", () => {
+    /* iOS picks the web audio session category when playback starts. Without an explicit
+       playback type, a session launched while Apple Music holds the car route can stay
+       ambient/mixed: play() runs but no sound takes over the head unit. */
+    const session = fakeAudioSession("ambient");
+    try {
+      const { engine, elements } = harness(false, true);
+      const [active] = elements as [FakeAudio];
+      let typeAtPlay = "";
+      active.play.mockImplementation(async () => {
+        typeAtPlay = session.type;
+        active.paused = false;
+        active.ended = false;
+        active.fire("play");
+        active.fire("playing");
+      });
+
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      engine.play();
+
+      expect(session.type).toBe("playback");
+      expect(typeAtPlay).toBe("playback");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("resumes an interrupted play when the platform audio session becomes active again", () => {
+    const session = fakeAudioSession();
+    try {
+      const { engine, elements } = harness(false, true);
+      const [active] = elements as [FakeAudio];
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      engine.play();
+      active.pause(); // Apple Music or the car route takes the session
+
+      session.state = "active";
+      session.fire("statechange");
+
+      expect(active.play).toHaveBeenCalledTimes(2);
+      expect(active.paused).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not resume after the listener deliberately paused", () => {
+    const session = fakeAudioSession();
+    try {
+      const { engine, elements } = harness(false, true);
+      const [active] = elements as [FakeAudio];
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      engine.play();
+      engine.pause();
+
+      session.state = "active";
+      session.fire("statechange");
+
+      expect(active.play).toHaveBeenCalledTimes(1);
+      expect(active.paused).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
