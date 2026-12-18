@@ -18,7 +18,7 @@ const server=http.createServer((req,res)=>{
     for(const engine of (process.env.HL_BROWSER || 'chromium,webkit').split(',')) {
       const browser=await engines[engine].launch();
       try {
-        for(const scenario of ['loading','offline','offline-liked','offline-search','empty','scopes']) {
+        for(const scenario of ['loading','offline','offline-liked','offline-search','offline-artist','empty','scopes']) {
           const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
           page.setDefaultTimeout(6000);
           const errors=[]; page.on('pageerror',e=>errors.push(e.message));
@@ -31,6 +31,7 @@ const server=http.createServer((req,res)=>{
             const artistSongs=[1,2].map(id=>({id:`ar-s${id}`,title:`Artist song ${id}`,artist:'Artist One',album:'Album One'}));
             const likedKept=[{...liked[0],suffix:'mp3',bytes:100,keptAt:1}];
             const searchKept=[{...songs[0],suffix:'mp3',bytes:100,keptAt:1}];
+            const artistKept=[{...artistSongs[0],suffix:'mp3',bytes:100,keptAt:1}];
             const artist={id:'ar1',name:'Artist One',albumCount:1,album:[{id:'al1',name:'Album One',artist:'Artist One',songCount:artistSongs.length}]};
             window.__calls=[];window.__plays=[];window.__random=0;
             let released=false,resolveSongs;
@@ -46,12 +47,12 @@ const server=http.createServer((req,res)=>{
               window.__calls.push({command,args});
               if(command==='accounts_mode')return 'file';
               if(command==='native_audio_available')return false;
-              if(command==='keep_list')return scenario==='scopes'?keptOnly:scenario==='offline'?kept:scenario==='offline-liked'?likedKept:scenario==='offline-search'?searchKept:[];
+              if(command==='keep_list')return scenario==='scopes'?keptOnly:scenario==='offline'?kept:scenario==='offline-liked'?likedKept:scenario==='offline-search'?searchKept:scenario==='offline-artist'?artistKept:[];
               if(command==='keep_source')return `${location.origin}/kept/${args.songId}.wav`;
-              if(command==='cache_get')return JSON.stringify({version:1,savedAt:1,listType:'alphabeticalByName',albums:[],artists:[],playlists:[],songs:scenario==='offline'?[{id:'remote-only',title:'Not kept'}]:scenario==='offline-search'?songs:[],starred:{songs:scenario==='offline-liked'?liked:[],artists:[],albums:[]},starredIds:scenario==='offline-liked'?liked.map(song=>song.id):[]});
+              if(command==='cache_get')return JSON.stringify({version:1,savedAt:1,listType:'alphabeticalByName',albums:[],artists:scenario==='offline-artist'?[{id:'ar1',name:'Artist One',albumCount:1}]:[],playlists:[],songs:scenario==='offline'?[{id:'remote-only',title:'Not kept'}]:scenario==='offline-search'?songs:[],starred:{songs:scenario==='offline-liked'?liked:[],artists:[],albums:[]},starredIds:scenario==='offline-liked'?liked.map(song=>song.id):[],details:scenario==='offline-artist'?{albums:{al1:{id:'al1',name:'Album One',artist:'Artist One',song:artistSongs}},artists:{ar1:artist},playlists:{}}:undefined});
               if(command==='subsonic_source')return {url:`${location.origin}/remote/${args.songId}.wav`};
               if(command==='subsonic_request'){
-                if(scenario==='offline'||scenario==='offline-liked'||scenario==='offline-search')throw new Error('The server is unreachable');
+                if(scenario==='offline'||scenario==='offline-liked'||scenario==='offline-search'||scenario==='offline-artist')throw new Error('The server is unreachable');
                 const endpoint=args.endpoint;
                 if(endpoint==='getAlbumList2')return ok({albumList2:{album:[]}});
                 if(endpoint==='getArtists')return ok({artists:{index:scenario==='scopes'?[{name:'A',artist:[{id:artist.id,name:artist.name,albumCount:1}]}]:[]}});
@@ -109,6 +110,17 @@ const server=http.createServer((req,res)=>{
               assert.deepEqual(sources.map(url=>new URL(url).pathname),['/kept/s1.wav'],'offline search shuffle queues only downloaded matches');
               const toast=await page.locator('#toast').textContent();
               assert(toast.includes('Shuffling 1 song'),`offline search shuffle reports its kept pool (${toast})`);
+            } else if(scenario==='offline-artist'){
+              await page.locator('#libviews [data-view="artists"]').tap();
+              await page.getByRole('button',{name:/Artist One/}).tap();
+              await page.getByRole('heading',{name:'Artist One',exact:true}).waitFor();
+              await page.setViewportSize({width:1280,height:900});
+              await page.locator('#btn-shuffle').tap();
+              await page.waitForFunction(()=>window.__plays.length>0);
+              const sources=await page.evaluate(()=>window.__plays);
+              assert.deepEqual(sources.map(url=>new URL(url).pathname),['/kept/ar-s1.wav'],'offline artist shuffle queues only downloaded tracks');
+              const toast=await page.locator('#toast').textContent();
+              assert(toast.includes('Shuffling 1 song'),`offline artist shuffle reports its kept pool (${toast})`);
             } else if(scenario==='scopes'){
               const nav=page.getByRole('navigation',{name:'Main navigation'});
               for(const name of ['Library','Queue','Downloads','Settings'])

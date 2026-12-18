@@ -342,9 +342,11 @@
       }
 
       if (library.artist) {
-        const list = await artistSongs(library.artist);
+        const local = offline || !navigator.onLine;
+        const all = await artistSongs(library.artist);
+        const list = local ? all.filter((song) => keep.has(song.id)) : all;
         if (!list.length) {
-          say("No songs in this artist yet.");
+          say(local && all.length ? "No songs from this artist downloaded for offline shuffle yet." : "No songs in this artist yet.");
           return;
         }
         await player.playQueue(shuffled(list), 0);
