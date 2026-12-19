@@ -91,6 +91,9 @@ function nativeFixture() {
       case "getAlbumList2": payload = { albumList2: { album: albums } }; break;
       case "getArtists": payload = { artists: { index: [{ name: "A", artist: artists }] } }; break;
       case "getAlbum": {
+        if (window.fixtureHoldAlbum) {
+          await new Promise((resolve) => { window.fixtureReleaseAlbum = resolve; });
+        }
         const album = albums.find((entry) => entry.id === id) || albums[0];
         payload = { album: { ...album, song: songs.filter((song) => song.albumId === album.id) } }; break;
       }
@@ -109,7 +112,10 @@ function nativeFixture() {
       case "unstar": starred.songs = starred.songs.filter((entry) => entry.id !== id); break;
       case "getStarred2":
       case "getStarred": payload = { starred2: { song: starred.songs } }; break;
-      case "search3": payload = { searchResult3: { album: [], artist: [], song: [] } }; break;
+      case "search3": payload = { searchResult3: {
+        album: params.query === "remote" ? [{ id: "remote", name: "Remote Album", artist: "Remote Artist", coverArt: "remote-art", songCount: 1 }] : [],
+        artist: [], song: [],
+      } }; break;
       case "getNowPlaying": payload = { nowPlaying: { entry: [{ ...songs[0], username: "Alex", minutesAgo: 0 }] } }; break;
     }
     return { "subsonic-response": { status: "ok", version: "1.16.1", type: "hardlylistening", ...payload } };
@@ -183,6 +189,20 @@ async function testPhone(browser, width, height) {
     await heading("Winter Static").waitFor();
     await button("Back").click();
     await button("List").click();
+    await search.fill("remote");
+    const remote = page.locator(".albumrow", { hasText: "Remote Album" });
+    await remote.waitFor();
+    await remote.locator("img").waitFor();
+    assert(await remote.locator("img").evaluate((img) => img.complete && img.naturalWidth > 1));
+    await button("Clear search").click();
+    await page.evaluate(() => { window.fixtureHoldAlbum = true; });
+    await page.locator(".albumrow", { hasText: "Winter Static" }).click();
+    await page.waitForFunction(() => typeof window.fixtureReleaseAlbum === "function");
+    await button("Settings").click();
+    await page.evaluate(() => { window.fixtureHoldAlbum = false; window.fixtureReleaseAlbum(); });
+    await page.waitForTimeout(150);
+    await page.getByRole("region", { name: "Settings" }).waitFor();
+    await button("Close settings").click();
     await page.locator(".albumrow", { hasText: "Winter Static" }).click();
     await heading("Winter Static").waitFor();
     await root();
@@ -302,6 +322,18 @@ async function testPhone(browser, width, height) {
   const browser = await engine.launch({ headless: true });
   try {
     for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) await testPhone(browser, width, height);
+    const wide = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+    try {
+      await wide.addInitScript(nativeFixture);
+      await wide.goto("http://127.0.0.1:" + server.address().port + "/");
+      await wide.locator("#appnav").waitFor();
+      const layout = await wide.locator("#appnav").evaluate((nav) => {
+        const box = nav.getBoundingClientRect();
+        return { height: box.height, bottom: box.bottom, viewport: innerHeight, padded: parseFloat(getComputedStyle(document.body).paddingBottom) };
+      });
+      assert(layout.height >= 58 && Math.abs(layout.bottom - layout.viewport) <= 1 && layout.padded >= layout.height, JSON.stringify(layout));
+      console.log("PASS wide touch navigation reserves its full height");
+    } finally { await wide.close(); }
     console.log("Screenshots:", output);
   } finally {
     await browser.close();

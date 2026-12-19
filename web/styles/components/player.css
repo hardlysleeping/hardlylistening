@@ -325,6 +325,7 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
    seek line uses, so the two can never disagree. The unplayed remainder is the accent at low
    alpha, so the ring reads as one control rather than a half-drawn outline. */
 #player-full #pfplay{position:relative;--pf-progress:0}
+:root[data-theme="light"] #app #player-full #pfplay{color:var(--bg);background:var(--text)}
 #player-full #pfplay::after{content:"";position:absolute;inset:-5px;border-radius:50%;
   pointer-events:none;
   background:conic-gradient(from 0deg,
@@ -742,6 +743,9 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 }
 
 #player-full.has-art{background:linear-gradient(180deg,#101014,#0c0c11)}
+:root[data-theme="light"] #app #player-full{background:var(--bg)}
+:root[data-theme="light"] #app #player-full.has-art::before,
+:root[data-theme="light"] #app #player-full.has-art::after{opacity:.1}
 
 #player-full>*,#player>*{position:relative;z-index:1}
 
@@ -753,6 +757,9 @@ body.fullplayer{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;ov
 html:has(body.fullplayer){overflow:hidden;height:100%;overscroll-behavior:none}
 
 body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
+/* The dock gesture owns the expanding surface in the standalone player. */
+#app #player-full{touch-action:none}
+#app #player-full.queue-open,#app #player-full.eq-open,#app #player-full:has(#lyrics-overlay.on){touch-action:pan-y}
 
 /* The duplicate copy exists only while the marquee runs, so nothing ever shows twice. */
 .mqt .mt2{display:none}
@@ -836,6 +843,8 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
 /* The sheet grows out of the bar rather than fading in from nowhere. */
 @media (prefers-reduced-motion:no-preference){
   #player-full.on{animation:hl-full-rise .26s cubic-bezier(.2,.7,.3,1)}
+  /* The dock gesture owns the expanding surface in the standalone player. */
+  #app #player-full.on{animation:none}
 }
 
 /* The pull-up belongs to the bar: horizontal stays native for the scrubber. */
@@ -1132,6 +1141,13 @@ body #player.on #pldur{right:50px}
 body #player.on.has-art{background:linear-gradient(180deg,rgba(16,16,20,.72),rgba(12,12,17,.72));
   box-shadow:0 8px 24px #00000059,inset 0 1px 0 #ffffff12;
   border-color:transparent}
+:root[data-theme="light"] #app #player{color:var(--text);background:var(--panel)}
+:root[data-theme="light"] #app #player #plsub,
+:root[data-theme="light"] #app #player .ptime{color:var(--dim)}
+:root[data-theme="light"] #app #player.on.has-art{background:var(--panel)}
+:root[data-theme="light"] #app #player.on.has-art::before,
+:root[data-theme="light"] #app #player.on.has-art::after{opacity:.08}
+:root[data-theme="light"] #app #player #plplay{color:var(--bg);background:var(--text)}
 @media (max-width:720px){
   #player{box-shadow:0 4px 12px #0000004d,inset 0 1px 0 #ffffff10}
 }

@@ -19,7 +19,8 @@
 @variant dark (&:where(.dark, .dark *));
 
 :root {
-	--nav-h: 0px;
+	--nav-h: 58px;
+	--safe-b: env(safe-area-inset-bottom, 0px);
 
 	--base-hue: 265;
 
@@ -237,6 +238,13 @@
     radial-gradient(52% 44% at 94% 92%, #000 0, transparent 74%);
 }
 
+:root[data-theme="light"][data-bgart="on"] body::before {
+  opacity: .16;
+  filter: blur(54px) saturate(.85) brightness(1.35);
+}
+
+:root[data-theme="light"][data-bgart="on"] body::after { opacity: .12; mix-blend-mode: normal; }
+
 :root[data-bgart="on"][data-artmotion="on"] body::after {
   animation: page-art-drift-b 56s ease-in-out infinite;
   will-change: transform;
@@ -260,29 +268,8 @@
   }
 }
 
-@media (max-width:760px),(display-mode:standalone) and (pointer:coarse){:root{--nav-h:58px}}
-
-/* The dock gesture owns the expanding surface in the standalone player. */
-#app #player-full.on { animation: none; }
-#app #player-full.drag-preview { animation: none; }
-#app #player-full { touch-action: none; }
-#app #player-full.queue-open, #app #player-full.eq-open, #app #player-full:has(#lyrics-overlay.on) { touch-action: pan-y; }
-
-:root[data-theme="light"][data-bgart="on"] body::before {
-  opacity: .16;
-  filter: blur(54px) saturate(.85) brightness(1.35);
+/* Keep the same desktop condition as Shell's static destination row. */
+@media (min-width: 761px) and (hover: hover) {
+  :root { --nav-h: 0px; --safe-b: 0px; }
 }
-:root[data-theme="light"][data-bgart="on"] body::after { opacity: .12; mix-blend-mode: normal; }
-:root[data-theme="light"] #app #player-full { background: var(--bg); }
-:root[data-theme="light"] #app #player { color: var(--text); background: var(--panel); }
-:root[data-theme="light"] #app #player #plsub, :root[data-theme="light"] #app #player .ptime { color: var(--dim); }
-:root[data-theme="light"] #app #player.on.has-art { background: var(--panel); }
-:root[data-theme="light"] #app #player.on.has-art::before,
-:root[data-theme="light"] #app #player.on.has-art::after { opacity: .08; }
-:root[data-theme="light"] #app #player #plplay,
-:root[data-theme="light"] #app #player-full #pfplay {
-  color: var(--bg);
-  background: var(--text);
-}
-:root[data-theme="light"] #app #player-full.has-art::before,
-:root[data-theme="light"] #app #player-full.has-art::after { opacity: .1; }
+body:has(.player-shell):not(:has(#player.on)) { padding-bottom: calc(24px + var(--nav-h) + var(--safe-b)); }
