@@ -8,7 +8,6 @@
    */
   import type { Album } from "../../lib/subsonic";
   import type { Library } from "../../lib/library/store.svelte";
-  import { SVG } from "../../lib/ui/icons";
   import Cover from "../Cover.svelte";
 
   interface Props {
@@ -27,127 +26,88 @@
 
   const count = $derived(album.songCount ?? album.song?.length ?? 0);
 
-  function long(seconds: number | undefined): string {
-    if (!seconds) return "";
-    const total = Math.floor(seconds);
-    const hours = Math.floor(total / 3600);
-    const minutes = Math.round((total % 3600) / 60);
-    return hours ? `${hours} hr ${minutes} min` : `${minutes} min`;
+  let menu = $state(false);
+  let actions = $state<HTMLElement>();
+  $effect(() => {
+    if (!menu) return;
+    const dismiss = (event: PointerEvent) => {
+      if (!actions?.contains(event.target as Node)) menu = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  });
+  function act(action: () => void): void {
+    menu = false;
+    action();
   }
 </script>
 
-<div
-  class="songcard acard"
-  role="button"
-  tabindex="0"
-  data-album={album.id}
-  aria-label={album.name}
-  onclick={onopen}
-  onkeydown={(event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onopen();
-    }
-  }}
->
-  <div class="thumb">
-    <Cover {library} coverArt={album.coverArt} label={album.name} />
-    {#if keptCount > 0}
-      <span class="kept-badge cardmark" title={`${keptCount} tracks available offline`}>{keptCount}</span>
+<div class="album-card" data-album={album.id}>
+  <button type="button" class="album-open" aria-label={album.name} onclick={onopen}>
+    <div class="album-art">
+      <Cover {library} coverArt={album.coverArt} label={album.name} />
+      {#if keptCount > 0}
+        <span class="offline-mark" title={`${keptCount} tracks available offline`}>✓</span>
+      {/if}
+    </div>
+    <div class="album-text"><b>{album.name}</b><span>{album.artist ?? `${count} songs`}</span></div>
+  </button>
+  <div class="album-actions" bind:this={actions}>
+    <button type="button" class="album-more" aria-label={`More actions for ${album.name}`} aria-expanded={menu} onclick={() => (menu = !menu)}>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>
+    </button>
+    {#if menu}
+      <div class="album-menu">
+        <button type="button" onclick={() => act(onplay)}>Play album</button>
+        <button type="button" onclick={() => act(onqueue)}>Play next</button>
+        <button type="button" onclick={() => act(onstar)}>{starred ? "Unlike album" : "Like album"}</button>
+        <button type="button" onclick={() => act(ondownload)}>Download album</button>
+      </div>
     {/if}
-    <button
-      type="button"
-      class="ghost lsave starchip {starred ? "on" : ""}"
-      title={starred ? "Unlike album" : "Like album"}
-      aria-label={starred ? "Unlike album" : "Like album"}
-      aria-pressed={starred}
-      onclick={(event) => {
-        event.stopPropagation();
-        onstar();
-      }}
-    >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill={starred ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.7c0 5-8.8 11-8.8 11s-8.8-6-8.8-11a4.7 4.7 0 0 1 8.8-2.1 4.7 4.7 0 0 1 8.8 2.1Z"/></svg>
-    </button>
-    <button
-      type="button"
-      class="snext"
-      title="Play next"
-      aria-label="Play next"
-      onclick={(event) => {
-        event.stopPropagation();
-        onqueue();
-      }}>{@html SVG.toNext(16)}</button
-    >
   </div>
-  <span class="sdur">{album.duration ? long(album.duration) : `${count} songs`}</span>
-  <span class="send">
-    <button
-      type="button"
-      class="sdl"
-      title="Download album for offline"
-      aria-label="Download album for offline"
-      onclick={(event) => {
-        event.stopPropagation();
-        ondownload();
-      }}
-    >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
-    </button>
-    <button
-      type="button"
-      class="splay"
-      title="Play album"
-      aria-label="Play album"
-      onclick={(event) => {
-        event.stopPropagation();
-        onplay();
-      }}>{@html SVG.play(13)}</button
-    >
-  </span>
-  <div class="st">
-    <span class="sttext"><b>{album.name}</b></span>
-    <div class="rowactions"></div>
-  </div>
-  <div class="sartist">{album.artist ?? ""}</div>
-  <div class="salbum">{count} song{count === 1 ? "" : "s"}</div>
-  <div class="votes"></div>
 </div>
 
 <style>
-  /* The star floats on the cover as a corner chip, in the host's own chip vocabulary
-     (`.songcard .thumb .snext` in `web/styles/components/library-row.css`), instead of sitting
-     in the card's `save` track: that track's `auto` column took its min-content from the 40 px
-     save button, which is what widened the card on a phone. The play-next chip keeps the other
-     corner and the kept mark the top centre. */
-  .songcard .thumb .starchip {
-    position: absolute;
-    top: var(--chip);
-    right: var(--chip);
-    z-index: 3;
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    min-height: 28px;
-    padding: 0;
+  .album-card {
     display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: #0b0c11cc;
-    color: #eef1f5;
-    border: 1px solid #ffffff2e;
-    box-shadow: none;
-    backdrop-filter: blur(6px);
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 0;
+    min-width: 0;
+    position: relative;
   }
-
-  .songcard .thumb .starchip svg {
-    width: 14px;
-    height: 14px;
+  .album-open {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
   }
-
-  /* Starred changes the glyph, not the box, so the chip never reflows. */
-  .songcard .thumb .starchip[aria-pressed="true"] {
-    color: var(--accent);
-    border-color: #ffffff2e;
-    background: #0b0c11cc;
+  .album-art { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .album-art :global(.acover) { width: 100%; height: 100%; border-radius: inherit; }
+  .album-text { display: grid; gap: 2px; padding: 0 44px 2px 1px; min-width: 0; }
+  .album-text b, .album-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .album-text b { font-size: 14px; font-weight: 650; }
+  .album-text span { color: var(--dim); font-size: 12px; }
+  .offline-mark { position: absolute; bottom: 8px; left: 8px; color: var(--accent); background: var(--bg); border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; }
+  .album-actions { position: absolute; right: 0; bottom: 0; }
+  .album-more {
+    display: grid; place-items: center;
+    width: 44px; height: 44px;
+    padding: 0; border: 0; background: none; color: var(--dim); cursor: pointer;
+  }
+  .album-menu {
+    position: absolute; z-index: 25; right: 0; bottom: 44px; min-width: min(180px, 80vw);
+    padding: 6px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line);
+    box-shadow: 0 12px 30px #0006;
+  }
+  .album-menu button {
+    display: block; width: 100%; padding: 10px 12px; min-height: 44px; text-align: left;
+    background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; white-space: nowrap;
   }
 </style>

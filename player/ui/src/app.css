@@ -259,4 +259,10 @@
   }
 }
 
-@media (max-width:760px),(display-mode:standalone) and (pointer:coarse){:root{--nav-h:48px}}
+@media (max-width:760px),(display-mode:standalone) and (pointer:coarse){:root{--nav-h:58px}}
+
+/* The dock gesture owns the expanding surface in the standalone player. */
+#app #player-full.on { animation: none; }
+#app #player-full.drag-preview { animation: none; }
+#app #player-full { touch-action: none; }
+#app #player-full.queue-open, #app #player-full.eq-open, #app #player-full:has(#lyrics-overlay.on) { touch-action: pan-y; }

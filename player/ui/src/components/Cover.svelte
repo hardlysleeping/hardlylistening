@@ -15,7 +15,7 @@
     size?: number;
   }
 
-  let { library, coverArt, label, size = 400 }: Props = $props();
+  let { library, coverArt, label, size = 300 }: Props = $props();
 
   let url = $state<string | null>(null);
   let failed = $state(false);

@@ -355,8 +355,14 @@
   /* The two names are links when the server gave them ids; they stay clickable through the
      overlay. The rest of the line is plain text, so a press there falls to the button, which is
      what this block did before it became one element too many. */
+  #plsub {
+    position: relative;
+    z-index: 2;
+    pointer-events: none;
+  }
   #plsub :global(a) {
     position: relative;
-    z-index: 1;
+    pointer-events: auto;
+    cursor: pointer;
   }
 </style>

@@ -10,7 +10,7 @@
  * no snapshot shaped like the old `/api/library`.
  */
 
-import type { Album, AlbumListType, Artist, MusicServer, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
+import type { Album, AlbumListType, Artist, ListeningActivity, MusicServer, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
 import { SubsonicError } from "../subsonic";
 import {
   applyAlbumPages,
@@ -99,13 +99,17 @@ export class Library {
 
   #server: MusicServer | null = null;
   #generation = 0;
+  #detailRequest = 0;
   #coverRequests = new Map<string, Promise<string | null>>();
+  #artActive = 0;
+  #artWaiting: (() => void)[] = [];
   #songsRequest: Promise<boolean> | null = null;
   #playlistsRequest: Promise<void> | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
   #details: Details = emptyDetails();
   /** A pending write of the browse record. Opening five albums in a row is one write, not five. */
+  #saveChain: Promise<void> = Promise.resolve();
   #savePending: ReturnType<typeof setTimeout> | null = null;
   #offset = 0;
   #listType: AlbumListType = "alphabeticalByName";
@@ -205,7 +209,8 @@ export class Library {
     if (!snapshot || !this.#server || generation !== this.#generation) return false;
     this.albums = snapshot.albums;
     // The refresh decides this again: a snapshot saying "no more pages" would hide new albums.
-    this.albumsDone = false;
+    this.albumsDone = snapshot.albumsDone;
+    this.#offset = snapshot.albums.length;
     this.#listType = snapshot.listType;
     this.artists = snapshot.artists;
     this.playlists = snapshot.playlists;
@@ -218,7 +223,7 @@ export class Library {
     // What was open before is openable again without a single request.
     this.#details = readDetails(snapshot.details);
     // The wall's own covers come from the disk copy where there is one.
-    void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
+    void this.rememberCovers(this.albums.slice(0, 12).map((album) => album.coverArt));
     return true;
   }
 
@@ -286,10 +291,14 @@ export class Library {
       this.#offset = offset;
       this.#lastPageIds = lastIds;
       this.albumsDone = done;
-      if (page % SAVE_EVERY === SAVE_EVERY - 1) await this.save();
+      if (page === 0 || page % SAVE_EVERY === SAVE_EVERY - 1) await this.save();
+    }
+    if (done && generation === this.#generation) {
+      this.albums = applyAlbumPages([], pages);
+      this.albumsDone = true;
     }
     if (pages.length) {
-      void this.rememberCovers(this.albums.slice(0, 120).map((album) => album.coverArt));
+      void this.rememberCovers(this.albums.slice(0, 12).map((album) => album.coverArt));
     }
   }
 
@@ -333,12 +342,20 @@ export class Library {
   async save(): Promise<void> {
     if (!this.#accountId || !this.#invoke) return;
     const snapshot = this.snapshot();
-    if (await saveSnapshot(this.#invoke, this.#accountId, snapshot)) {
-      this.savedAt = snapshot.savedAt;
-      if (this.error === OFFLINE_SAVE_ERROR) this.error = null;
-    } else {
-      this.error = OFFLINE_SAVE_ERROR;
-    }
+    const invoke = this.#invoke, account = this.#accountId, generation = this.#generation;
+    const write = this.#saveChain.then(async () => {
+      if (generation !== this.#generation) return;
+      const saved = await saveSnapshot(invoke, account, snapshot);
+      if (generation !== this.#generation) return;
+      if (saved) {
+        this.savedAt = snapshot.savedAt;
+        if (this.error === OFFLINE_SAVE_ERROR) this.error = null;
+      } else {
+        this.error = OFFLINE_SAVE_ERROR;
+      }
+    });
+    this.#saveChain = write;
+    await write;
   }
 
   /* ---- album pages ---------------------------------------------------------------------- */
@@ -429,9 +446,11 @@ export class Library {
       const held = await this.#artHeld(id, size);
       if (generation !== this.#generation) return null;
       if (held) { this.#setCover(id, held); return held; }
-      const url = await this.serverCover(id, size);
+      const cached = await this.#artKeep(id, size);
       if (generation !== this.#generation) return null;
-      if (url) { this.#setCover(id, url); void this.#artKeep(id, size); }
+      const url = cached ?? await this.serverCover(id, size).catch(() => null);
+      if (generation !== this.#generation) return null;
+      if (url) this.#setCover(id, url);
       return url;
     })().finally(() => { if (this.#coverRequests.get(id) === request) this.#coverRequests.delete(id); });
     this.#coverRequests.set(id, request);
@@ -450,15 +469,22 @@ export class Library {
     }
   }
 
-  /** Fetch one cover and keep it. Quiet: the wall already has a picture by the time this runs. */
-  async #artKeep(id: string, size: number): Promise<void> {
-    const invoke = this.#invoke, generation = this.#generation;
-    if (!invoke || !this.#accountId) return;
+  /** Download each missing image once, limiting simultaneous requests on a phone. */
+  async #artKeep(id: string, size: number): Promise<string | null> {
+    const invoke = this.#invoke, account = this.#accountId, generation = this.#generation;
+    if (!invoke || !account) return null;
+    if (this.#artActive >= 4) await new Promise<void>((resolve) => this.#artWaiting.push(resolve));
+    else this.#artActive++;
     try {
-      const url = await invoke("art_keep", { accountId: this.#accountId, coverArt: id, size });
-      if (generation === this.#generation && typeof url === "string" && url) this.#setCover(id, url);
+      if (generation !== this.#generation) return null;
+      const url = await invoke("art_keep", { accountId: account, coverArt: id, size });
+      return typeof url === "string" && url ? url : null;
     } catch {
-      /* a server that will not serve artwork is answered by the network URL already in place */
+      return null;
+    } finally {
+      const next = this.#artWaiting.shift();
+      if (next) next();
+      else this.#artActive--;
     }
   }
 
@@ -603,10 +629,13 @@ export class Library {
 
   async openAlbum(id: string): Promise<Album | null> {
     if (!this.#server) return null;
+    const request = ++this.#detailRequest;
+    const generation = this.#generation;
     this.loadingDetail = true;
     this.error = null;
     try {
       const album = await this.#server.album(id);
+      if (request !== this.#detailRequest || generation !== this.#generation) return null;
       this.album = album;
       this.artist = null;
       this.playlist = null;
@@ -615,6 +644,7 @@ export class Library {
       this.#remember("albums", id, album);
       return album;
     } catch (error) {
+      if (request !== this.#detailRequest || generation !== this.#generation) return null;
       const held = this.#held<Album>("albums", error, id);
       if (!held) {
         this.error = error instanceof Error ? error.message : "That album did not open";
@@ -628,16 +658,19 @@ export class Library {
       this.failedDetail = null;
       return held;
     } finally {
-      this.loadingDetail = false;
+      if (request === this.#detailRequest) this.loadingDetail = false;
     }
   }
 
   async openArtist(id: string): Promise<Artist | null> {
     if (!this.#server) return null;
+    const request = ++this.#detailRequest;
+    const generation = this.#generation;
     this.loadingDetail = true;
     this.error = null;
     try {
       const artist = await this.#server.artist(id);
+      if (request !== this.#detailRequest || generation !== this.#generation) return null;
       this.artist = artist;
       this.album = null;
       this.playlist = null;
@@ -646,6 +679,7 @@ export class Library {
       this.#remember("artists", id, artist);
       return artist;
     } catch (error) {
+      if (request !== this.#detailRequest || generation !== this.#generation) return null;
       const held = this.#held<Artist>("artists", error, id);
       if (!held) {
         this.error = error instanceof Error ? error.message : "That artist did not open";
@@ -659,16 +693,19 @@ export class Library {
       this.failedDetail = null;
       return held;
     } finally {
-      this.loadingDetail = false;
+      if (request === this.#detailRequest) this.loadingDetail = false;
     }
   }
 
   async openPlaylist(id: string): Promise<Playlist | null> {
     if (!this.#server) return null;
+    const request = ++this.#detailRequest;
+    const generation = this.#generation;
     this.loadingDetail = true;
     this.error = null;
     try {
       const playlist = await this.#server.playlist(id);
+      if (request !== this.#detailRequest || generation !== this.#generation) return null;
       this.playlist = playlist;
       this.album = null;
       this.artist = null;
@@ -677,6 +714,7 @@ export class Library {
       this.#remember("playlists", id, playlist);
       return playlist;
     } catch (error) {
+      if (request !== this.#detailRequest || generation !== this.#generation) return null;
       const held = this.#held<Playlist>("playlists", error, id);
       if (!held) {
         this.error = error instanceof Error ? error.message : "That playlist did not open";
@@ -690,7 +728,7 @@ export class Library {
       this.failedDetail = null;
       return held;
     } finally {
-      this.loadingDetail = false;
+      if (request === this.#detailRequest) this.loadingDetail = false;
     }
   }
 
@@ -706,6 +744,8 @@ export class Library {
   }
 
   closeDetail(): void {
+    this.#detailRequest++;
+    this.loadingDetail = false;
     this.album = null;
     this.artist = null;
     this.playlist = null;
@@ -841,20 +881,29 @@ export class Library {
     }
   }
 
+  async nowPlaying(): Promise<ListeningActivity[]> {
+    if (!this.#server?.nowPlaying) throw new Error("This server does not offer listening activity.");
+    return this.#server.nowPlaying();
+  }
+
   /* ---- search and favourites ------------------------------------------------------------ */
 
   async search(query: string): Promise<void> {
     if (!this.#server) return;
     this.error = null;
-    this.lastQuery = query.trim();
+    const generation = this.#generation;
+    const term = query.trim();
+    this.lastQuery = term;
+    this.results = { artists: [], albums: [], songs: [] };
     try {
-      this.results = await this.#server.search(query.trim(), {
+      const results = await this.#server.search(term, {
         artistCount: 20,
         albumCount: 20,
         songCount: 50,
       });
+      if (generation === this.#generation && this.lastQuery === term) this.results = results;
     } catch (error) {
-      this.error = error instanceof Error ? error.message : "The search failed";
+      if (generation === this.#generation && this.lastQuery === term) this.error = error instanceof Error ? error.message : "The search failed";
     }
   }
 

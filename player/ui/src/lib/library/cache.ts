@@ -170,10 +170,14 @@ export function readDetails(raw: unknown): Details {
 export function applyAlbumPages(cached: Album[], pages: Album[][]): Album[] {
   const fetched = pages.flat();
   if (!fetched.length) return cached;
-  const out = fetched.slice();
+  const out = [...new Map(fetched.map((album) => [album.id, album])).values()];
+  const seen = new Set(out.map((album) => album.id));
   for (let index = fetched.length; index < cached.length; index += 1) {
     const kept = cached[index];
-    if (kept) out.push(kept);
+    if (kept && !seen.has(kept.id)) {
+      out.push(kept);
+      seen.add(kept.id);
+    }
   }
   return out;
 }

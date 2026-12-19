@@ -17,7 +17,7 @@ import {
   type Capabilities,
 } from "./capabilities";
 import { NotSubsonicError, SubsonicError, SUBSONIC_ERRORS as KNOWN_ERRORS } from "./errors";
-import { flattenArtistIndexes, extensionsFrom, isBag, list, text, toAlbum, toArtist, toPlaylist, toServerInfo, toSongs } from "./normalize";
+import { flattenArtistIndexes, extensionsFrom, isBag, list, num, text, toSong, toAlbum, toArtist, toPlaylist, toServerInfo, toSongs } from "./normalize";
 import type { SubsonicTransport, StreamOptions } from "./transport";
 import type {
   Album,
@@ -26,6 +26,7 @@ import type {
   Artist,
   Id,
   Lyrics,
+  ListeningActivity,
   PlayableSource,
   Playlist,
   PlaylistChange,
@@ -47,6 +48,7 @@ export interface MusicServer {
   albums(options?: AlbumListOptions): Promise<AlbumPage>;
   album(id: Id): Promise<Album>;
   playlists(): Promise<Playlist[]>;
+  nowPlaying?(): Promise<ListeningActivity[]>;
   playlist(id: Id): Promise<Playlist>;
   /** Make a playlist on the server, owned by this account and saved into this account's scope. */
   createPlaylist(name: string): Promise<Playlist>;
@@ -223,6 +225,17 @@ export class SubsonicClient implements MusicServer {
     const envelope = await this.#call("getRandomSongs", { size });
     const container = envelope["randomSongs"];
     return isBag(container) ? toSongs(container["song"]) : [];
+  }
+
+  async nowPlaying(): Promise<ListeningActivity[]> {
+    const envelope = await this.#call("getNowPlaying", {});
+    const container = envelope["nowPlaying"];
+    if (!isBag(container)) return [];
+    return list<unknown>(container["entry"]).flatMap((row) => {
+      const song = toSong(row);
+      if (!song || !isBag(row)) return [];
+      return [{ ...song, username: text(row["username"], "Listener"), minutesAgo: num(row["minutesAgo"]), playerName: text(row["playerName"]) }];
+    });
   }
 
   async playlists(): Promise<Playlist[]> {

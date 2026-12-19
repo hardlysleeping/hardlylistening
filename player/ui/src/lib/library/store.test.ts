@@ -381,7 +381,8 @@ describe("the library opens from this device", () => {
       return null;
     });
 
-    expect(await library.rememberCover("al-1", 300)).toBe("https://music.example/cover?id=al-1&size=300");
+    expect(await library.rememberCover("al-1", 300)).toBe("http://127.0.0.1:9/art/al-1-1-300.img");
+    expect(server.cover).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(library.covers["al-1"]).toBe("http://127.0.0.1:9/art/al-1-1-300.img"));
     expect(calls.some((call) => call.command === "art_keep")).toBe(true);
   });

@@ -115,6 +115,12 @@ export type PlaylistChange =
   | { add: Id }
   | { removeIndex: number };
 
+export interface ListeningActivity extends Song {
+  username: string;
+  minutesAgo?: number;
+  playerName?: string;
+}
+
 export interface SearchResults {
   artists: Artist[];
   albums: Album[];

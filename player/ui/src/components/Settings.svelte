@@ -12,6 +12,7 @@
   interface Props {
     appearance: Appearance;
     open: boolean;
+    inline?: boolean;
     who: string;
     /** The saved name exactly, or empty — what the field edits. `who` carries the fallback. */
     name: string;
@@ -22,7 +23,7 @@
     onrename: (name: string) => void;
   }
 
-  let { appearance, open, who, name, serverLabel, released, onclose, onsignout, onrename }: Props = $props();
+  let { appearance, open, inline = false, who, name, serverLabel, released, onclose, onsignout, onrename }: Props = $props();
   let confirming = $state(false);
   /* The field commits on blur and on Enter, not per keystroke: a write to the account record on
      every character would put a dozen entries in the save's history for one name. */
@@ -52,8 +53,8 @@
 </script>
 
 {#if open}
-  <div class="sheet-backdrop" role="presentation" onclick={onclose}></div>
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  {#if !inline}<div class="sheet-backdrop" role="presentation" onclick={onclose}></div>{/if}
+  <div class="sheet" class:inline role={inline ? "region" : "dialog"} aria-modal={inline ? undefined : true} aria-labelledby="settings-title">
     <header class="sheet-head">
       <h2 id="settings-title">Settings</h2>
       <button type="button" class="iconbtn small" aria-label="Close settings" onclick={onclose}>
@@ -201,6 +202,21 @@
     box-shadow: 0 -18px 50px #0009;
   }
 
+  .sheet.inline {
+    position: static;
+    z-index: auto;
+    transform: none;
+    width: auto;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: var(--bg);
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 0 0;
+    box-shadow: none;
+  }
+  .sheet.inline .sheet-head { top: 0; margin: 0; padding: 0 0 10px; background: var(--bg); }
+  .sheet.inline .sheet-head h2 { font-size: 32px; letter-spacing: -1px; }
   .sheet-head {
     display: flex;
     align-items: center;

@@ -75,6 +75,12 @@ describe("applyAlbumPages", () => {
     expect(next.map((entry) => entry.id)).toEqual(["1", "2", "3"]);
   });
 
+  it("does not duplicate albums that moved from the cached tail into a fresh page", () => {
+    const cached = [album("1"), album("2"), album("3"), album("4")];
+    const next = applyAlbumPages(cached, [[album("4"), album("1")]]);
+    expect(next.map((entry) => entry.id)).toEqual(["4", "1", "3"]);
+  });
+
   it("leaves the list alone when nothing was fetched", () => {
     const cached = [album("1")];
     expect(applyAlbumPages(cached, [])).toBe(cached);

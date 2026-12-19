@@ -20,6 +20,7 @@
   import Subtitle from "./Subtitle.svelte";
   import LyricsOverlay from "./LyricsOverlay.svelte";
   import { fitMarquee, MARQUEE_FULL } from "../lib/ui/marquee";
+  import { clearPlayerFrame, paintPlayerFrame, settlePlayer } from "../lib/ui/player-transition";
   import { bindSwipe } from "../lib/ui/swipe";
   import type { KeepStore } from "../lib/keep/store.svelte";
   import KeepControl from "./player/KeepControl.svelte";
@@ -85,8 +86,16 @@
     player.repeat === "one" ? "Repeat one" : player.repeat === "all" ? "Repeat queue" : "Repeat off",
   );
 
-  async function close(): Promise<void> {
+  let settling = false;
+  async function close(progress = 1): Promise<void> {
+    if (settling || !full) return;
+    settling = true;
+    const surface = full;
+    await settlePlayer(surface, progress, 0);
     onclose();
+    await tick();
+    clearPlayerFrame(surface);
+    settling = false;
   }
 
   /* ---- the queue in the column ---------------------------------------------------------
@@ -286,13 +295,25 @@
      stays that control's. */
   $effect(() => {
     if (!open || !full) return;
-    return bindSwipe(full, (direction) => {
-      if (direction === "down") {
-        onclose();
-        return;
-      }
+    const surface = full;
+    const progressAt = (distance: number) => 1 - Math.max(0, Math.min(1, distance / Math.max(1, innerHeight - 150)));
+    return bindSwipe(surface, (direction) => {
       if (direction === "left") void player.next();
       else if (direction === "right") void player.previous();
+    }, {
+      threshold: .16,
+      onVerticalMove: (distance) => {
+        if (!settling && !queueOpen && !player.lyricsOpen && !eqOpen) paintPlayerFrame(surface, progressAt(distance));
+      },
+      onVerticalEnd: (distance, committed) => {
+        if (settling || queueOpen || player.lyricsOpen || eqOpen) return;
+        const progress = progressAt(distance);
+        if (committed) void close(progress);
+        else {
+          settling = true;
+          void settlePlayer(surface, progress, 1).finally(() => { clearPlayerFrame(surface); settling = false; });
+        }
+      },
     });
   });
 
@@ -562,6 +583,8 @@
 </div>
 
 <style>
+  #player-full .pf-tab, #player-full .pf-top, #player-full .pf-text { touch-action: none; }
+
   /* The record's own `grab`/`grabbing` cursor is `player.css`'s, and it used to be overridden
      here because this client carried no angular drag — the cursor promised a control the pointer
      could not move. The drag is ported now (`discDown`/`discMove`/`discUp`), so the override is
