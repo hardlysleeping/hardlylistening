@@ -84,6 +84,14 @@
 
   let tab = $state<Tab>("albums");
   let searchInput = $state("");
+  let searchField = $state<HTMLInputElement>();
+  const phoneWidth = matchMedia("(max-width: 760px)");
+  let mobileHeader = $state(phoneWidth.matches);
+  $effect(() => {
+    const resize = () => { mobileHeader = phoneWidth.matches; };
+    phoneWidth.addEventListener("change", resize);
+    return () => phoneWidth.removeEventListener("change", resize);
+  });
   const query = $derived(searchInput.trim());
   const searching = $derived(Boolean(query));
   let remoteSearching = $state(false);
@@ -268,7 +276,6 @@
   // One cover request per id, for whatever is on screen. The map is what rows and cards read.
   $effect(() => {
     const ids = [
-      ...(layout === "list" ? library.albums.map((album) => album.coverArt) : []),
       ...(library.album?.song ?? []).map((song) => song.coverArt),
       ...(tab === "songs" ? library.songs.map((song) => song.coverArt) : []),
       ...(library.playlist?.entry ?? []).map((song) => song.coverArt),
@@ -1292,6 +1299,7 @@
 
   function openSettings(): void {
     onclosequeue?.();
+    library.cancelDetailRequest();
     settingsOpen = true;
     window.scrollTo(0, 0);
   }
@@ -1301,19 +1309,23 @@
   {#if !settingsOpen}
   <div class="library-header" class:detail-heading={Boolean(detail)}>
     <div class="library-heading">
-      {#if canGoBack && !activityOpen}
-        <button type="button" class="header-button" aria-label="Back" onclick={() => void goTo(nav.at - 1)}>‹</button>
+      {#if (canGoBack || canGoForward) && !activityOpen}
+        <div id="floatingnav" class="header-history" aria-label="Library history">
+          {#if canGoBack}
+            <button type="button" id="navback" class="header-button" aria-label="Back" onclick={() => void goTo(nav.at - 1)}>‹</button>
+          {/if}
+          {#if canGoForward}
+            <button type="button" id="navfwd" class="header-button" aria-label="Forward" onclick={() => void goTo(nav.at + 1)}>›</button>
+          {/if}
+        </div>
       {/if}
       <div class="heading-text">
-        <h1>{activityOpen ? "Activity" : detail && !heroVisible ? detail.name : title}</h1>
+        <h1 id="libtitle">{activityOpen ? "Activity" : detail && !heroVisible ? detail.name : title}</h1>
       </div>
-      {#if canGoForward && !activityOpen}
-        <button type="button" class="header-button" aria-label="Forward" onclick={() => void goTo(nav.at + 1)}>›</button>
-      {/if}
       {#if activityOpen}
         <button type="button" class="header-button" aria-label="Refresh activity" disabled={activityLoading} onclick={() => void loadActivity()}>↻</button>
       {:else}
-      <button type="button" class="header-button" id="btn-shuffle" title={shuffleTitle} aria-label={shuffleTitle} disabled={shuffling} onclick={() => void shuffleContext()}>
+      <button type="button" class="header-button" id={mobileHeader ? "btn-shuffle-mobile" : "btn-shuffle"} title={shuffleTitle} aria-label={shuffleTitle} disabled={shuffling} onclick={() => void shuffleContext()}>
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l5 10h6m-15 0h4l1.6-3.2M14 7h4m-1.5-2.5L19 7l-2.5 2.5m0 5L19 17l-2.5 2.5"/></svg>
       </button>
       <button type="button" class="header-button" id="appnav-queue" aria-label="Playback queue" aria-expanded={queueOpen} onclick={() => onqueue?.()}>
@@ -1322,8 +1334,10 @@
       {/if}
     </div>
     <form class="context-search" onsubmit={submitSearch} role="search">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
-      <input type="search" placeholder={searchLabel} aria-label={searchLabel} bind:value={searchInput} autocomplete="off" enterkeyhint="search" />
+      <button type="button" id="btn-search" class="search-focus" aria-label="Focus search" onclick={() => searchField?.focus()}>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
+      </button>
+      <input class="libsearch" bind:this={searchField} type="search" placeholder={searchLabel} aria-label={searchLabel} bind:value={searchInput} autocomplete="off" enterkeyhint="search" />
       {#if searching}<button type="button" aria-label="Clear search" onclick={() => (searchInput = "")}>×</button>{/if}
     </form>
   </div>
@@ -1454,7 +1468,7 @@
   {#if !detail}
     <nav id="libviews" class="library-sections" aria-label="Library section">
       {#each [{ id: "albums", label: "Albums" }, { id: "songs", label: "Songs" }, { id: "artists", label: "Artists" }, { id: "playlists", label: "Playlists" }, { id: "favorites", label: "Liked" }] as section}
-        <button type="button" class:active={tab === section.id} aria-pressed={tab === section.id} onclick={() => open(section.id as Tab)}>{section.label}</button>
+        <button type="button" data-view={section.id} class:active={tab === section.id} aria-pressed={tab === section.id} onclick={() => open(section.id as Tab)}>{section.label}</button>
       {/each}
     </nav>
   {/if}
@@ -1715,7 +1729,7 @@
           <button type="button" class="songrow albumrow" onclick={() => void openAlbumDetail(album.id)}>
             <div class="idx"></div>
             <div class="thumb">
-              {#if albumArt(album)}<img src={albumArt(album)} alt="" loading="lazy" />{/if}
+              <Cover {library} coverArt={album.coverArt} label={album.name} />
             </div>
             <div class="st"><span class="sttext"><b>{album.name}</b></span></div>
             <div class="sartist">{album.artist ?? ""}</div>
@@ -1964,6 +1978,7 @@
   }
 
   .library-heading { display: flex; align-items: center; gap: 8px; }
+  .header-history { display: flex; gap: 4px; flex: none; }
   .heading-text { flex: 1; min-width: 0; }
   .heading-text h1 {
     margin: 0;
@@ -1998,6 +2013,7 @@
   }
   .context-search:focus-within { border-color: var(--accent); }
   .context-search input {
+    margin: 0;
     flex: 1; min-width: 0; width: 100%;
     border: 0; background: none; outline: 0;
     font: inherit; font-size: 16px; color: var(--text);
@@ -2005,6 +2021,7 @@
   }
   .context-search input::-webkit-search-cancel-button { display: none; }
   .context-search button { border: 0; background: none; color: var(--dim); font-size: 22px; min-width: 32px; min-height: 40px; }
+  .context-search .search-focus { display: grid; place-items: center; padding: 0; min-width: 19px; min-height: 40px; }
   .detail-heading .heading-text h1 { font-size: 21px; letter-spacing: -.35px; }
   .library-sections {
     display: flex;
@@ -2124,6 +2141,8 @@
     cursor: pointer;
   }
 
+  .albumrow .thumb :global(.acover) { width: 100%; height: 100%; border-radius: inherit; }
+
   .albumrow:hover {
     background: var(--panel);
   }
@@ -2172,6 +2191,15 @@
     margin-bottom: 8px;
   }
 
+  #playlist-recovery {
+    position: static;
+    transform: none;
+    width: 100%;
+  }
+  .playlist-recovery-row {
+    background: var(--panel2);
+    box-shadow: none;
+  }
   #toast {
     background: var(--panel2); color: var(--text); max-width: calc(100vw - 32px);
     bottom: calc(var(--nav-h, 0px) + var(--safe-b, 0px) + 14px);

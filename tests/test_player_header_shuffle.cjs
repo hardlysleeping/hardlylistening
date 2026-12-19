@@ -123,7 +123,7 @@ const server=http.createServer((req,res)=>{
               assert(toast.includes('Shuffling 1 song'),`offline artist shuffle reports its kept pool (${toast})`);
             } else if(scenario==='scopes'){
               const nav=page.getByRole('navigation',{name:'Main navigation'});
-              for(const name of ['Library','Queue','Downloads','Settings'])
+              for(const name of ['Library','Activity','Downloads','Settings'])
                 assert.equal(await nav.getByRole('button',{name,exact:true}).count(),1,`bottom navigation offers ${name}`);
               for(const old of ['Albums','Songs','Artists','Playlists','Liked'])
                 assert.equal(await nav.getByRole('button',{name:old,exact:true}).count(),0,`bottom navigation does not duplicate ${old}`);
@@ -154,11 +154,11 @@ const server=http.createServer((req,res)=>{
               await resetPlays();
               await page.locator('#btn-shuffle-mobile').tap();
               await assertScoped(/\/remote\/s[123]\.wav$/,'3','Songs');
-              await page.locator('#libviews [data-view="playlists"]').tap();
+              await page.locator('#libviews [data-view="songs"]').tap();
               await page.locator('#btn-search').tap();
               await page.locator('.libsearch').fill('query');
               await page.locator('.libsearch').press('Enter');
-              await page.locator('#liblist .songrow').first().waitFor();
+              await page.getByText('Query 1',{exact:true}).waitFor();
               await resetPlays();
               await page.locator('#btn-shuffle-mobile').tap();
               await assertScoped(/\/remote\/q[12]\.wav$/,'2','search results');
@@ -177,7 +177,7 @@ const server=http.createServer((req,res)=>{
               assert.equal(await nav.getByRole('button',{name:'Library',exact:true}).getAttribute('aria-current'),'page','Library destination shows the library root');
             } else {
               await page.locator('#btn-shuffle-mobile').tap();
-              await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('No songs'));
+              await page.waitForFunction(()=>document.querySelector('#toast')?.textContent.includes('No songs'));
             }
             if(scenario!=='empty')await page.waitForFunction(()=>document.querySelector('#plplay')?.getAttribute('aria-label')==='Pause');
             assert.deepEqual(errors,[],'no page errors');

@@ -756,9 +756,13 @@ export class Library {
     return (await this.openPlaylist(failed.id)) !== null;
   }
 
-  closeDetail(): void {
+  cancelDetailRequest(): void {
     this.#detailRequest++;
     this.loadingDetail = false;
+  }
+
+  closeDetail(): void {
+    this.cancelDetailRequest();
     this.album = null;
     this.artist = null;
     this.playlist = null;
