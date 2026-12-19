@@ -88,6 +88,17 @@ function emptyResults(): SearchResults {
   return { artists: [], albums: [], songs: [] };
 }
 
+/** Older snapshots may contain duplicate ids after an album moves between server pages. */
+function catalogRows<T extends { id: string }>(value: unknown): T[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  return value.filter((row): row is T => {
+    if (typeof row !== "object" || !row || typeof row.id !== "string" || seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
+}
+
 /** Read one snapshot out of whatever was in the file. `null` means "nothing usable here". */
 export function readSnapshot(raw: string | null): Snapshot | null {
   if (!raw) return null;
@@ -101,10 +112,10 @@ export function readSnapshot(raw: string | null): Snapshot | null {
   const value = parsed as Record<string, unknown>;
   if (value["version"] !== 1) return null;
 
-  const albums = Array.isArray(value["albums"]) ? (value["albums"] as Album[]) : [];
-  const artists = Array.isArray(value["artists"]) ? (value["artists"] as Artist[]) : [];
-  const playlists = Array.isArray(value["playlists"]) ? (value["playlists"] as Playlist[]) : [];
-  const songs = Array.isArray(value["songs"]) ? (value["songs"] as Song[]) : [];
+  const albums = catalogRows<Album>(value["albums"]);
+  const artists = catalogRows<Artist>(value["artists"]);
+  const playlists = catalogRows<Playlist>(value["playlists"]);
+  const songs = catalogRows<Song>(value["songs"]);
   const starredRaw = value["starred"];
   const starred =
     typeof starredRaw === "object" && starredRaw !== null

@@ -25,6 +25,14 @@ describe("readSnapshot", () => {
     expect(readSnapshot('{"version":2,"albums":[]}')).toBeNull();
   });
 
+  it("restores older catalogues with duplicate ids without crashing keyed album views", () => {
+    const snapshot = readSnapshot(JSON.stringify({
+      version: 1,
+      albums: [album("a"), album("b"), { ...album("a"), name: "Stale copy" }, null],
+    }));
+    expect(snapshot?.albums).toEqual([album("a"), album("b")]);
+  });
+
   it("keeps the lists it wrote", () => {
     const raw = JSON.stringify({
       version: 1,
