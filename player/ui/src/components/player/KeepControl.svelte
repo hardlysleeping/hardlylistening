@@ -29,9 +29,10 @@
   function download(event: MouseEvent): void {
     event.stopPropagation();
     if (view.disabled) return;
+    const id = song.id;
     failedId = null;
     void keep.keep(song).then((ok) => {
-      if (!ok && !keep.has(song.id)) failedId = song.id;
+      if (!ok && !keep.has(id)) failedId = id;
     });
   }
 </script>
