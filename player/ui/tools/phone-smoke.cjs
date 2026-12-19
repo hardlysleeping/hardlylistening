@@ -158,6 +158,7 @@ async function testPhone(browser, width, height) {
     await page.addInitScript(nativeFixture);
     await page.goto("http://127.0.0.1:" + server.address().port + "/");
     await heading("Albums").waitFor({ timeout: 1500 });
+    assert.equal(await page.locator(".library-heading button[aria-label=\"Playback queue\"]").count(), 0);
     await page.locator(".album-card").first().waitFor();
     assert.equal(await page.locator(".album-card").count(), 6, "old snapshot is deduplicated before ping");
     await fits();
@@ -309,6 +310,7 @@ async function testPhone(browser, width, height) {
     await page.waitForFunction(() => document.querySelector("#plplay")?.getAttribute("aria-label") === "Pause");
     await page.locator("#qgrip").click();
     await page.locator("#playback-panel.open").waitFor();
+    assert.equal(await page.locator("#qgrip").getAttribute("aria-expanded"), "true");
     await button("Close playback queue").click();
     await page.locator("#playback-panel.open").waitFor({ state: "hidden" });
     // Use Chromium's touch injection: actual pointer events, not a synthetic click.
@@ -343,6 +345,11 @@ async function testPhone(browser, width, height) {
     await page.locator("#pltitle").click();
     await page.locator("#player-full.on").waitFor();
     await page.waitForTimeout(350);
+    await page.locator("#pfqueue").click();
+    await page.locator("#playback-panel.open").waitFor();
+    await button("Close playback queue").click();
+    await page.locator("#playback-panel.open").waitFor({ state: "hidden" });
+    await page.waitForTimeout(600);
     await page.locator("#pfsub a.psub-b").click();
     await page.locator("#player-full.on").waitFor({ state: "hidden" });
     await heading("Winter Static").waitFor();

@@ -129,7 +129,6 @@
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
   let compactQueueOpen = $state(false);
-  let compactQueueReturnFocus = $state("#qgrip");
 
   function openFullPlayer(): void {
     compactQueueOpen = false;
@@ -149,13 +148,12 @@
     compactQueueOpen = false;
   }
 
-  function toggleCompactQueue(from = "#qgrip"): void {
+  function toggleCompactQueue(): void {
     if (fullscreen) return;
     if (compactQueueOpen) {
       compactQueueOpen = false;
       return;
     }
-    compactQueueReturnFocus = from;
     compactQueueOpen = true;
   }
 
@@ -340,8 +338,6 @@
     serverLabel="Preview"
     onsignout={() => {}}
     onrename={() => {}}
-    queueOpen={compactQueueOpen}
-    onqueue={() => toggleCompactQueue("#appnav-queue")}
     onclosequeue={closeCompactQueue}
   />
   <CompactPlayer
@@ -354,7 +350,7 @@
     {keep}
   />
   {#if !fullscreen}
-    <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
+    <CompactQueue {player} open={compactQueueOpen} onclose={closeCompactQueue} />
   {/if}
 {:else if session.restoring && !ready}
   <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
@@ -384,8 +380,6 @@
       ononline={() => { session.offline = false; }}
       onsignout={() => void session.signOut()}
       onrename={(name) => session.rename(name)}
-      queueOpen={compactQueueOpen}
-      onqueue={() => toggleCompactQueue("#appnav-queue")}
       onclosequeue={closeCompactQueue}
     />
     <CompactPlayer
@@ -400,7 +394,7 @@
       onalbum={openAlbum}
     />
     {#if !fullscreen}
-      <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
+      <CompactQueue {player} open={compactQueueOpen} onclose={closeCompactQueue} />
     {/if}
   </div>
   <FullPlayer

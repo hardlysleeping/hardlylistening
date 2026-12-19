@@ -48,15 +48,11 @@
     released: string;
     /** No server this launch: the library on screen is what this device remembers. */
     offline?: boolean;
-    /** Whether the player-level queue sheet is open. */
-    queueOpen?: boolean;
-    /** Toggle the player-level queue sheet. */
-    onqueue?: () => void;
     /** Close the queue sheet when another destination is chosen. */
     onclosequeue?: () => void;
   }
 
-  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, queueOpen = false, onqueue, onclosequeue }: Props = $props();
+  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, onclosequeue }: Props = $props();
 
   let settingsOpen = $state(false);
   let activityOpen = $state(false);
@@ -1343,9 +1339,6 @@
       {:else}
       <button type="button" class="header-button" id={mobileHeader ? "btn-shuffle-mobile" : "btn-shuffle"} title={shuffleTitle} aria-label={shuffleTitle} disabled={shuffling} onclick={() => void shuffleContext()}>
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l5 10h6m-15 0h4l1.6-3.2M14 7h4m-1.5-2.5L19 7l-2.5 2.5m0 5L19 17l-2.5 2.5"/></svg>
-      </button>
-      <button type="button" class="header-button" id="appnav-queue" aria-label="Playback queue" aria-expanded={queueOpen} onclick={() => onqueue?.()}>
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
       </button>
       {/if}
     </div>
