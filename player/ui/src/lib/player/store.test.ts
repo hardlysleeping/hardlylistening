@@ -781,6 +781,18 @@ describe("now-playing metadata milestones", () => {
     await vi.waitFor(() => expect(player.cover).toBe("https://server/art-b"));
   });
 
+  it("keeps artwork when the next song is on the same album", async () => {
+    const { player } = store(okServer());
+    player.useCoverSource(async () => "data:image/png;base64,AA==");
+    const a = { id: "a", title: "A", albumId: "album", duration: 100 };
+    const b = { id: "b", title: "B", albumId: "album", duration: 100 };
+    await player.playQueue([a, b], 0);
+    await vi.waitFor(() => expect(player.cover).toBe("data:image/png;base64,AA=="));
+    await player.next();
+    expect(player.track?.title).toBe("B");
+    expect(player.cover).toBe("data:image/png;base64,AA==");
+  });
+
   it("forwards an engine milestone to the registered handler and stops after unregistering", () => {
     const { player } = store(okServer());
     const handler = vi.fn();
@@ -792,5 +804,29 @@ describe("now-playing metadata milestones", () => {
     stop();
     player.engineEvents.milestone!("loadedmetadata");
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("listening activity", () => {
+  it("reports each started track once, and never reports on queue restore or pause/resume", async () => {
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {});
+    const { player } = store(server);
+    const next = { ...SONG, id: "song-2", title: "Second" };
+    await player.playQueue([SONG, next], 0);
+    expect(server.scrobble).not.toHaveBeenCalled();
+    player.engineEvents.playing(true);
+    player.engineEvents.time(1, 200);
+    player.engineEvents.time(2, 200);
+    player.engineEvents.playing(false);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(3, 200);
+    expect(server.scrobble).toHaveBeenCalledTimes(1);
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id);
+    await player.next();
+    player.engineEvents.playing(true);
+    player.engineEvents.time(1, 200);
+    expect(server.scrobble).toHaveBeenCalledTimes(2);
+    expect(server.scrobble).toHaveBeenLastCalledWith(next.id);
   });
 });

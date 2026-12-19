@@ -146,6 +146,9 @@ async function main() {
     equal("a position without a duration is only floored", api.clampPosition(5, NaN), 5);
     equal("a png cover is declared a png", api.artworkType("https://h/c.png?size=512"), "image/png");
     equal("a webp cover is declared a webp", api.artworkType("/c.webp"), "image/webp");
+    equal("a gif cover is declared a gif", api.artworkType("/c.gif?size=512"), "image/gif");
+    equal("a jpg cover is declared a jpeg", api.artworkType("/c.JPG#x"), "image/jpeg");
+    equal("a jpeg cover is declared a jpeg", api.artworkType("/c.jpeg"), "image/jpeg");
     equal("a Subsonic cover with no suffix is a jpeg",
       api.artworkType("https://h/rest/getCoverArt.view?id=7"), "image/jpeg");
     equal("no session means no scrobble URL, rather than a guessed one",

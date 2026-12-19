@@ -87,6 +87,7 @@
     const extension = found ? found[1].toLowerCase() : "";
     if (extension === "png") return "image/png";
     if (extension === "webp") return "image/webp";
+    if (extension === "gif") return "image/gif";
     return "image/jpeg";
   }
 

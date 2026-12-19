@@ -293,7 +293,21 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) 
         if name.is_empty() || name.contains('/') || name.contains("..") {
             return reply(stream, 400, "Bad Request", &[], b"", None);
         }
-        let Ok(bytes) = std::fs::read(art.join(name)) else {
+        let mut stored = name.to_string();
+        if !art.join(&stored).exists() {
+            // Newer URLs spell out the image type the bytes are; the file on disk stays `.img`.
+            if let Some((stem, suffix)) = name.rsplit_once('.') {
+                if !stem.is_empty()
+                    && matches!(
+                        suffix.to_ascii_lowercase().as_str(),
+                        "png" | "jpg" | "jpeg" | "webp" | "gif"
+                    )
+                {
+                    stored = format!("{stem}.img");
+                }
+            }
+        }
+        let Ok(bytes) = std::fs::read(art.join(&stored)) else {
             return reply(stream, 404, "Not Found", &[], b"", None);
         };
         let Some(kind) = image_content_type(&bytes) else {
@@ -911,6 +925,15 @@ mod tests {
         assert!(answer.contains("Content-Type: image/png"), "got: {answer}");
         assert!(answer.contains("Access-Control-Allow-Origin: *"), "WebView waveform fetch needs CORS: {answer}");
         assert!(answer.contains(&format!("Content-Length: {}", bytes.len())), "got: {answer}");
+
+        // The page addresses the same file by the extension the bytes actually are.
+        let typed = serve_one(
+            dir.clone(),
+            "GET /test-capability/art/al-1-9-300.png HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        );
+        assert!(typed.starts_with("HTTP/1.1 200 OK"), "got: {typed}");
+        assert!(typed.contains("Content-Type: image/png"), "got: {typed}");
+        assert!(typed.contains(&format!("Content-Length: {}", bytes.len())), "got: {typed}");
 
         // A name is never a path: a traversal attempt is a bad request, not a file.
         let refused = serve_one(

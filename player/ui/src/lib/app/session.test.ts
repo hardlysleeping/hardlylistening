@@ -389,6 +389,38 @@ describe("a launch with no connection", () => {
     };
   });
 
+  it("restores the current song's cached artwork without asking the network", async () => {
+    const account = { id: "acc-cover", server: SIGN_IN.server, username: SIGN_IN.username,
+      label: "Server", form: "token", added: "2026-12-19" };
+    const track = { id: "song", title: "Held song", coverArt: "cover" };
+    const storage = new Map([
+      ["hl.player.accounts", JSON.stringify({ version: 1, activeId: account.id, accounts: [account] })],
+      ["hl.player.queue.v1", JSON.stringify({ server: account.server, queue: [track], order: [0], index: 0 })],
+    ]);
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    };
+    const vault = fakeVault();
+    await vault.vault.put(account.id, "secret");
+    const { invoke, calls } = fakeInvoke((command) => {
+      if (command === "art_cached") return "data:image/png;base64,AA==";
+      if (command === "subsonic_request") throw new Error("Offline");
+      return null;
+    });
+    const library = new Library();
+    const player = new PlayerStore(engine);
+    const session = new Session(player, { vault: vault.vault, invoke, library });
+
+    await session.restore();
+    expect(player.track?.title).toBe(track.title);
+    await vi.waitFor(() => expect(player.cover).toBe("data:image/png;base64,AA=="));
+    expect(calls.some(([command]) => command === "subsonic_cover" || command === "art_keep")).toBe(false);
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => null, setItem: () => {},
+    };
+  });
+
   it("still refuses when the server answers and says no", async () => {
     storedAccount({
       version: 1,

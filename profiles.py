@@ -41,6 +41,10 @@ def profile(store, member_id: str, limit: int = 40) -> dict | None:
             (member_id,)).fetchone()
         if not member:
             return None
+        # Discussion tables are created lazily. The first profile read on a new
+        # server must work even if nobody has visited a discussion or voted yet.
+        from social import schema as discussion_schema
+        discussion_schema(store)
         who = {"id": member["id"], "name": (member["display_name"] or "").strip() or "Member",
                "icon": member["profile_icon"] or "music", "role": member["role"]}
 

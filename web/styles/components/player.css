@@ -1013,6 +1013,12 @@ body #player.on .ptrans{display:flex;align-items:center;justify-content:center;g
 
 body #player.on.native-volume-hidden .ptrans{margin-right:0}
 
+/* With hardware volume controls the five-button row fits the website's bar.
+   On the narrowest phones give the repeat button clearance from the cover. */
+@media(max-width:340px){
+  body #player.on.native-volume-hidden .ptrans{transform:translateX(14px)}
+}
+
 body #player.on .ptrans .iconbtn{width:30px;height:30px;min-width:30px;min-height:30px;margin:0;
   padding:0;border-radius:50%;background:transparent;color:var(--text);opacity:.62}
 

@@ -70,7 +70,8 @@ SERVER_VERSION = 'scoped-1'
 SERVER_TYPE = 'HardlyListening'
 EXTENSIONS = [{'name': 'formPost', 'versions': [1]},
               {'name': 'songLyrics', 'versions': [1]},
-              {'name': 'transcoding', 'versions': [1]}]
+              {'name': 'transcoding', 'versions': [1]},
+              {'name': 'hardlyActivity', 'versions': [1]}]
 
 NOT_IMPLEMENTED = {
     'hls',
@@ -795,9 +796,11 @@ def handle(endpoint, params, multi, ctx):
                 track_id = int(value)
             except ValueError:
                 continue
+            if not any(song['id'] == str(track_id) for song in songs):
+                continue
             service.record_play(store, uid, track_id, when=now)
-            if dated:
-                activity.log_play(store, uid, track_id, 'subsonic', now)
+            if dated and activity.log_play(store, uid, track_id, 'subsonic', now):
+                activity.record(store, activity.KIND_LISTEN, member_id=uid, track_id=track_id)
         return {}
     if endpoint == 'getTopSongs':
         artist = params.get('artist', '').casefold()
