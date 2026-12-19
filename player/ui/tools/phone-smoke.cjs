@@ -1,0 +1,310 @@
+// Exercise the actual built player in phone-sized Chromium, with an in-process
+// fixture for the Tauri commands. No real server, password, or device is used.
+// Run: npm run build && node tools/phone-smoke.cjs
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium, webkit } = require("../../../tests/_pw.cjs");
+const engine = process.env.HL_PHONE_BROWSER === "webkit" ? webkit : chromium;
+
+const dist = path.join(__dirname, "../dist");
+const output = process.env.HL_PHONE_SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), "hl-phone-"));
+fs.mkdirSync(output, { recursive: true });
+const types = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css" };
+const server = http.createServer((req, res) => {
+  const route = new URL(req.url, "http://localhost").pathname;
+  const file = path.join(dist, route === "/" ? "index.html" : route);
+  if (!file.startsWith(dist + path.sep) || !fs.existsSync(file)) return res.writeHead(404).end();
+  res.setHeader("content-type", types[path.extname(file)] || "application/octet-stream");
+  res.end(fs.readFileSync(file));
+});
+
+function nativeFixture() {
+  const albums = ["Winter Static", "Copper Hours", "Night Bus", "Salt and Rope", "Paper Lanterns", "Low Signal"]
+    .map((name, i) => ({
+      id: "al" + i, name, artist: i % 2 ? "Bell Ritual" : "Aiko Marsh",
+      artistId: i % 2 ? "ar2" : "ar1", coverArt: "c" + i, songCount: 2, duration: 400,
+    }));
+  const songs = albums.flatMap((album, i) => ["Opening", "Second Light"].map((title, j) => ({
+    id: "s" + i + j, title, album: album.name, albumId: album.id,
+    artist: album.artist, artistId: album.artistId, coverArt: album.coverArt, duration: 200,
+  })));
+  const artists = [{ id: "ar1", name: "Aiko Marsh", albumCount: 3 }, { id: "ar2", name: "Bell Ritual", albumCount: 3 }];
+  const playlists = [{ id: "p1", name: "Late night", songCount: 2 }, { id: "p2", name: "Kitchen radio", songCount: 2 }];
+  const starred = { artists: [], albums: [], songs: [songs[0]] };
+  const snapshot = {
+    version: 1, savedAt: 1, listType: "alphabeticalByName",
+    albums: [...albums, { ...albums[0], name: "Old duplicate" }], albumsDone: true,
+    artists, playlists, songs, starred, starredIds: [songs[0].id],
+  };
+  localStorage.setItem("hl.player.accounts", JSON.stringify({
+    version: 1, activeId: "acc1",
+    accounts: [{ id: "acc1", server: "https://music.example", username: "alex", label: "Preview", form: "token", added: "2026-12-01" }],
+  }));
+  if (!localStorage.getItem("fixture.snapshot")) localStorage.setItem("fixture.snapshot", JSON.stringify(snapshot));
+
+  // A playable 20-second silence fixture; avoids actual audio or network dependencies.
+  const bytes = new Uint8Array(320044);
+  const wav = new DataView(bytes.buffer);
+  for (const [offset, text] of [[0, "RIFF"], [8, "WAVE"], [12, "fmt "], [36, "data"]])
+    for (let i = 0; i < text.length; i++) bytes[offset + i] = text.charCodeAt(i);
+  wav.setUint32(4, bytes.length - 8, true);
+  wav.setUint32(16, 16, true);
+  wav.setUint16(20, 1, true);
+  wav.setUint16(22, 1, true);
+  wav.setUint32(24, 8000, true);
+  wav.setUint32(28, 16000, true);
+  wav.setUint16(32, 2, true);
+  wav.setUint16(34, 16, true);
+  wav.setUint32(40, bytes.length - 44, true);
+  const audio = "data:audio/wav;base64," + btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
+  const artwork = (id) => {
+    const color = ["#825c51", "#405f59", "#725263", "#656d43", "#705a3c", "#546080"][Number(id?.slice(1)) % 6] || "#555";
+    return "data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300" fill="${color}"/><circle cx="150" cy="150" r="100" fill="#101014" opacity=".5"/><circle cx="150" cy="150" r="25" fill="#ddd" opacity=".8"/></svg>`);
+  };
+  const getKept = () => JSON.parse(localStorage.getItem("fixture.kept") || "[]");
+  const saveKept = (rows) => localStorage.setItem("fixture.kept", JSON.stringify(rows));
+  window.fixtureCalls = [];
+  window.__TAURI__ = { core: { invoke: async (cmd, args = {}) => {
+    window.fixtureCalls.push([cmd, args.endpoint]);
+    if (cmd === "cache_get") return localStorage.getItem("fixture.snapshot");
+    if (cmd === "cache_put") { localStorage.setItem("fixture.snapshot", args.value); return null; }
+    if (cmd === "art_cached" || cmd === "art_keep") return artwork(args.coverArt);
+    if (cmd === "keep_list") return getKept();
+    if (cmd === "keep_add") {
+      saveKept([...getKept().filter((row) => row.id !== args.song.id), { ...args.song, bytes: 320044, keptAt: Date.now() }]);
+      return null;
+    }
+    if (cmd === "keep_remove") { saveKept(getKept().filter((row) => row.id !== args.songId)); return null; }
+    if (cmd === "keep_source") return getKept().some((row) => row.id === args.songId) ? audio : null;
+    if (cmd === "subsonic_source") return { url: audio, songId: args.songId, transcoded: false };
+    if (cmd === "native_audio_available") return false;
+    if (cmd !== "subsonic_request") return null;
+    const { endpoint, params = {} } = args;
+    const id = Array.isArray(params.id) ? params.id[0] : params.id;
+    let payload = {};
+    switch (endpoint) {
+      case "ping": await new Promise((resolve) => setTimeout(resolve, 2200)); break;
+      case "getAlbumList2": payload = { albumList2: { album: albums } }; break;
+      case "getArtists": payload = { artists: { index: [{ name: "A", artist: artists }] } }; break;
+      case "getAlbum": {
+        const album = albums.find((entry) => entry.id === id) || albums[0];
+        payload = { album: { ...album, song: songs.filter((song) => song.albumId === album.id) } }; break;
+      }
+      case "getArtist": {
+        const artist = artists.find((entry) => entry.id === id) || artists[0];
+        payload = { artist: { ...artist, album: albums.filter((album) => album.artistId === artist.id) } }; break;
+      }
+      case "getRandomSongs": payload = { randomSongs: { song: songs } }; break;
+      case "getPlaylists": payload = { playlists: { playlist: playlists } }; break;
+      case "getPlaylist": payload = { playlist: { ...playlists.find((entry) => entry.id === id), entry: songs.slice(0, 2) } }; break;
+      case "star": {
+        const song = songs.find((entry) => entry.id === id);
+        if (song && !starred.songs.some((entry) => entry.id === id)) starred.songs.push(song);
+        break;
+      }
+      case "unstar": starred.songs = starred.songs.filter((entry) => entry.id !== id); break;
+      case "getStarred2":
+      case "getStarred": payload = { starred2: { song: starred.songs } }; break;
+      case "search3": payload = { searchResult3: { album: [], artist: [], song: [] } }; break;
+      case "getNowPlaying": payload = { nowPlaying: { entry: [{ ...songs[0], username: "Alex", minutesAgo: 0 }] } }; break;
+    }
+    return { "subsonic-response": { status: "ok", version: "1.16.1", type: "hardlylistening", ...payload } };
+  } } };
+}
+
+async function testPhone(browser, width, height) {
+  const page = await browser.newPage({
+    viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: "dark",
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+  });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const shot = (name) => page.screenshot({ path: path.join(output, `${width}-${name}.png`) });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const heading = (name) => page.getByRole("heading", { name, exact: true }).first();
+  const search = page.getByRole("searchbox");
+  async function root() { await button("Library").click(); await heading("Albums").waitFor(); }
+  async function album() { await button("Winter Static").click(); await heading("Winter Static").waitFor(); }
+  async function fits() {
+    const sizes = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    assert(sizes.every((size) => size <= width + 1), `horizontal overflow at ${width}: ${sizes}`);
+  }
+
+  try {
+    await page.addInitScript(nativeFixture);
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await heading("Albums").waitFor({ timeout: 1500 });
+    await page.locator(".album-card").first().waitFor();
+    assert.equal(await page.locator(".album-card").count(), 6, "old snapshot is deduplicated before ping");
+    await fits();
+    await shot("library");
+    await button("Options").click();
+    await button("Reverse the order").click();
+    assert.equal(await page.locator(".album-card").first().getAttribute("data-album"), "al0");
+    await button("Reverse the order").click();
+    await button("Options").click();
+    await search.fill("winter");
+    assert.equal(await page.locator(".album-card").count(), 1);
+    await album();
+    await search.fill("Second Light");
+    assert.equal(await page.locator(".songrow").count(), 1);
+    await button("Clear search").click();
+    await shot("album");
+
+    await button("Actions for Opening").click();
+    await page.getByRole("dialog", { name: "Actions for Opening" }).getByRole("button", { name: "Download for offline", exact: true }).click();
+    await page.locator("#toast").getByText("Available offline", { exact: true }).waitFor();
+    await button("Downloads").click();
+    await heading("Downloads").waitFor();
+    await fits();
+    await page.getByText("Opening", { exact: true }).first().waitFor();
+    await search.fill("does not match");
+    assert.equal(await page.locator(".songrow").count(), 0);
+    await button("Clear search").click();
+    await root();
+
+    await button("Grid").click();
+    await button("Options").click();
+    await page.locator("#gridstylebtn").click();
+    await page.locator(".cover-tile.hex-shift").first().waitFor();
+    await fits();
+    await shot("hex");
+    await page.locator("#gridstylebtn").click();
+    await fits();
+    await shot("mosaic");
+    await page.locator("#gridstylebtn").click();
+    await button("Options").click();
+    await button("Winter Static — open").click();
+    await heading("Winter Static").waitFor();
+    await button("Back").click();
+    await button("List").click();
+    await page.locator(".albumrow", { hasText: "Winter Static" }).click();
+    await heading("Winter Static").waitFor();
+    await root();
+    await button("Cards").click();
+
+    await button("Artists").click();
+    await search.fill("Aiko");
+    await page.getByRole("button", { name: /Aiko Marsh/ }).first().click();
+    await heading("Aiko Marsh").waitFor();
+    await button("Play").first().click();
+    await page.locator("#player.on").waitFor();
+
+    await root();
+    await button("Liked").click();
+    await search.fill("does not match");
+    assert.equal(await page.locator(".songrow").count(), 0);
+    await button("Playlists").click();
+    await search.fill("Kitchen");
+    assert.equal(await page.locator(".playlistrow").count(), 1);
+
+    await button("Activity").click();
+    await page.getByText("Alex · Just now").waitFor();
+    await shot("activity");
+    await button("Settings").click();
+    await page.getByRole("region", { name: "Settings" }).waitFor();
+    await page.getByRole("switch", { name: "Art behind the page" }).uncheck();
+    await button("Light").click();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+    await shot("light-settings");
+    await button("Dark").click();
+    await page.getByRole("switch", { name: "Art behind the page" }).check();
+    await button("Cozy").click();
+    await page.getByRole("slider", { name: "Cover corner radius" }).focus();
+    await page.getByRole("slider", { name: "Cover corner radius" }).press("End");
+    assert.equal(await page.locator("html").getAttribute("data-density"), "cozy");
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--card-radius")), "22px");
+    await shot("settings");
+    await page.getByRole("switch", { name: "Art behind the page" }).uncheck();
+    await button("Close settings").click();
+
+    await root();
+    await album();
+    await button("Play").first().click();
+    await page.locator("#player.on").waitFor();
+    await shot("compact");
+    await page.locator("#pllike").click();
+    await page.waitForFunction(() => document.querySelector("#pllike")?.getAttribute("aria-pressed") === "false");
+    await page.locator("#pllike").click();
+    await page.waitForFunction(() => document.querySelector("#pllike")?.getAttribute("aria-pressed") === "true");
+    await page.locator("#plplay").click();
+    await page.waitForFunction(() => document.querySelector("#plplay")?.getAttribute("aria-label") === "Play");
+    await page.locator("#plplay").click();
+    await page.waitForFunction(() => document.querySelector("#plplay")?.getAttribute("aria-label") === "Pause");
+    await page.locator("#qgrip").click();
+    await page.locator("#playback-panel.open").waitFor();
+    await button("Close playback queue").click();
+    await page.locator("#playback-panel.open").waitFor({ state: "hidden" });
+    // Use Chromium's touch injection: actual pointer events, not a synthetic click.
+    const cdp = engine === chromium ? await page.context().newCDPSession(page) : null;
+    const touch = async (type, x, y) => {
+      if (cdp) return cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+      if (type === "touchStart") { await page.mouse.move(x, y); await page.mouse.down(); }
+      else if (type === "touchMove") await page.mouse.move(x, y);
+      else await page.mouse.up();
+    };
+    const drag = async (selector, distance) => {
+      const box = await page.locator(selector).boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await touch("touchStart", x, y);
+      for (let i = 1; i <= 15; i++) await touch("touchMove", x, y + distance * i / 15);
+    };
+    await drag("#plartwrap", -220);
+    assert.equal(await page.locator("#player-full.drag-preview").count(), 1);
+    await shot("drag");
+    await touch("touchEnd", 0, 0);
+    await page.locator("#player-full.on").waitFor();
+    await page.waitForTimeout(350);
+    await shot("full");
+    await drag("#pfclose", 220);
+    await touch("touchEnd", 0, 0);
+    await page.locator("#player-full.on").waitFor({ state: "hidden" });
+    await page.waitForTimeout(500);
+
+    await root();
+    await page.locator("#plsub a.psub-b").click();
+    await heading("Winter Static").waitFor();
+    await page.locator("#plartwrap").click();
+    await page.locator("#player-full.on").waitFor();
+    await page.waitForTimeout(350);
+    await page.locator("#pfsub a.psub-b").click();
+    await page.locator("#player-full.on").waitFor({ state: "hidden" });
+    await heading("Winter Static").waitFor();
+
+    // The saved download and the device preferences survive an app reload.
+    await page.reload();
+    await heading("Albums").waitFor();
+    assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+    assert.equal(await page.locator("html").getAttribute("data-bgart"), "off");
+    assert.equal(await page.locator("html").getAttribute("data-density"), "cozy");
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--card-radius")), "22px");
+    await button("Downloads").click();
+    await page.getByText("Opening", { exact: true }).first().waitFor();
+    await fits();
+    assert.deepEqual(errors, [], "no uncaught browser errors");
+    console.log(`PASS ${width}×${height}: cache, search, all layouts, downloads, artist playback, activity, settings, touch and album navigation`);
+  } catch (error) {
+    await shot("failure");
+    console.log(await page.evaluate(() => { const nav=document.querySelector("#appnav"); const rect=nav?.getBoundingClientRect(); return {viewport:[innerWidth,innerHeight],rect:rect?.toJSON(),body:document.body.className,navInert:nav?.inert,scroll:[scrollX,scrollY],hit:rect ? document.elementFromPoint(rect.x+rect.width/8,rect.y+rect.height/2)?.outerHTML.slice(0,300):null}; }));
+    throw error;
+  } finally {
+    await page.close();
+  }
+}
+
+(async () => {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await engine.launch({ headless: true });
+  try {
+    for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) await testPhone(browser, width, height);
+    console.log("Screenshots:", output);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

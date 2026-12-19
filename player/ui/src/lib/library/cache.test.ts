@@ -25,6 +25,14 @@ describe("readSnapshot", () => {
     expect(readSnapshot('{"version":2,"albums":[]}')).toBeNull();
   });
 
+  it("restores older catalogues with duplicate ids without crashing keyed album views", () => {
+    const snapshot = readSnapshot(JSON.stringify({
+      version: 1,
+      albums: [album("a"), album("b"), { ...album("a"), name: "Stale copy" }, null],
+    }));
+    expect(snapshot?.albums).toEqual([album("a"), album("b")]);
+  });
+
   it("keeps the lists it wrote", () => {
     const raw = JSON.stringify({
       version: 1,
@@ -73,6 +81,12 @@ describe("applyAlbumPages", () => {
     const cached = [album("1")];
     const next = applyAlbumPages(cached, [[album("1"), album("2"), album("3")]]);
     expect(next.map((entry) => entry.id)).toEqual(["1", "2", "3"]);
+  });
+
+  it("does not duplicate albums that moved from the cached tail into a fresh page", () => {
+    const cached = [album("1"), album("2"), album("3"), album("4")];
+    const next = applyAlbumPages(cached, [[album("4"), album("1")]]);
+    expect(next.map((entry) => entry.id)).toEqual(["4", "1", "3"]);
   });
 
   it("leaves the list alone when nothing was fetched", () => {

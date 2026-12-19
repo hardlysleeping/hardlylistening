@@ -15,7 +15,7 @@
     size?: number;
   }
 
-  let { library, coverArt, label, size = 400 }: Props = $props();
+  let { library, coverArt, label, size = 300 }: Props = $props();
 
   let url = $state<string | null>(null);
   let failed = $state(false);
@@ -89,7 +89,6 @@
       src={imageUrl}
       alt=""
       draggable="false"
-      loading="lazy"
       onerror={() => {
         failed = true;
       }}
@@ -117,7 +116,7 @@
    */
   .acover {
     aspect-ratio: 1 / 1;
-    border-radius: 10px;
+    border-radius: var(--card-radius, 10px);
     overflow: hidden;
     display: grid;
     place-items: center;

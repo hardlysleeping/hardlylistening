@@ -107,7 +107,9 @@ export interface SessionOptions {
 
 /** The slice of `Library` this file needs, so the store stays out of the session's way. */
 export interface LibrarySink {
-  attach(server: SubsonicClient, options?: { accountId?: string; invoke?: InvokeLike | null }): void;
+  attach(server: SubsonicClient, options?: { accountId?: string; invoke?: InvokeLike | null; refresh?: boolean }): void;
+  restore?(): Promise<boolean>;
+  sync?(): Promise<void>;
   detach(): void;
   /** Forget what this device remembers about an account that is being removed. */
   forget?(accountId: string): Promise<void>;
@@ -153,11 +155,11 @@ export class Session {
 
   /** One client, every subscriber: the player and the browsing store are bound together or not
    * at all, so a signed-in window can never be half-wired. */
-  #attach(client: SubsonicClient, origin: string): void {
+  #attach(client: SubsonicClient, origin: string, refresh = true): void {
     this.#player.attach(client, origin);
     // The library is told which account it belongs to, because that is the folder its snapshot
     // lives in: two accounts on one device must not share a catalogue.
-    this.#library?.attach(client, { accountId: this.activeId ?? "", invoke: this.#invoke });
+    this.#library?.attach(client, { accountId: this.activeId ?? "", invoke: this.#invoke, refresh });
   }
 
   /** True when requests go through Rust and the page never sees the server's address. */
@@ -274,19 +276,33 @@ export class Session {
     }
 
     const client = new SubsonicClient({ transport });
+    let attached = false;
+    let paintedCache = false;
+    if (this.restoring && this.#invoke && this.#library?.restore) {
+      this.activeId = id;
+      this.#client = client;
+      this.#attach(client, record.server, false);
+      attached = true;
+      paintedCache = await this.#library.restore();
+      if (paintedCache) this.status = "ready";
+    }
     try {
       this.server = await client.ping();
+      if (this.activeId !== id && attached) return false;
       this.#client = client;
       this.activeId = id;
       this.offline = false;
-      this.#attach(client, record.server);
+      if (attached) void this.#library?.sync?.();
+      else this.#attach(client, record.server);
       this.#write();
       this.status = "ready";
       return true;
     } catch (error) {
       // Invalid credentials and permanent refusals still require attention. A rate
       // limit is temporary availability, not a sign-out: kept music must stay usable.
+      if (attached && this.activeId !== id) return false;
       if (error instanceof SubsonicError && !error.isRateLimit) {
+        if (attached) { this.#library?.detach(); this.#player.detach(); this.#client = null; }
         this.status = "error";
         this.error = describeError(error);
         return false;
@@ -298,7 +314,8 @@ export class Session {
       this.activeId = id;
       this.offline = true;
       this.error = null;
-      this.#attach(client, record.server);
+      if (attached) { if (!paintedCache) void this.#library?.sync?.(); }
+      else this.#attach(client, record.server);
       this.#write();
       this.status = "ready";
       return true;

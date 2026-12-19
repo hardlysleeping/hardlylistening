@@ -85,6 +85,8 @@ export function committedSwipe(gesture: {
 export interface SwipeBindOptions {
   /** Fraction of the viewport height for a vertical swipe. Defaults to `SWIPE.vertical`. */
   threshold?: number;
+  onVerticalMove?: (distance: number) => void;
+  onVerticalEnd?: (distance: number, committed: boolean) => void;
 }
 
 interface Gesture {
@@ -167,10 +169,9 @@ export function bindSwipe(
   function onDown(event: PointerEvent): void {
     gesture = null;
     if (!event.isPrimary || event.button > 0) return;
-    if (startedOnControl(event.target)) return;
+    if (startedOnControl(event.target) && !(options.onVerticalMove && (event.target as Element).closest("#pfclose"))) return;
     /* Capture keeps the gesture alive when the finger leaves the element, which it must to
        reach the threshold — without it the moves go to whatever is underneath. */
-    capturePointer(event.pointerId);
     gesture = {
       x: event.clientX,
       y: event.clientY,
@@ -190,11 +191,12 @@ export function bindSwipe(
       if (Math.hypot(dx, dy) < SWIPE.slop) return;
       /* The first real movement decides the axis; the gesture never re-decides. */
       start.axis = swipeAxis(dx, dy);
-      if (start.axis === "x") capturePointer(event.pointerId);
+      if (start.axis === "x" || start.axis === "y") capturePointer(event.pointerId);
     }
     if (start.axis === "none") return;
     start.dist = start.axis === "x" ? dx : dy;
     start.farthest = Math.max(start.farthest, Math.abs(start.dist));
+    if (start.axis === "y") options.onVerticalMove?.(start.dist);
   }
 
   function onUp(event: PointerEvent): void {
@@ -206,7 +208,13 @@ export function bindSwipe(
 
     const dist = start.axis === "x" ? event.clientX - start.x : event.clientY - start.y;
     const threshold = swipeThreshold(start.axis, viewport(), options.threshold);
-    if (!committedSwipe({ axis: start.axis, dist, farthest: start.farthest, threshold })) return;
+    const committed = committedSwipe({ axis: start.axis, dist, farthest: start.farthest, threshold });
+    if (start.axis === "y" && options.onVerticalEnd) {
+      if (Math.abs(dist) > SWIPE.slop) shieldedUntil = now() + SWIPE_SHIELD_MS;
+      options.onVerticalEnd(dist, committed && dist > 0);
+      return;
+    }
+    if (!committed) return;
 
     const direction = swipeDirection(start.axis, dist);
     if (!direction) return;
@@ -215,7 +223,10 @@ export function bindSwipe(
   }
 
   function onCancel(event: PointerEvent): void {
-    if (gesture && gesture.id === event.pointerId) gesture = null;
+    if (gesture && gesture.id === event.pointerId) {
+      if (gesture.axis === "y") options.onVerticalEnd?.(gesture.dist, false);
+      gesture = null;
+    }
   }
 
   holdShield(doc);

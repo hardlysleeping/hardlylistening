@@ -10,6 +10,7 @@
   import { Library } from "./lib/library/store.svelte";
   import { KeepStore } from "./lib/keep/store.svelte";
   import { Appearance } from "./lib/app/appearance.svelte";
+  import { clearPlayerFrame, paintPlayerFrame, settlePlayer } from "./lib/ui/player-transition";
   import { lockPlayerScroll } from "./lib/ui/fullscreen";
   import { APP_VERSION } from "./lib/app/version";
   import { seedPreviewDetail, seedPreviewLibrary } from "./lib/app/preview-library";
@@ -54,6 +55,12 @@
   /* This device's look. Applied once here, then by the settings sheet when it changes. */
   const appearance = new Appearance();
   appearance.apply();
+  $effect(() => {
+    const theme = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => { if (appearance.theme === "system") appearance.apply(); };
+    theme.addEventListener("change", update);
+    return () => theme.removeEventListener("change", update);
+  });
 
   // A phone gets the platform's player, so playback survives the lock screen; a browser and a
   // desktop build get the WebView's. Asked once, and the answer decides — see `select.ts`.
@@ -117,6 +124,15 @@
 
   function openFullPlayer(): void {
     compactQueueOpen = false;
+    const surface = document.getElementById("player-full");
+    if (surface && !surface.classList.contains("drag-preview")) {
+      surface.classList.add("drag-preview");
+      paintPlayerFrame(surface, 0);
+      void settlePlayer(surface, 0, 1).finally(() => {
+        clearPlayerFrame(surface);
+        surface.classList.remove("drag-preview");
+      });
+    }
     fullscreen = true;
   }
 
@@ -337,7 +353,7 @@
   {#if !fullscreen}
     <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
   {/if}
-{:else if session.restoring}
+{:else if session.restoring && !ready}
   <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
        app it is about to be, so a phone never opens on a login wall it is about to leave; only a
        session that actually failed falls through to the form below. -->

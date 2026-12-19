@@ -168,7 +168,11 @@ pub fn cache_clear(app: AppHandle, account_id: String) -> Result<(), Failure> {
 /// finally reaches the wall.
 fn held_art(path: &Path) -> Option<u64> {
     let len = std::fs::metadata(path).ok()?.len();
-    if len < ART_MIN_BYTES {
+    let mut header = [0u8; 16];
+    use std::io::Read;
+    let valid = std::fs::File::open(path).and_then(|mut file| file.read(&mut header))
+        .ok().and_then(|count| keep::image_content_type(&header[..count])).is_some();
+    if len < ART_MIN_BYTES || !valid {
         let _ = std::fs::remove_file(path);
         return None;
     }
@@ -212,7 +216,7 @@ pub async fn art_keep(
         Failure::config(format!("The artwork folder could not be made — {error}"))
     })?;
     let fin = dir.join(&name);
-    if !fin.exists() {
+    if held_art(&fin).is_none() {
         let url = subsonic::cover_url(&registry, &vault, &account_id, &cover_art, size)?;
         let response = subsonic::client()
             .get(&url)
@@ -324,9 +328,15 @@ mod tests {
         assert!(!blank.exists(), "the placeholder is gone, not answered");
 
         let real = dir.join("ar_2-300.img");
-        std::fs::write(&real, vec![0u8; 4096]).expect("written");
+        let mut jpeg = vec![0u8; 4096];
+        jpeg[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+        std::fs::write(&real, jpeg).expect("written");
         assert_eq!(held_art(&real), Some(4096));
         assert!(real.exists(), "a real cover stays");
+        let error = dir.join("error-300.img");
+        std::fs::write(&error, vec![b'<'; 4096]).expect("written");
+        assert_eq!(held_art(&error), None);
+        assert!(!error.exists(), "a non-image response cannot poison the cache");
     }
 
     #[test]

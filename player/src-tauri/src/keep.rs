@@ -296,7 +296,9 @@ pub fn answer(stream: &mut TcpStream, dir: &Path, art: &Path, capability: &str) 
         let Ok(bytes) = std::fs::read(art.join(name)) else {
             return reply(stream, 404, "Not Found", &[], b"", None);
         };
-        let kind = sniff_image(&bytes);
+        let Some(kind) = image_content_type(&bytes) else {
+            return reply(stream, 404, "Not Found", &[], b"", None);
+        };
         let headers = vec![(
             "Cache-Control".to_string(),
             "max-age=31536000, immutable".to_string(),
@@ -409,17 +411,17 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 
 /// What an artwork file is, from its first bytes. The folder stores bytes, not a media type,
 /// and guessing from the extension would be guessing about a name this module made up.
-fn sniff_image(bytes: &[u8]) -> &'static str {
+pub(crate) fn image_content_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
-        "image/jpeg"
+        Some("image/jpeg")
     } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        "image/png"
+        Some("image/png")
     } else if bytes.starts_with(b"GIF8") {
-        "image/gif"
+        Some("image/gif")
     } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
+        Some("image/webp")
     } else {
-        "image/jpeg"
+        None
     }
 }
 
