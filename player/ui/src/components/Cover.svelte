@@ -89,7 +89,6 @@
       src={imageUrl}
       alt=""
       draggable="false"
-      loading="lazy"
       onerror={() => {
         failed = true;
       }}
@@ -117,7 +116,7 @@
    */
   .acover {
     aspect-ratio: 1 / 1;
-    border-radius: 10px;
+    border-radius: var(--card-radius, 10px);
     overflow: hidden;
     display: grid;
     place-items: center;

@@ -134,16 +134,16 @@
         {/each}
       </div>
       <label class="row">
-        <span>Art behind the page <b>{appearance.artBackground ? "On" : "Off"}</b></span>
-        <input type="checkbox" checked={appearance.artBackground} aria-label="Art behind the page" onchange={(event) => appearance.set({ artBackground: event.currentTarget.checked })} />
+        <span>Art behind the page</span>
+        <input type="checkbox" role="switch" checked={appearance.artBackground} aria-label="Art behind the page" onchange={(event) => appearance.set({ artBackground: event.currentTarget.checked })} />
       </label>
       <label class="row">
-        <span>Subtle artwork motion <b>{appearance.artMotion ? "On" : "Static"}</b></span>
-        <input type="checkbox" checked={appearance.artMotion} aria-label="Subtle artwork motion" onchange={(event) => appearance.set({ artMotion: event.currentTarget.checked })} />
+        <span>Subtle artwork motion</span>
+        <input type="checkbox" role="switch" checked={appearance.artMotion} aria-label="Subtle artwork motion" onchange={(event) => appearance.set({ artMotion: event.currentTarget.checked })} />
       </label>
       <label class="row">
-        <span>Glass panels <b>{appearance.glass ? "On" : "Off"}</b></span>
-        <input type="checkbox" checked={appearance.glass} aria-label="Glass panels" onchange={(event) => appearance.set({ glass: event.currentTarget.checked })} />
+        <span>Glass panels</span>
+        <input type="checkbox" role="switch" checked={appearance.glass} aria-label="Glass panels" onchange={(event) => appearance.set({ glass: event.currentTarget.checked })} />
       </label>
 
       <h3>Layout</h3>
@@ -354,10 +354,32 @@
   }
 
   .row input[type="checkbox"] {
-    width: 24px;
-    height: 24px;
-    accent-color: var(--accent);
+    appearance: none;
+    -webkit-appearance: none;
+    width: 50px; height: 31px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0;
+    margin: 0;
+    background: var(--panel2);
+    position: relative;
+    cursor: pointer;
   }
+  .row input[type="checkbox"]::after {
+    content: "";
+    position: absolute;
+    width: 25px;
+    height: 25px;
+    border-radius: 50%;
+    top: 2px;
+    left: 2px;
+    background: #fff;
+    box-shadow: 0 1px 4px #0003;
+    transition: transform .16s ease;
+  }
+  .row input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); }
+  .row input[type="checkbox"]:checked::after { transform: translateX(19px); }
+  @media (prefers-reduced-motion: reduce) { .row input[type="checkbox"]::after { transition: none; } }
 
   .themes {
     display: grid;

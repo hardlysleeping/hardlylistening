@@ -55,6 +55,12 @@
   /* This device's look. Applied once here, then by the settings sheet when it changes. */
   const appearance = new Appearance();
   appearance.apply();
+  $effect(() => {
+    const theme = matchMedia("(prefers-color-scheme: dark)");
+    const update = () => { if (appearance.theme === "system") appearance.apply(); };
+    theme.addEventListener("change", update);
+    return () => theme.removeEventListener("change", update);
+  });
 
   // A phone gets the platform's player, so playback survives the lock screen; a browser and a
   // desktop build get the WebView's. Asked once, and the answer decides — see `select.ts`.

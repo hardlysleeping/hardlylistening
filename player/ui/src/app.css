@@ -119,6 +119,7 @@
   --text: #0a0a0b;
   --dim: #55555e;
   color-scheme: light;
+  --accent-text: color-mix(in srgb, var(--accent) 50%, #153b2d);
 }
 
 :root[data-theme="dark"] {
@@ -266,3 +267,22 @@
 #app #player-full.drag-preview { animation: none; }
 #app #player-full { touch-action: none; }
 #app #player-full.queue-open, #app #player-full.eq-open, #app #player-full:has(#lyrics-overlay.on) { touch-action: pan-y; }
+
+:root[data-theme="light"][data-bgart="on"] body::before {
+  opacity: .16;
+  filter: blur(54px) saturate(.85) brightness(1.35);
+}
+:root[data-theme="light"][data-bgart="on"] body::after { opacity: .12; mix-blend-mode: normal; }
+:root[data-theme="light"] #app #player-full { background: var(--bg); }
+:root[data-theme="light"] #app #player { color: var(--text); background: var(--panel); }
+:root[data-theme="light"] #app #player #plsub, :root[data-theme="light"] #app #player .ptime { color: var(--dim); }
+:root[data-theme="light"] #app #player.on.has-art { background: var(--panel); }
+:root[data-theme="light"] #app #player.on.has-art::before,
+:root[data-theme="light"] #app #player.on.has-art::after { opacity: .08; }
+:root[data-theme="light"] #app #player #plplay,
+:root[data-theme="light"] #app #player-full #pfplay {
+  color: var(--bg);
+  background: var(--text);
+}
+:root[data-theme="light"] #app #player-full.has-art::before,
+:root[data-theme="light"] #app #player-full.has-art::after { opacity: .1; }

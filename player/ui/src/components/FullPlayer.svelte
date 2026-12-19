@@ -584,6 +584,7 @@
 
 <style>
   #player-full .pf-tab, #player-full .pf-top, #player-full .pf-text { touch-action: none; }
+  :global(html[data-native-phone="on"]) #player-full .pf-tab { width: 64px; height: 44px; min-height: 44px; padding: 0; }
 
   /* The record's own `grab`/`grabbing` cursor is `player.css`'s, and it used to be overridden
      here because this client carried no angular drag — the cursor promised a control the pointer

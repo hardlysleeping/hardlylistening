@@ -88,12 +88,14 @@
     cursor: pointer;
     min-width: 0;
   }
-  .album-art { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .album-art { position: relative; aspect-ratio: 1; border-radius: var(--card-radius, 10px); overflow: hidden; background: var(--panel); }
   .album-art :global(.acover) { width: 100%; height: 100%; border-radius: inherit; }
   .album-text { display: grid; gap: 2px; padding: 0 44px 2px 1px; min-width: 0; }
   .album-text b, .album-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .album-text b { font-size: 14px; font-weight: 650; }
   .album-text span { color: var(--dim); font-size: 12px; }
+  :global(html[data-cardstyle="compact"]) .album-text span { display: none; }
+  :global(html[data-density="cozy"]) .album-open { gap: 4px; }
   .offline-mark { position: absolute; bottom: 8px; left: 8px; color: var(--accent); background: var(--bg); border-radius: 50%; width: 24px; height: 24px; display: grid; place-items: center; }
   .album-actions { position: absolute; right: 0; bottom: 0; }
   .album-more {

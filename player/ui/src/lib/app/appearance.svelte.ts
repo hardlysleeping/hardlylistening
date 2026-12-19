@@ -28,6 +28,7 @@ interface Stored {
   theme: Theme;
   glass: boolean;
   artMotion: boolean;
+  artBackground: boolean;
 }
 
 function load(): Stored {
@@ -41,9 +42,10 @@ function load(): Stored {
       theme: (["system", "light", "dark", "oled"] as const).includes(raw?.theme as Theme) ? (raw!.theme as Theme) : "system",
       glass: raw?.glass !== false,
       artMotion: raw?.artMotion !== false,
+      artBackground: raw?.artBackground !== false,
     };
   } catch {
-    return { accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true };
+    return { accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true, artBackground: true };
   }
 }
 
@@ -67,7 +69,7 @@ export class Appearance {
     this.coverRadius = stored.coverRadius;
     this.theme = stored.theme;
     this.glass = stored.glass;
-    this.artBackground = (stored as { artBackground?: boolean }).artBackground !== false;
+    this.artBackground = stored.artBackground;
     this.artMotion = stored.artMotion;
   }
 
@@ -91,9 +93,7 @@ export class Appearance {
     root.style.setProperty("--accent-ink", this.accentInk);
     root.style.setProperty("--card-radius", `${this.coverRadius}px`);
     root.dataset.density = this.density;
-    // `system` leaves the attribute off, so the host's own prefers-color-scheme pair decides.
-    if (this.theme === "system") delete root.dataset.theme;
-    else root.dataset.theme = this.theme;
+    root.dataset.theme = this.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : this.theme;
     root.dataset.glass = this.glass ? "on" : "off";
     root.dataset.bgart = this.artBackground ? "on" : "off";
     root.dataset.artmotion = this.artMotion ? "on" : "off";

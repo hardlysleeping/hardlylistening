@@ -24,6 +24,7 @@
     busy: "queued" | "downloading" | "error" | null;
     canStar: boolean;
     canDownload: boolean;
+    card?: boolean;
     onplay: () => void;
     onqueue: () => void;
     onstar: () => void;
@@ -36,7 +37,7 @@
     onremove?: () => void;
   }
 
-  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, onplay, onqueue, onstar, ondownload, onremove, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
+  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, card = false, onplay, onqueue, onstar, ondownload, onremove, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
   let swiped = $state(false);
   let pressTimer: ReturnType<typeof setTimeout> | null = null;
   let pointerStart: { x: number; y: number; id: number; type: string } | null = null;
@@ -114,6 +115,8 @@
   class:selection-mode={selectionMode}
   class:swiped
   class:has-remove={Boolean(onremove)}
+  class:has-actions={Boolean(onaction)}
+  class:card
   data-id={song.id}
   tabindex="0"
   role="row"
@@ -150,7 +153,7 @@
   </div>
   <div class="st">
     <span class="sttext"><b>{song.title}</b></span>
-    <i class="rowartist">{song.artist ?? ""}</i>
+    <i class="rowartist">{song.artist ?? ""}{#if busy === "downloading"} <span class="download-status">· Downloading…</span>{/if}</i>
   </div>
   <div class="salbum">{song.album ?? ""}</div>
   <div class="votes"></div>
@@ -292,6 +295,7 @@
   .songrow .thumb .kept-badge.cardmark::before { display: none; }
 
   .songrow { touch-action: pan-y; }
+  .songrow .thumb { border-radius: min(8px, var(--card-radius, 8px)); }
   .songrow.has-remove { overflow: hidden; }
   .songrow.has-remove > .idx,
   .songrow.has-remove > .thumb,
@@ -329,6 +333,29 @@
   .songrow .select-mark { display: grid; place-items: center; width: 20px; height: 20px; border: 1px solid var(--dim); border-radius: 6px; font-size: 14px; }
   .songrow.selected .select-mark { border-color: var(--accent); background: var(--accent); color: #101014; }
   .songrow.selection-mode { background: color-mix(in srgb, var(--accent) 7%, var(--panel)); }
+  @media (max-width: 760px) {
+    .songrow.has-actions:not(.card) {
+      min-height: 64px;
+      height: auto;
+      padding: 8px 6px;
+      gap: 0 10px;
+      grid-template-columns: 48px minmax(0, 1fr) auto;
+      grid-template-rows: auto auto;
+      grid-template-areas: "art st more" "art sartist more";
+    }
+    .songrow.has-actions:not(.card) .thumb { width: 44px; height: 44px; }
+    .songrow.has-actions:not(.card) .st { grid-area: st; align-self: center; gap: 4px; }
+    .songrow.has-actions .st b { font-size: 14px; }
+    .songrow.has-actions .rowacts { gap: 0; }
+    .songrow.has-actions .rowacts > button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border: 0; background: transparent; }
+    .songrow.has-actions .rowacts > .sdl,
+    .songrow.has-actions .rowacts > .splay,
+    .songrow.has-actions .rowacts > .rowmore { display: none; }
+    .songrow.has-actions .rowacts > .song-action-trigger { font-size: 26px; }
+    .songrow.has-actions .rowacts > .lsave svg { width: 20px; height: 20px; }
+    :global(html[data-density="cozy"]) .songrow.has-actions { min-height: 54px; padding-block: 4px; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .songrow.has-remove > *,
     .songrow.has-remove .rowacts > *,
@@ -336,6 +363,7 @@
   }
 
 /* The row's artist line, under the title, the same as the host's compact row. */
+  .download-status { color: var(--accent-text, var(--accent)); }
   .songrow .rowartist {
     display: block;
     font-style: normal;

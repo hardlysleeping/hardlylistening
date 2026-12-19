@@ -221,7 +221,7 @@
       {/if}
     </span>
   {/if}
-  <button class="plartwrap" id="plartwrap" title="Open album" onclick={() => onopen()}>
+  <button class="plartwrap" id="plartwrap" title="Open fullscreen player" aria-label="Open fullscreen player" onclick={() => onopen()}>
     <img id="plart" alt="" src={player.cover ?? ""} style:visibility={player.cover ? "visible" : "hidden"} />
   </button>
   <div class="pmeta" id="plmeta" title="Open fullscreen player">
@@ -355,6 +355,43 @@
   /* The two names are links when the server gave them ids; they stay clickable through the
      overlay. The rest of the line is plain text, so a press there falls to the button, which is
      what this block did before it became one element too many. */
+  @media (max-width: 760px), (display-mode: standalone) and (pointer: coarse) {
+    :global(body) #player.on.native-volume-hidden {
+      height: 104px;
+      left: 8px; right: 8px; bottom: calc(var(--nav-h, 0px) + var(--safe-b, 0px) + 4px);
+      width: auto; transform: none;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      border-radius: 14px;
+    }
+    :global(body) #player.on.native-volume-hidden #plartwrap {
+      width: 52px; height: 52px; left: 8px; top: 8px;
+      border-radius: 9px;
+    }
+    :global(body) #player.on.native-volume-hidden #plmeta {
+      left: 70px; right: 54px; top: 6px;
+    }
+    :global(body) #player.on.native-volume-hidden #pltitle { text-align: left; font-size: 14px; line-height: 20px; }
+    :global(body) #player.on.native-volume-hidden #plsub { justify-content: flex-start; text-align: left; font-size: 12px; line-height: 16px; }
+    :global(body) #player.on.native-volume-hidden #pllike { width: 42px; height: 42px; right: 4px; top: 2px; color: var(--text); }
+    :global(body) #player.on.native-volume-hidden #pllike.on { color: var(--accent); }
+    :global(body) #player.on.native-volume-hidden .plsave { right: 6px; bottom: 20px; width: 38px; height: 38px; }
+    :global(body) #player.on.native-volume-hidden .pctrl { top: 39px; left: 68px; right: 46px; height: 42px; }
+    :global(body) #player.on.native-volume-hidden .ptrans { width: 100%; justify-content: space-between; }
+    :global(body) #player.on.native-volume-hidden .ptrans .iconbtn { width: 39px; height: 39px; min-width: 36px; min-height: 39px; opacity: .9; }
+    :global(body) #player.on.native-volume-hidden #plplay { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 0 2px; opacity: 1; }
+    :global(body) #player.on.native-volume-hidden .ptrans .iconbtn.on { color: var(--accent); }
+    :global(body) #player.on.native-volume-hidden .qgrip {
+      width: 44px; height: 16px; top: -13px; left: 50%; border-radius: 9px 9px 0 0;
+    }
+    :global(body) #player.on.native-volume-hidden .plwave-seek { bottom: 5px; left: 55px; width: calc(100% - 110px); height: 18px; }
+    :global(body) #player.on.native-volume-hidden #plseek { bottom: 1px; left: 55px; right: 55px; height: 23px; }
+    :global(body) #player.on.native-volume-hidden .ptime { bottom: 3px; }
+    :global(body) #player.on.native-volume-hidden #pltime { left: 5px; }
+    :global(body) #player.on.native-volume-hidden #pldur { right: 5px; }
+    :global(body:has(#player.on.native-volume-hidden)) { padding-bottom: calc(124px + var(--nav-h, 0px) + var(--safe-b, 0px)); }
+  }
+
   #plsub {
     position: relative;
     z-index: 2;

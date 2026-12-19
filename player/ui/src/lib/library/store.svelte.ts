@@ -490,7 +490,7 @@ export class Library {
 
   #setCover(id: string, url: string): void {
     if (this.covers[id] === url) return;
-    this.covers = { ...this.covers, [id]: url };
+    this.covers[id] = url;
   }
 
   /** Fill the map for a list of ids in one pass, newest budget first. */
@@ -608,6 +608,19 @@ export class Library {
     } catch (error) {
       const held = this.#held<Album>("albums", error, id);
       if (held) return held;
+      throw error;
+    }
+  }
+
+  async readArtist(id: string): Promise<Artist> {
+    if (!this.#server) throw new Error("Connect to a server to open an artist");
+    try {
+      const artist = await this.#server.artist(id);
+      this.#remember("artists", id, artist);
+      return artist;
+    } catch (error) {
+      const cached = this.#held<Artist>("artists", error, id);
+      if (cached) return cached;
       throw error;
     }
   }
@@ -914,6 +927,7 @@ export class Library {
       this.starred = await this.#server.starred();
     this.starredIds = new Set(this.starred.songs.map((song) => song.id));
     this.starredLoaded = true;
+      this.#queueSave();
     } catch (error) {
       this.error = error instanceof Error ? error.message : "Liked songs did not load";
     }
