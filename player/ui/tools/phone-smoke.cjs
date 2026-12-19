@@ -87,7 +87,7 @@ function nativeFixture() {
     const id = Array.isArray(params.id) ? params.id[0] : params.id;
     let payload = {};
     switch (endpoint) {
-      case "ping": await new Promise((resolve) => setTimeout(resolve, 2200)); break;
+      case "ping": await new Promise((resolve) => setTimeout(resolve, 2200)); payload = { openSubsonic: true, openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }] }; break;
       case "getAlbumList2": payload = { albumList2: { album: albums } }; break;
       case "getArtists": payload = { artists: { index: [{ name: "A", artist: artists }] } }; break;
       case "getAlbum": {
@@ -115,6 +115,19 @@ function nativeFixture() {
       case "search3": payload = { searchResult3: {
         album: params.query === "remote" ? [{ id: "remote", name: "Remote Album", artist: "Remote Artist", coverArt: "remote-art", songCount: 1 }] : [],
         artist: [], song: [],
+      } }; break;
+      case "getHardlyActivity": payload = { hardlyActivity: { entry: [
+        { kind: "boost", member: "Alex", member_id: "m1", member_icon: "star", expires_at: Date.now() / 1000 + 3600, track: { id: 1, title: "Opening", artist_name: "Aiko Marsh" } },
+        { kind: "day", member: "Alex", member_id: "m1", member_icon: "star", day: new Date().toISOString().slice(0, 10), counts: { listen: 6 }, groups: { listen: Array.from({ length: 6 }, (_, i) => ({ id: i + 1, title: "Track " + (i + 1), artist_name: "Aiko Marsh" })) } },
+      ] } }; break;
+      case "getHardlyMemberProfile": payload = { hardlyMemberProfile: {
+        member: { id: "m1", name: "Alex", icon: "star", role: "member" },
+        counts: { listens: 6, distinct_tracks: 6, adds: 0, votes: 0 },
+        listens: [{ id: 1, title: "Opening", artist: "Aiko Marsh", plays: 1 }],
+        adds: [], playlists: [], votes: [], party_votes: [], saves: [],
+        stats: { totals: { plays: 6, seconds: 1200, tracks: 6, artists: 1 }, streak: { current: 2, longest: 3 },
+          favourite_artist: { artist_name: "Aiko Marsh", plays: 6, tracks: 6 },
+          day_histogram: [{ day: "2026-12-18", plays: 2 }, { day: "2026-12-19", plays: 4 }] },
       } }; break;
       case "getNowPlaying": payload = { nowPlaying: { entry: [{ ...songs[0], username: "Alex", minutesAgo: 0 }] } }; break;
     }
@@ -149,11 +162,11 @@ async function testPhone(browser, width, height) {
     assert.equal(await page.locator(".album-card").count(), 6, "old snapshot is deduplicated before ping");
     await fits();
     await shot("library");
-    await button("Options").click();
+    await button("Filters").click();
     await button("Reverse the order").click();
     assert.equal(await page.locator(".album-card").first().getAttribute("data-album"), "al0");
     await button("Reverse the order").click();
-    await button("Options").click();
+    await button("Filters").click();
     await search.fill("winter");
     assert.equal(await page.locator(".album-card").count(), 1);
     await album();
@@ -174,8 +187,7 @@ async function testPhone(browser, width, height) {
     await button("Clear search").click();
     await root();
 
-    await button("Grid").click();
-    await button("Options").click();
+    await button("Covers only").click();
     await page.locator("#gridstylebtn").click();
     await page.locator(".cover-tile.hex-shift").first().waitFor();
     await fits();
@@ -184,7 +196,6 @@ async function testPhone(browser, width, height) {
     await fits();
     await shot("mosaic");
     await page.locator("#gridstylebtn").click();
-    await button("Options").click();
     await button("Winter Static — open").click();
     await heading("Winter Static").waitFor();
     await button("Back").click();
@@ -224,8 +235,26 @@ async function testPhone(browser, width, height) {
     assert.equal(await page.locator(".playlistrow").count(), 1);
 
     await button("Activity").click();
-    await page.getByText("Alex · Just now").waitFor();
+    await page.getByText("6 songs played", { exact: true }).waitFor();
+    await page.getByText("Pinned at the top", { exact: false }).waitFor();
+    await page.locator(".actexpand").click();
+    await page.getByText("Track 1", { exact: true }).waitFor();
+    assert.equal(await page.getByText("Track 6", { exact: true }).count(), 0);
+    await button("Show 1 more").click();
+    await page.getByText("Track 6", { exact: true }).waitFor();
+    await search.fill("nobody matches");
+    await page.getByText("No matching activity.").waitFor();
+    await button("Clear search").click();
+    await fits();
     await shot("activity");
+    await page.locator(".actday .actwho").first().click();
+    await heading("Alex").waitFor();
+    await page.locator(".mpswitch").getByRole("button", { name: /History/ }).click();
+    await fits();
+    assert(await page.locator(".memberpage").evaluate((element) => element.getBoundingClientRect().right <= innerWidth));
+    await shot("member-profile");
+    await page.locator(".mpback").click();
+    await page.locator(".actday").first().waitFor();
     await button("Settings").click();
     await page.getByRole("region", { name: "Settings" }).waitFor();
     await page.getByRole("switch", { name: "Art behind the page" }).uncheck();
@@ -247,7 +276,29 @@ async function testPhone(browser, width, height) {
     await album();
     await button("Play").first().click();
     await page.locator("#player.on").waitFor();
+    await page.waitForFunction(() => {
+      const image = document.querySelector("#plart");
+      return image?.complete && image.naturalWidth > 1;
+    });
+    assert.match(await page.evaluate(() => document.documentElement.style.getPropertyValue("--player-art")), /data:image/);
     await shot("compact");
+    // Exercise the ordinary next/previous controls and the real metadata path, not just
+    // an injected snapshot. The second track shares the album's artwork.
+    await page.locator("#plnext").click();
+    await page.waitForFunction(() => document.querySelector("#pltitle")?.textContent?.includes("Second Light"));
+    await page.waitForFunction(() => {
+      const image = document.querySelector("#plart");
+      return image?.complete && image.naturalWidth > 1;
+    });
+    assert.match(await page.locator("#plsub").textContent(), /Aiko Marsh.*Winter Static/);
+    if (await page.evaluate(() => Boolean(navigator.mediaSession && window.MediaMetadata))) {
+      await page.waitForFunction(() => {
+        const metadata = navigator.mediaSession.metadata;
+        return metadata?.title === "Second Light" && metadata.artist === "Aiko Marsh" && metadata.album === "Winter Static" && metadata.artwork.length > 0;
+      });
+    }
+    await page.locator("#plprev").click();
+    await page.waitForFunction(() => document.querySelector("#pltitle")?.textContent?.includes("Opening"));
     await page.locator("#pllike").click();
     await page.waitForFunction(() => document.querySelector("#pllike")?.getAttribute("aria-pressed") === "false");
     await page.locator("#pllike").click();
@@ -289,7 +340,7 @@ async function testPhone(browser, width, height) {
     await root();
     await page.locator("#plsub a.psub-b").click();
     await heading("Winter Static").waitFor();
-    await page.locator("#plartwrap").click();
+    await page.locator("#pltitle").click();
     await page.locator("#player-full.on").waitFor();
     await page.waitForTimeout(350);
     await page.locator("#pfsub a.psub-b").click();

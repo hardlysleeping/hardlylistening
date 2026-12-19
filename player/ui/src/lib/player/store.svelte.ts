@@ -115,6 +115,9 @@ export class PlayerStore {
   /** A kept copy's address, when this device holds the song. Asked before the server. */
   #local: ((id: string) => Promise<string | null>) | null = null;
   #coverSource: ((id: string | undefined) => Promise<string | null>) | null = null;
+  #presentationSeq = 0;
+  #startedPresentation = -1;
+  #reportedPresentation = -1;
   /** The address of the server the queue came from; the saved copy is filed under it. */
   #origin = "";
   /** Whether the playing song's bytes were ever asked for. A restored queue has none yet. */
@@ -143,6 +146,14 @@ export class PlayerStore {
       time: (position, duration) => {
         this.position = position;
         this.duration = duration;
+        if (position > 0 && this.playing && this.track && this.#server?.scrobble &&
+            this.#startedPresentation === this.#presentationSeq &&
+            this.#reportedPresentation !== this.#presentationSeq) {
+          // Like the website, report one play for each track that actually starts.
+          // A resume, seek or buffering event cannot send another report for the same play.
+          this.#reportedPresentation = this.#presentationSeq;
+          void this.#server.scrobble(this.track.id).catch(() => {});
+        }
       },
       ended: () => void this.advance(),
       playing: (playing) => {
@@ -307,6 +318,8 @@ export class PlayerStore {
    * sounding and a native queue must not keep its ids.
    */
   detach(): void {
+    ++this.#presentationSeq;
+    ++this.#preloadSeq;
     this.#engine.pause();
     this.#engine.setSource(null);
     this.#server = null;
@@ -541,6 +554,7 @@ export class PlayerStore {
       return;
     }
     if (this.repeat === "one") {
+      this.#reportedPresentation = -1;
       this.#engine.seekFraction(0);
       this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
@@ -680,10 +694,13 @@ export class PlayerStore {
    */
   #present(song: Song): void {
     this.error = null;
+    const seq = ++this.#presentationSeq;
+    const coverId = song.coverArt || song.albumId;
+    const previousId = this.track?.coverArt || this.track?.albumId;
     this.track = song;
-    // The previous song's cover must not stand in for this one while the new artwork is being
-    // fetched: the media tag is built from `cover` the moment the track changes.
-    this.cover = null;
+    // Tracks on the same album can retain their cover as the title changes. A different
+    // album must never inherit the artwork from the song that just finished.
+    if (!coverId || coverId !== previousId) this.cover = null;
     this.waveSource = null;
     this.envelope = null;
     this.position = 0;
@@ -703,13 +720,15 @@ export class PlayerStore {
     const server = this.#server;
     if (!server) return;
 
-    void (this.#coverSource ? this.#coverSource(song.coverArt) : server.cover(song.coverArt, 300))
-      .then((url) => {
-        if (this.track?.id === song.id) this.cover = url;
-      })
-      .catch(() => {
-        if (this.track?.id === song.id) this.cover = null;
-      });
+    if (!this.cover && coverId) {
+      void (this.#coverSource ? this.#coverSource(coverId) : server.cover(coverId, 300))
+        .then((url) => {
+          if (seq === this.#presentationSeq) this.cover = url;
+        })
+        .catch(() => {
+          if (seq === this.#presentationSeq) this.cover = null;
+        });
+    }
 
     // Lyrics are not part of playing: a server that will not answer still plays the song. Off
     // entirely while `LYRICS_ENABLED` is false — no request, no field to paint.
@@ -717,10 +736,10 @@ export class PlayerStore {
       void server
         .lyrics(song.id)
         .then((lyrics) => {
-          if (this.track?.id === song.id) this.lyrics = lyrics;
+          if (seq === this.#presentationSeq) this.lyrics = lyrics;
         })
         .catch(() => {
-          if (this.track?.id === song.id) this.lyrics = null;
+          if (seq === this.#presentationSeq) this.lyrics = null;
         });
     }
   }
@@ -738,9 +757,11 @@ export class PlayerStore {
 
     this.index = index;
     this.#present(song);
+    const seq = this.#presentationSeq;
 
     if (this.#engine.ownsQueue) {
       this.#loaded = true;
+      this.#startedPresentation = seq;
       this.#engine.playAt?.(index);
       return;
     }
@@ -758,6 +779,7 @@ export class PlayerStore {
       this.#warm = null;
       this.waveSource = warm.url;
       this.#engine.setSource(warm.url);
+      this.#startedPresentation = seq;
       this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
       this.#preloadNext();
@@ -770,25 +792,28 @@ export class PlayerStore {
       const local = this.#local
         ? await this.#local(song.id).catch(() => null)
         : null;
-      if (this.track?.id !== song.id) return;
+      if (seq !== this.#presentationSeq) return;
       if (local) {
         this.#loaded = true;
         this.waveSource = local;
-      this.#engine.setSource(local);
+        this.#engine.setSource(local);
+        this.#startedPresentation = seq;
         this.#engine.setEqualizer?.(this.equalizer);
-      this.#engine.play();
+        this.#engine.play();
         this.#preloadNext();
         return;
       }
       const source = await server.source(song.id);
-      if (this.track?.id !== song.id) return;
+      if (seq !== this.#presentationSeq) return;
       this.#loaded = true;
       this.waveSource = source.url;
       this.#engine.setSource(source.url);
+      this.#startedPresentation = seq;
       this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
       this.#preloadNext();
     } catch (error) {
+      if (seq !== this.#presentationSeq) return;
       this.error = error instanceof Error ? error.message : "This track could not be played";
     }
   }
@@ -826,6 +851,8 @@ export class PlayerStore {
       return;
     }
 
+    const coverId = song.coverArt || song.albumId;
+    if (coverId && this.#coverSource) void this.#coverSource(coverId).catch(() => null);
     void (async () => {
       const local = this.#local ? await this.#local(song.id).catch(() => null) : null;
       if (seq !== this.#preloadSeq) return;
@@ -861,6 +888,7 @@ export class PlayerStore {
     if (!song) return;
     this.index = index;
     this.#present(song);
+    this.#startedPresentation = this.#presentationSeq;
   }
 
   /**

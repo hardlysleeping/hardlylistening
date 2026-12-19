@@ -316,7 +316,11 @@ export async function readActivity(
     throw new SocialDenied(0, `${address} answered with no row list`);
   }
 
-  return (document["data"] as unknown[]).map(toItem);
+  return normalizeActivity(document["data"]);
+}
+
+export function normalizeActivity(rows: unknown[]): SocialItem[] {
+  return rows.map(toItem);
 }
 
 /* ---- rows ---------------------------------------------------------------------------------- */

@@ -80,6 +80,10 @@ describe("artworkType", () => {
     expect(artworkType("https://server/a/cover.png")).toBe("image/png");
     expect(artworkType("https://server/a/cover.PNG?size=512")).toBe("image/png");
     expect(artworkType("https://server/a/cover.webp#x")).toBe("image/webp");
+    expect(artworkType("https://server/a/cover.gif")).toBe("image/gif");
+    expect(artworkType("data:image/png;base64,AA==")).toBe("image/png");
+    expect(artworkType("https://server/a/cover.JPG?size=512")).toBe("image/jpeg");
+    expect(artworkType("https://server/a/cover.jpeg")).toBe("image/jpeg");
     expect(artworkType("https://server/rest/getCoverArt.view?id=1")).toBe("image/jpeg");
   });
 });
@@ -117,7 +121,7 @@ describe("NowPlaying", () => {
       artist: "An artist",
       album: "An album",
       artwork: [
-        { src: "https://server/rest/getCoverArt.view?id=art-1", sizes: "512x512", type: "image/jpeg" },
+        { src: "https://server/rest/getCoverArt.view?id=art-1", type: "image/jpeg" },
       ],
     });
     expect(session.metadata).toBeInstanceOf(Metadata);
@@ -135,6 +139,20 @@ describe("NowPlaying", () => {
       album: "An album",
       artwork: [],
     });
+  });
+
+  it("publishes song metadata when the platform refuses an artwork URI", () => {
+    const { session } = fakeSession();
+    const tags: unknown[] = [];
+    class Metadata {
+      constructor(init: { artwork?: unknown[] }) {
+        if (init.artwork?.length) throw new Error("Unsupported artwork");
+        tags.push(init);
+      }
+    }
+    const now = new NowPlaying({ source: snapshot().source, target: fakeTarget(), session, metadata: Metadata });
+    now.publish();
+    expect(tags).toEqual([{ title: SONG.title, artist: SONG.artist, album: SONG.album, artwork: [] }]);
   });
 
   it("does not re-tag the same song, and re-tags when the cover lands", () => {
@@ -158,7 +176,7 @@ describe("NowPlaying", () => {
     now.publish();
     expect(tag).toHaveBeenCalledTimes(2);
     expect((tag.mock.calls[1]![0] as { artwork: unknown[] }).artwork).toEqual([
-      { src: "https://server/art/1.png", sizes: "512x512", type: "image/png" },
+      { src: "https://server/art/1.png", type: "image/png" },
     ]);
   });
 

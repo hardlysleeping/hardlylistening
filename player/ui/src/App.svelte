@@ -97,6 +97,15 @@
     else nowPlaying.publish();
   });
 
+  // The shared compact and fullscreen surfaces paint the site's artwork wash.
+  $effect(() => {
+    const cover = player.cover;
+    const root = document.documentElement.style;
+    if (cover) root.setProperty("--player-art", `url(${JSON.stringify(cover)})`);
+    else root.removeProperty("--player-art");
+    return () => root.removeProperty("--player-art");
+  });
+
   // Every load milestone re-tags: WebKit drops the lock-screen tag when an element detaches its
   // resource, and a car head unit that latched the tag never asks again.
   $effect(() => {
@@ -187,12 +196,6 @@
     player.position = 0;
     player.lyricsOpen = true;
   }
-
-  $effect(() => {
-    if (!session.client) return;
-    player.useCoverSource((id) => library.rememberCover(id));
-    return () => player.useCoverSource(null);
-  });
 
   $effect(() => {
     const track = player.track;

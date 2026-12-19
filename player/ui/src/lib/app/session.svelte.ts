@@ -108,6 +108,7 @@ export interface SessionOptions {
 /** The slice of `Library` this file needs, so the store stays out of the session's way. */
 export interface LibrarySink {
   attach(server: SubsonicClient, options?: { accountId?: string; invoke?: InvokeLike | null; refresh?: boolean }): void;
+  rememberCover?(id: string | undefined): Promise<string | null>;
   restore?(): Promise<boolean>;
   sync?(): Promise<void>;
   detach(): void;
@@ -156,10 +157,14 @@ export class Session {
   /** One client, every subscriber: the player and the browsing store are bound together or not
    * at all, so a signed-in window can never be half-wired. */
   #attach(client: SubsonicClient, origin: string, refresh = true): void {
-    this.#player.attach(client, origin);
     // The library is told which account it belongs to, because that is the folder its snapshot
     // lives in: two accounts on one device must not share a catalogue.
-    this.#library?.attach(client, { accountId: this.activeId ?? "", invoke: this.#invoke, refresh });
+    const library = this.#library;
+    library?.attach(client, { accountId: this.activeId ?? "", invoke: this.#invoke, refresh });
+    // Restoring the queue immediately presents its current song. Bind the cache first,
+    // including during an offline launch when the remote cover address cannot be used.
+    this.#player.useCoverSource(library?.rememberCover ? (id) => library.rememberCover!(id) : null);
+    this.#player.attach(client, origin);
   }
 
   /** True when requests go through Rust and the page never sees the server's address. */
@@ -377,6 +382,7 @@ export class Session {
     // song id is only a name on the server that issued it.
     this.#library?.detach();
     this.#player.detach();
+    this.#player.useCoverSource(null);
     this.server = null;
     this.activeId = null;
     this.offline = false;
