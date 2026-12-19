@@ -7,8 +7,10 @@
    * `min(86vw,520px,54vh,calc(100vh - 360px))`, the 55 px foot glyphs, the 44 px heart box) are
    * the record's numbers.
    *
-   * What is not here is what the host puts there and this client does not own: cue pads, AutoDJ, and the "add to my library" chip. Those write to a HardlyListening
-   * catalogue. The Lyrics reading stays because a Subsonic server can answer it.
+   * What is not here is what the host puts there and this client does not own: cue pads and AutoDJ.
+   * The host's "add to my library" chip is not here either — its slot beside the heart carries the
+   * download control instead (`KeepControl`), the same offline copy a song row's download button
+   * keeps. The Lyrics reading stays because a Subsonic server can answer it.
    */
   import { EQ_LABELS } from "../lib/player/equalizer";
   import { tick } from "svelte";
@@ -19,6 +21,8 @@
   import LyricsOverlay from "./LyricsOverlay.svelte";
   import { fitMarquee, MARQUEE_FULL } from "../lib/ui/marquee";
   import { bindSwipe } from "../lib/ui/swipe";
+  import type { KeepStore } from "../lib/keep/store.svelte";
+  import KeepControl from "./player/KeepControl.svelte";
 
   interface Props {
     player: PlayerStore;
@@ -28,6 +32,8 @@
     onqueue: () => void;
     /** Native phones use their hardware and OS volume controls. */
     hideVolume?: boolean;
+    /** Kept copies: fills the save slot beside the heart when this device holds songs. */
+    keep?: KeepStore;
     /**
      * Opens or closes the reading. It comes from the page rather than the store because the
      * queue and the words share one square: the queue slot is drawn over the disc and the
@@ -43,7 +49,7 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, onartist, onalbum }: Props = $props();
+  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, keep, onartist, onalbum }: Props = $props();
 
   let eqOpen = $state(false);
   $effect(() => { if (!open || queueOpen) eqOpen = false; });
@@ -512,6 +518,9 @@
         class:on={queueOpen}
         onclick={() => onqueue()}>☰</button>
       <div class="pf-side pf-end">
+        {#if keep?.ready && player.track}
+          <span class="pfsave" id="pfsave"><KeepControl {keep} song={player.track} /></span>
+        {/if}
         <button type="button" class="iconbtn" id="pflike" title={player.liked ? "Unlike song" : "Like song"} aria-label={player.liked ? "Unlike song" : "Like song"} aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
       </div>
     </div>

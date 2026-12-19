@@ -184,6 +184,26 @@ export class NowPlaying {
     this.#publishPosition(state);
   }
 
+  /**
+   * Re-publish the tag after a media-element milestone (`loadedmetadata`, `canplay`, `playing`,
+   * `emptied`). WebKit drops the now-playing metadata when an element detaches its resource, and
+   * a head unit that latched the tag never asks again, so the tag is rebuilt even when the song
+   * and its cover have not changed. The transport is re-claimed with it; on the same song the
+   * published timeline keeps its high-water mark rather than restarting from zero.
+   */
+  retag(): void {
+    const session = this.#session;
+    if (!session) return;
+    const state = this.#source();
+    if (!state.track) {
+      this.#publishTag(state);
+      this.#publishState(state);
+      return;
+    }
+    this.#publishTag(state, true);
+    this.#publishState(state);
+  }
+
   /** Nothing is playing here any more: no tag, no timeline, no transport. */
   clear(): void {
     const session = this.#session;
@@ -223,7 +243,7 @@ export class NowPlaying {
     this.publish();
   }
 
-  #publishTag(state: MediaSnapshot): void {
+  #publishTag(state: MediaSnapshot, force = false): void {
     const song = state.track;
     if (!song) {
       if (this.#tag !== null) {
@@ -237,16 +257,17 @@ export class NowPlaying {
       return;
     }
     const artwork = text(state.artwork);
-    if (this.#tag && this.#tag.id === song.id && this.#tag.artwork === artwork) return;
-
-    // A track change re-claims the transport: the session may have gone inactive since.
     const changedTrack = !this.#tag || this.#tag.id !== song.id;
+    if (!force && !changedTrack && this.#tag!.artwork === artwork) return;
+
+    // A track change re-claims the transport: the session may have gone inactive since. A forced
+    // re-tag (a media-element milestone) claims too — WebKit can drop the handlers with the tag.
     this.#tag = { id: song.id, artwork };
     if (changedTrack) {
       this.#publishedAt = -POSITION_INTERVAL_MS;
       this.#publishedValue = 0;
-      this.claim();
     }
+    if (force || changedTrack) this.claim();
 
     const tag = {
       title: text(song.title) || "Untitled",

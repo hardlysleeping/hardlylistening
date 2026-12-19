@@ -1383,7 +1383,8 @@ html[data-gridstyle="hex"] .covercell .marks{
 #player-full .pf-foot .pfsave .ghost.lsave.on{
   color:var(--accent);
   border-color:#2f6b57;
-  background:#16241f
+  background:#16241f;
+  opacity:1
 }
 
 #player-full .pf-foot .pfsave .ghost.lsave.armed{

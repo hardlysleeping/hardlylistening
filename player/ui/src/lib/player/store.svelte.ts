@@ -20,7 +20,7 @@
 
 import { equalizerSettings, type EqualizerSettings } from "./equalizer";
 import type { Lyrics, MusicServer, Song } from "../subsonic";
-import { WebAudioEngine, type AudioEngine, type EngineEvents } from "./engine";
+import { WebAudioEngine, type AudioEngine, type EngineEvents, type MediaMilestone } from "./engine";
 
 export type RepeatMode = "off" | "all" | "one";
 
@@ -111,6 +111,7 @@ export class PlayerStore {
   #events: EngineEvents;
   #server: MusicServer | null = null;
   #likeHandler: ((songId: string) => Promise<boolean>) | null = null;
+  #milestoneHandler: ((kind: MediaMilestone) => void) | null = null;
   /** A kept copy's address, when this device holds the song. Asked before the server. */
   #local: ((id: string) => Promise<string | null>) | null = null;
   #coverSource: ((id: string | undefined) => Promise<string | null>) | null = null;
@@ -154,6 +155,7 @@ export class PlayerStore {
         this.error = message;
       },
       track: (index) => this.#follow(index),
+      milestone: (kind) => this.#milestoneHandler?.(kind),
     };
 
     this.#engine = engine ?? new WebAudioEngine(this.#events);
@@ -660,6 +662,14 @@ export class PlayerStore {
     };
   }
 
+  /** Let the app shell re-publish the now-playing tag on media-element load milestones. */
+  useMilestoneHandler(handler: (kind: MediaMilestone) => void): () => void {
+    this.#milestoneHandler = handler;
+    return () => {
+      if (this.#milestoneHandler === handler) this.#milestoneHandler = null;
+    };
+  }
+
   /* ---- what a song looks like, and what starts it ------------------------------------------ */
 
   /**
@@ -671,6 +681,9 @@ export class PlayerStore {
   #present(song: Song): void {
     this.error = null;
     this.track = song;
+    // The previous song's cover must not stand in for this one while the new artwork is being
+    // fetched: the media tag is built from `cover` the moment the track changes.
+    this.cover = null;
     this.waveSource = null;
     this.envelope = null;
     this.position = 0;

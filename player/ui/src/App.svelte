@@ -90,6 +90,12 @@
     else nowPlaying.publish();
   });
 
+  // Every load milestone re-tags: WebKit drops the lock-screen tag when an element detaches its
+  // resource, and a car head unit that latched the tag never asks again.
+  $effect(() => {
+    return player.useMilestoneHandler(() => nowPlaying.retag());
+  });
+
   $effect(() => {
     const resume = (): void => {
       if (document.visibilityState !== "visible") return;
@@ -271,6 +277,7 @@
     hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
     saveSlot={params.get("save") === "1"}
+    {keep}
   />
 {:else if preview === "fullscreen" || preview === "queue" || preview === "lyrics"}
   <div class="app-surface" inert={fullscreen}>
@@ -282,6 +289,7 @@
       hideVolume={isNativePhone}
       onlyrics={toggleLyrics}
       saveSlot={params.get("save") === "1"}
+      {keep}
     />
     {#if !fullscreen}
       <CompactQueue {player} open={compactQueueOpen} onclose={() => (compactQueueOpen = false)} />
@@ -299,6 +307,7 @@
     onqueue={() => (queueOpen ? closeQueue() : openQueue())}
     hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
+    {keep}
   />
 {:else if preview === "library"}
   <Shell
@@ -323,6 +332,7 @@
     queueOpen={compactQueueOpen}
     hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
+    {keep}
   />
   {#if !fullscreen}
     <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
@@ -366,6 +376,7 @@
       queueOpen={compactQueueOpen}
       hideVolume={isNativePhone}
       onlyrics={toggleLyrics}
+      {keep}
       onartist={openArtist}
       onalbum={openAlbum}
     />
@@ -385,6 +396,7 @@
     onqueue={() => (queueOpen ? closeQueue() : openQueue())}
     hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
+    {keep}
     onartist={openArtist}
     onalbum={openAlbum}
   />
