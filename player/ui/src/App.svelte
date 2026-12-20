@@ -97,6 +97,15 @@
     else nowPlaying.publish();
   });
 
+  // The shared compact and fullscreen surfaces paint the site's artwork wash.
+  $effect(() => {
+    const cover = player.cover;
+    const root = document.documentElement.style;
+    if (cover) root.setProperty("--player-art", `url(${JSON.stringify(cover)})`);
+    else root.removeProperty("--player-art");
+    return () => root.removeProperty("--player-art");
+  });
+
   // Every load milestone re-tags: WebKit drops the lock-screen tag when an element detaches its
   // resource, and a car head unit that latched the tag never asks again.
   $effect(() => {
@@ -120,7 +129,6 @@
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
   let compactQueueOpen = $state(false);
-  let compactQueueReturnFocus = $state("#qgrip");
 
   function openFullPlayer(): void {
     compactQueueOpen = false;
@@ -140,13 +148,12 @@
     compactQueueOpen = false;
   }
 
-  function toggleCompactQueue(from = "#qgrip"): void {
+  function toggleCompactQueue(): void {
     if (fullscreen) return;
     if (compactQueueOpen) {
       compactQueueOpen = false;
       return;
     }
-    compactQueueReturnFocus = from;
     compactQueueOpen = true;
   }
 
@@ -187,12 +194,6 @@
     player.position = 0;
     player.lyricsOpen = true;
   }
-
-  $effect(() => {
-    if (!session.client) return;
-    player.useCoverSource((id) => library.rememberCover(id));
-    return () => player.useCoverSource(null);
-  });
 
   $effect(() => {
     const track = player.track;
@@ -337,8 +338,6 @@
     serverLabel="Preview"
     onsignout={() => {}}
     onrename={() => {}}
-    queueOpen={compactQueueOpen}
-    onqueue={() => toggleCompactQueue("#appnav-queue")}
     onclosequeue={closeCompactQueue}
   />
   <CompactPlayer
@@ -351,7 +350,7 @@
     {keep}
   />
   {#if !fullscreen}
-    <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
+    <CompactQueue {player} open={compactQueueOpen} onclose={closeCompactQueue} />
   {/if}
 {:else if session.restoring && !ready}
   <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
@@ -381,8 +380,6 @@
       ononline={() => { session.offline = false; }}
       onsignout={() => void session.signOut()}
       onrename={(name) => session.rename(name)}
-      queueOpen={compactQueueOpen}
-      onqueue={() => toggleCompactQueue("#appnav-queue")}
       onclosequeue={closeCompactQueue}
     />
     <CompactPlayer
@@ -397,7 +394,7 @@
       onalbum={openAlbum}
     />
     {#if !fullscreen}
-      <CompactQueue {player} open={compactQueueOpen} returnFocus={compactQueueReturnFocus} onclose={closeCompactQueue} />
+      <CompactQueue {player} open={compactQueueOpen} onclose={closeCompactQueue} />
     {/if}
   </div>
   <FullPlayer

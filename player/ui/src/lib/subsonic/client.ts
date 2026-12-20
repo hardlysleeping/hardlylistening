@@ -8,6 +8,8 @@
  * Ids are opaque strings, passed through unchanged.
  */
 
+import { normalizeActivity, type SocialItem } from "../hardly/social";
+import { normalizeMemberProfile, type MemberProfile, type ProfilePeriod } from "../hardly/member";
 import { API_VERSION, CLIENT_NAME } from "./auth";
 import {
   capabilitiesFrom,
@@ -48,7 +50,11 @@ export interface MusicServer {
   albums(options?: AlbumListOptions): Promise<AlbumPage>;
   album(id: Id): Promise<Album>;
   playlists(): Promise<Playlist[]>;
+  activity?(): Promise<SocialItem[] | null>;
+  memberProfile?(id: string, period: ProfilePeriod): Promise<MemberProfile>;
+  song?(id: Id): Promise<Song>;
   nowPlaying?(): Promise<ListeningActivity[]>;
+  scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
   playlist(id: Id): Promise<Playlist>;
   /** Make a playlist on the server, owned by this account and saved into this account's scope. */
   createPlaylist(name: string): Promise<Playlist>;
@@ -225,6 +231,35 @@ export class SubsonicClient implements MusicServer {
     const envelope = await this.#call("getRandomSongs", { size });
     const container = envelope["randomSongs"];
     return isBag(container) ? toSongs(container["song"]) : [];
+  }
+
+  /** HardlyListening's shared feed, available through authenticated device requests. */
+  async activity(): Promise<SocialItem[] | null> {
+    const capabilities = await this.ensureCapabilities();
+    if (!capabilities.has("hardlyActivity")) {
+      if (this.#info?.type.toLowerCase() === "hardlylistening") {
+        throw new Error("Update the HardlyListening server to load community activity.");
+      }
+      return null;
+    }
+    const envelope = await this.#call("getHardlyActivity", { limit: 80 });
+    const feed = envelope["hardlyActivity"];
+    if (!isBag(feed) || !Array.isArray(feed["entry"])) {
+      throw new Error("The activity feed returned an invalid response.");
+    }
+    return normalizeActivity(feed["entry"]);
+  }
+
+  async memberProfile(id: string, period: ProfilePeriod): Promise<MemberProfile> {
+    const envelope = await this.#call("getHardlyMemberProfile", { id, period });
+    return normalizeMemberProfile(envelope["hardlyMemberProfile"]);
+  }
+
+  async song(id: Id): Promise<Song> {
+    const envelope = await this.#call("getSong", { id });
+    const song = toSong(envelope["song"]);
+    if (!song) throw new SubsonicError(70, "The server could not find this song", "getSong");
+    return song;
   }
 
   async nowPlaying(): Promise<ListeningActivity[]> {

@@ -61,7 +61,7 @@
         <button type="button" onclick={() => act(onplay)}>Play album</button>
         <button type="button" onclick={() => act(onqueue)}>Play next</button>
         <button type="button" onclick={() => act(onstar)}>{starred ? "Unlike album" : "Like album"}</button>
-        <button type="button" onclick={() => act(ondownload)}>Download album</button>
+        <button type="button" onclick={() => act(ondownload)}>Download for offline</button>
       </div>
     {/if}
   </div>

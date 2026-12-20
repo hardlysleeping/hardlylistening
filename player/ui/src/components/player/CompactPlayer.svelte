@@ -47,7 +47,7 @@
      the button when the reading returns. */
   let { player, onqueue, onopen, queueOpen = false, hideVolume = false, saveSlot = false, keep, onartist, onalbum }: Props = $props();
 
-  let titleEl = $state<HTMLDivElement>();
+  let titleEl = $state<HTMLButtonElement>();
   let bar = $state<HTMLDivElement>();
   let canvas: HTMLCanvasElement | undefined = $state();
   let volumeButton: HTMLButtonElement | undefined = $state();
@@ -221,24 +221,11 @@
       {/if}
     </span>
   {/if}
-  <button class="plartwrap" id="plartwrap" title="Open fullscreen player" aria-label="Open fullscreen player" onclick={() => onopen()}>
+  <button class="plartwrap" id="plartwrap" title="Open album" aria-label="Open album" onclick={() => player.track?.albumId && onalbum ? onalbum(player.track.albumId, album) : onopen()}>
     <img id="plart" alt="" src={player.cover ?? ""} style:visibility={player.cover ? "visible" : "hidden"} />
   </button>
   <div class="pmeta" id="plmeta" title="Open fullscreen player">
-    <!-- The meta block opens the fullscreen player, and the artist and release under the title
-         are links. Those cannot both be true of one element: a `role="button"` here made its
-         children presentational, so the two links — the only way a keyboard reaches the artist
-         and the release from the bar — were inside a widget that owns them. The action is a
-         real button stretched under the block instead, leaving the links beside it, above it,
-         and untouched. Enter and Space are its own activation, so the guard that this block's
-         keydown needed for the links is gone with the keydown. -->
-    <button
-      type="button"
-      class="pmeta-open"
-      aria-label="Open fullscreen player"
-      onclick={() => onopen()}
-    ></button>
-    <div class="ptitle" id="pltitle" bind:this={titleEl}></div>
+    <button type="button" class="ptitle" id="pltitle" aria-label="Open fullscreen player" onclick={() => onopen()} bind:this={titleEl}></button>
     <div class="psub" id="plsub"><Subtitle variant="bar" {artist} {album} artistId={player.track?.artistId} albumId={player.track?.albumId} {onartist} {onalbum} /></div>
   </div>
   <div class="pctrl">
@@ -335,71 +322,3 @@
   />
 </div>
 {/if}
-
-<style>
-  /* #plmeta is positioned by the shared player sheet and already contains this
-     button. An unlayered position:relative here overrides that absolute layout. */
-
-  .pmeta .pmeta-open {
-    position: absolute;
-    inset: 0;
-    padding: 0;
-    border: 0;
-    border-radius: inherit;
-    background: none;
-    color: inherit;
-    font: inherit;
-    cursor: inherit;
-  }
-
-  /* The two names are links when the server gave them ids; they stay clickable through the
-     overlay. The rest of the line is plain text, so a press there falls to the button, which is
-     what this block did before it became one element too many. */
-  @media (max-width: 760px), (display-mode: standalone) and (pointer: coarse) {
-    :global(body) #player.on.native-volume-hidden {
-      height: 104px;
-      left: 8px; right: 8px; bottom: calc(var(--nav-h, 0px) + var(--safe-b, 0px) + 4px);
-      width: auto; transform: none;
-      border: 1px solid var(--line);
-      background: var(--panel);
-      border-radius: 14px;
-    }
-    :global(body) #player.on.native-volume-hidden #plartwrap {
-      width: 52px; height: 52px; left: 8px; top: 8px;
-      border-radius: 9px;
-    }
-    :global(body) #player.on.native-volume-hidden #plmeta {
-      left: 70px; right: 54px; top: 6px;
-    }
-    :global(body) #player.on.native-volume-hidden #pltitle { text-align: left; font-size: 14px; line-height: 20px; }
-    :global(body) #player.on.native-volume-hidden #plsub { justify-content: flex-start; text-align: left; font-size: 12px; line-height: 16px; }
-    :global(body) #player.on.native-volume-hidden #pllike { width: 42px; height: 42px; right: 4px; top: 2px; color: var(--text); }
-    :global(body) #player.on.native-volume-hidden #pllike.on { color: var(--accent); }
-    :global(body) #player.on.native-volume-hidden .plsave { right: 6px; bottom: 20px; width: 38px; height: 38px; }
-    :global(body) #player.on.native-volume-hidden .pctrl { top: 39px; left: 68px; right: 46px; height: 42px; }
-    :global(body) #player.on.native-volume-hidden .ptrans { width: 100%; justify-content: space-between; }
-    :global(body) #player.on.native-volume-hidden .ptrans .iconbtn { width: 39px; height: 39px; min-width: 36px; min-height: 39px; opacity: .9; }
-    :global(body) #player.on.native-volume-hidden #plplay { width: 40px; min-width: 40px; height: 40px; min-height: 40px; margin: 0 2px; opacity: 1; }
-    :global(body) #player.on.native-volume-hidden .ptrans .iconbtn.on { color: var(--accent); }
-    :global(body) #player.on.native-volume-hidden .qgrip {
-      width: 44px; height: 16px; top: -13px; left: 50%; border-radius: 9px 9px 0 0;
-    }
-    :global(body) #player.on.native-volume-hidden .plwave-seek { bottom: 5px; left: 55px; width: calc(100% - 110px); height: 18px; }
-    :global(body) #player.on.native-volume-hidden #plseek { bottom: 1px; left: 55px; right: 55px; height: 23px; }
-    :global(body) #player.on.native-volume-hidden .ptime { bottom: 3px; }
-    :global(body) #player.on.native-volume-hidden #pltime { left: 5px; }
-    :global(body) #player.on.native-volume-hidden #pldur { right: 5px; }
-    :global(body:has(#player.on.native-volume-hidden)) { padding-bottom: calc(124px + var(--nav-h, 0px) + var(--safe-b, 0px)); }
-  }
-
-  #plsub {
-    position: relative;
-    z-index: 2;
-    pointer-events: none;
-  }
-  #plsub :global(a) {
-    position: relative;
-    pointer-events: auto;
-    cursor: pointer;
-  }
-</style>

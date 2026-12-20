@@ -6,8 +6,8 @@
 //!   by the page after a sync and read back before the first request. That is what lets the wall
 //!   paint with no connection: titles do not wait on a server a tunnel has swallowed.
 //! * **The artwork.** The cover bytes themselves, fetched through the bound account exactly as a
-//!   kept song is, then served to the page from this process's loopback listener. The page never
-//!   learns a file path, so the CSP rules and the media element rules stay as they were.
+//!   kept song is, then served from disk. iOS gets an inline image through IPC so artwork does
+//!   not depend on WebKit making a second request to an HTTP listener.
 //!
 //! Layout, under the platform's data directory:
 //!
@@ -22,6 +22,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -99,9 +100,57 @@ pub fn art_name(cover_art: &str, size: u32) -> String {
     format!("{readable}-{:x}-{size}.img", hasher.finish())
 }
 
+/// The loopback name for stored artwork, carrying the extension of the bytes actually served.
+/// The file on disk stays `.img`; the URL is what WebKit reads the media-session artwork type
+/// from, so a PNG or GIF declared as `.img` would be published as JPEG and draw no cover in a car.
+pub fn art_url_name(name: &str, header: &[u8]) -> String {
+    let extension = match keep::image_content_type(header) {
+        Some("image/png") => "png",
+        Some("image/webp") => "webp",
+        Some("image/gif") => "gif",
+        Some("image/jpeg") => "jpg",
+        _ => return name.to_string(),
+    };
+    let stem = match name.rsplit_once('.') {
+        Some((stem, suffix))
+            if matches!(suffix, "img" | "png" | "jpg" | "jpeg" | "webp" | "gif") =>
+        {
+            stem
+        }
+        _ => name,
+    };
+    format!("{stem}.{extension}")
+}
+
 /// The loopback address for a name this process already holds.
-fn loopback(app: &AppHandle, name: &str) -> Option<String> {
-    keep::local_url(app, &format!("art/{name}"))
+fn loopback(app: &AppHandle, path: &Path, name: &str) -> Option<String> {
+    let mut header = [0u8; 16];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| file.read(&mut header))
+        .unwrap_or(0);
+    let spelled = art_url_name(name, &header[..read]);
+    keep::local_url(app, &format!("art/{spelled}"))
+}
+
+// iOS WebKit can refuse a second HTTP request from the application's custom scheme.
+// Return the image itself from the existing authenticated native cache command.
+#[cfg(any(target_os = "ios", test))]
+fn inline_art(bytes: &[u8]) -> Option<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let kind = keep::image_content_type(bytes)?;
+    Some(format!("data:{kind};base64,{}", STANDARD.encode(bytes)))
+}
+
+fn artwork_address(app: &AppHandle, path: &Path, name: &str) -> Option<String> {
+    #[cfg(target_os = "ios")]
+    {
+        let _ = (app, name);
+        inline_art(&std::fs::read(path).ok()?)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        loopback(app, path, name)
+    }
 }
 
 /* ---- the snapshot ------------------------------------------------------------------ */
@@ -169,7 +218,6 @@ pub fn cache_clear(app: AppHandle, account_id: String) -> Result<(), Failure> {
 fn held_art(path: &Path) -> Option<u64> {
     let len = std::fs::metadata(path).ok()?.len();
     let mut header = [0u8; 16];
-    use std::io::Read;
     let valid = std::fs::File::open(path).and_then(|mut file| file.read(&mut header))
         .ok().and_then(|count| keep::image_content_type(&header[..count])).is_some();
     if len < ART_MIN_BYTES || !valid {
@@ -192,7 +240,7 @@ pub fn art_cached(app: AppHandle, cover_art: String, size: u32) -> Option<String
     let name = art_name(&cover_art, size);
     let path = art_dir(&root(&app).ok()?).join(&name);
     held_art(&path)?;
-    loopback(&app, &name)
+    artwork_address(&app, &path, &name)
 }
 
 /// Fetch one cover and keep it. Already held is not an error: the answer is its address either
@@ -236,8 +284,8 @@ pub async fn art_keep(
         let bytes = response.bytes().await.map_err(|error| {
             Failure::transport(format!("The artwork stopped early — {}", subsonic::reason(&error)))
         })?;
-        if bytes.is_empty() {
-            return Err(Failure::transport("The server sent no artwork for that cover"));
+        if keep::image_content_type(&bytes).is_none() {
+            return Err(Failure::transport("The server did not return a supported image"));
         }
         if (bytes.len() as u64) < ART_MIN_BYTES {
             // A placeholder, not a picture (see `ART_MIN_BYTES`). Refused rather than kept, so
@@ -252,8 +300,8 @@ pub async fn art_keep(
             Failure::config(format!("The artwork could not be finished — {error}"))
         })?;
     }
-    loopback(&app, &name)
-        .ok_or_else(|| Failure::config("The local listener could not start on this device"))
+    artwork_address(&app, &fin, &name)
+        .ok_or_else(|| Failure::config("The cached artwork could not be opened"))
 }
 
 /// How many bytes this account's cache holds. Shown in Settings so the cost is visible.
@@ -315,6 +363,29 @@ mod tests {
         std::fs::write(&path, b"\xFF\xD8\xFFfake-jpeg").expect("written");
         assert!(path.exists());
         assert_eq!(path.parent().expect("parent"), dir);
+    }
+
+    #[test]
+    fn a_cover_url_names_the_image_type_it_serves() {
+        let png = [0x89, b'P', b'N', b'G', 1];
+        let jpeg = [0xFF, 0xD8, 0xFF, 1];
+        let gif = b"GIF89a";
+        let webp = b"RIFF\x10\x00\x00\x00WEBPVP8 ";
+        assert_eq!(art_url_name("al-1-9-300.img", png.as_slice()), "al-1-9-300.png");
+        assert_eq!(art_url_name("al-1-9-300.img", jpeg.as_slice()), "al-1-9-300.jpg");
+        assert_eq!(art_url_name("al-1-9-300.img", &gif[..]), "al-1-9-300.gif");
+        assert_eq!(art_url_name("al-1-9-300.img", &webp[..]), "al-1-9-300.webp");
+        assert_eq!(art_url_name("al-1-9-300.img", b"not an image"), "al-1-9-300.img");
+        assert_eq!(art_url_name("al-1-9-300.png", &webp[..]), "al-1-9-300.webp");
+    }
+
+    #[test]
+    fn inline_art_keeps_the_actual_mime_type() {
+        assert_eq!(
+            inline_art(b"GIF89a").as_deref(),
+            Some("data:image/gif;base64,R0lGODlh")
+        );
+        assert!(inline_art(b"<html>no artwork</html>").is_none());
     }
 
     #[test]

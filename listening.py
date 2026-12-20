@@ -336,6 +336,39 @@ def rest(handler, store, security):
                 security.limit(device['id'], 'device-assets', DEVICE_ASSET_BUDGET)
             else:
                 security.limit(device['id'], 'device-requests', DEVICE_REQUEST_BUDGET)
+            # The website's member-only community feed, through the same authenticated
+            # device boundary as the catalogue. No browser session or public read is needed.
+            if endpoint == 'getHardlyActivity':
+                from social import service as social_service
+                limit = int(params.get('limit', 80))
+                if not 1 <= limit <= 200:
+                    raise Denied(400, 'Invalid activity limit')
+                envelope(handler, params, {'hardlyActivity': {'entry': social_service.feed(store, limit)}})
+                return
+            if endpoint == 'getHardlyMemberProfile':
+                from social import service as social_service
+                import stats
+                target = params.get('id', '')
+                period = params.get('period', 'week')
+                if not target or len(target) > 64:
+                    raise Denied(404, 'Unknown member')
+                if period not in stats.PERIODS:
+                    raise Denied(400, 'Invalid listening period')
+                profile = social_service.profile(store, target)
+                if profile is None:
+                    raise Denied(404, 'Unknown member')
+                if period != 'week':
+                    profile['stats'] = stats.summary(store, target, period)
+                if profile['stats'] is not None:
+                    # The profile page shows a subset of the statistics response. In particular,
+                    # the yearly playlist selector is outside the profile and years is a scalar
+                    # array, which the Subsonic XML envelope cannot represent.
+                    fields = ('period', 'totals', 'top_tracks', 'top_artists', 'top_albums',
+                              'favourite_artist', 'day_histogram', 'streak', 'new_artists',
+                              'busiest_day', 'empty')
+                    profile['stats'] = {field: profile['stats'][field] for field in fields}
+                envelope(handler, params, {'hardlyMemberProfile': profile})
+                return
             import subsonic
             import nowplaying
             tracks = catalog(store, uid)

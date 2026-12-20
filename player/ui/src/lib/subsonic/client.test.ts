@@ -376,3 +376,49 @@ describe("lyrics", () => {
     expect(await client.lyrics("s-1")).toBeNull();
   });
 });
+
+describe("community activity", () => {
+  it("reads the advertised extension and normalizes the website's day cards", async () => {
+    const transport = new FakeTransport({
+      ping: envelope({ type: "HardlyListening", openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }] }),
+      getHardlyActivity: envelope({ hardlyActivity: { entry: [
+        { kind: "day", member_id: "m1", member: "Alex", day: "2026-12-19", counts: { listen: 1 },
+          groups: { listen: [{ id: 2, title: "A song", artist_name: "An artist" }] } },
+      ] } }),
+    });
+    const client = new SubsonicClient({ transport });
+    expect(await client.activity()).toMatchObject([{ kind: "day", member: { id: "m1", name: "Alex" },
+      counts: { listen: 1 }, groups: { listen: [{ track: { id: 2, title: "A song", artist: "An artist" } }] } }]);
+    expect(transport.calls.at(-1)).toEqual({ endpoint: "getHardlyActivity", params: { limit: 80 } });
+  });
+
+  it("keeps ordinary Subsonic servers on standard now-playing", async () => {
+    const transport = new FakeTransport({ ping: envelope({ type: "navidrome" }) });
+    expect(await new SubsonicClient({ transport }).activity()).toBeNull();
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+});
+
+describe("member profiles", () => {
+  it("loads the member's public profile and uses the current account to request a playable song", async () => {
+    const transport = new FakeTransport({
+      getHardlyMemberProfile: envelope({ hardlyMemberProfile: {
+        member: { id: "m1", name: "Alex", icon: "star", role: "member" },
+        counts: { listens: 2, distinct_tracks: 1 },
+        listens: [{ id: 1, title: "Opening", artist: "Aiko Marsh", plays: 2 }],
+        stats: { totals: { plays: 2 }, top_tracks: [{id: 1, title: "Opening", artist_name: "Aiko Marsh", plays: 2 }] },
+      } }),
+      getSong: envelope({ song: { id: "1", title: "Opening", artist: "Aiko Marsh", coverArt: "c1" } }),
+    });
+    const client = new SubsonicClient({ transport });
+    const profile = await client.memberProfile("m1", "month");
+    expect(profile.counts.distinctTracks).toBe(1);
+    expect(profile.listens[0]).toMatchObject({ id: "1", title: "Opening", artist: "Aiko Marsh", plays: 2 });
+    expect(profile.stats?.topTracks[0]?.artist).toBe("Aiko Marsh");
+    expect(await client.song("1")).toMatchObject({ id: "1", coverArt: "c1" });
+    expect(transport.calls).toEqual([
+      { endpoint: "getHardlyMemberProfile", params: { id: "m1", period: "month" } },
+      { endpoint: "getSong", params: { id: "1" } },
+    ]);
+  });
+});

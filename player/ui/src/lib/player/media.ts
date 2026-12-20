@@ -37,8 +37,6 @@ export const POSITION_INTERVAL_MS = 1000;
 /** Inside this window a smaller value is jitter, not a seek. */
 export const POSITION_JITTER_SECONDS = 0.5;
 
-const ARTWORK_SIZES = "512x512";
-
 /** Offered to the platform, in this order. */
 export const TRANSPORT_ACTIONS = ["play", "pause", "previoustrack", "nexttrack", "seekto"] as const;
 
@@ -96,11 +94,14 @@ export interface NowPlayingOptions {
 /* WebKit draws no artwork entry without a declared type, so the type is read from the address the
    cover route actually served; anything unrecognised is the JPEG a Subsonic cover route returns. */
 export function artworkType(url: string): string {
+  const inline = /^data:(image\/(?:png|jpeg|gif|webp));/i.exec(url);
+  if (inline) return inline[1]!.toLowerCase();
   const clean = url.split("#")[0]!.split("?")[0]!;
   const found = clean.match(/\.([a-z0-9]{2,4})$/i);
   const extension = found ? found[1]!.toLowerCase() : "";
   if (extension === "png") return "image/png";
   if (extension === "webp") return "image/webp";
+  if (extension === "gif") return "image/gif";
   return "image/jpeg";
 }
 
@@ -128,7 +129,7 @@ export class NowPlaying {
   #now: () => number;
 
   /** The last tag published, so an unchanged song is not re-published. */
-  #tag: { id: string; artwork: string } | null = null;
+  #tag: { id: string; artwork: string; title: string; artist: string; album: string } | null = null;
   #state: "none" | "paused" | "playing" | null = null;
   #publishedAt = -POSITION_INTERVAL_MS;
   #publishedValue = 0;
@@ -257,12 +258,14 @@ export class NowPlaying {
       return;
     }
     const artwork = text(state.artwork);
+    const title = text(song.title) || "Untitled";
+    const artist = text(song.artist);
+    const album = text(song.album);
     const changedTrack = !this.#tag || this.#tag.id !== song.id;
-    if (!force && !changedTrack && this.#tag!.artwork === artwork) return;
+    if (!force && !changedTrack && this.#tag!.artwork === artwork &&
+        this.#tag!.title === title && this.#tag!.artist === artist && this.#tag!.album === album) return;
 
-    // A track change re-claims the transport: the session may have gone inactive since. A forced
-    // re-tag (a media-element milestone) claims too — WebKit can drop the handlers with the tag.
-    this.#tag = { id: song.id, artwork };
+    // Re-claim the transport on a track change or when WebKit reloads its media element.
     if (changedTrack) {
       this.#publishedAt = -POSITION_INTERVAL_MS;
       this.#publishedValue = 0;
@@ -270,19 +273,27 @@ export class NowPlaying {
     if (force || changedTrack) this.claim();
 
     const tag = {
-      title: text(song.title) || "Untitled",
-      artist: text(song.artist),
-      album: text(song.album),
-      artwork: artwork
-        ? [{ src: artwork, sizes: ARTWORK_SIZES, type: artworkType(artwork) }]
-        : [],
+      title,
+      artist,
+      album,
+      artwork: artwork ? [{ src: artwork, type: artworkType(artwork) }] : [],
+    };
+    const publish = (value: typeof tag) => {
+      this.#session!.metadata = this.#metadata ? new this.#metadata(value) : value;
     };
     try {
-      this.#session!.metadata = this.#metadata ? new this.#metadata(tag) : tag;
+      publish(tag);
     } catch {
-      /* A platform with no usable MediaMetadata keeps the previous tag rather than showing
-         nothing — the same fallback the assembled app uses. */
+      // An unsupported artwork URI must not also suppress the song's title, artist or album.
+      // Milestone re-tags can attempt the artwork again after the media element is ready.
+      try {
+        publish({ ...tag, artwork: [] });
+      } catch {
+        this.#tag = null;
+        return;
+      }
     }
+    this.#tag = { id: song.id, artwork, title, artist, album };
   }
 
   #publishState(state: MediaSnapshot): void {

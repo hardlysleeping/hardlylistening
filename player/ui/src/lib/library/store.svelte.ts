@@ -450,7 +450,9 @@ export class Library {
       if (generation !== this.#generation) return null;
       const url = cached ?? await this.serverCover(id, size).catch(() => null);
       if (generation !== this.#generation) return null;
-      if (url) this.#setCover(id, url);
+      // A native request that failed may succeed on the next view or playback. Do not
+      // remember a remote URL as a kept image: it cannot survive an offline launch.
+      if (url && (cached || !this.#invoke)) this.#setCover(id, url);
       return url;
     })().finally(() => { if (this.#coverRequests.get(id) === request) this.#coverRequests.delete(id); });
     this.#coverRequests.set(id, request);
@@ -896,6 +898,20 @@ export class Library {
     } catch (error) {
       this.error = error instanceof Error ? error.message : "That playlist did not reload";
     }
+  }
+
+  async activity() {
+    return this.#server?.activity ? this.#server.activity() : null;
+  }
+
+  async memberProfile(id: string, period: import("../hardly/member").ProfilePeriod) {
+    if (!this.#server?.memberProfile) throw new Error("This server does not offer member profiles.");
+    return this.#server.memberProfile(id, period);
+  }
+
+  async profileSong(id: string): Promise<Song> {
+    if (!this.#server?.song) throw new Error("This song is unavailable.");
+    return this.#server.song(id);
   }
 
   async nowPlaying(): Promise<ListeningActivity[]> {

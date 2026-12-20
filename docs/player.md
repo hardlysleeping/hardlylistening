@@ -738,13 +738,10 @@ is in [player/compat.md](player/compat.md).
 
 ## Social, when the server has it
 
-The feed is this app's own feature, not the protocol's, so `player/ui/src/lib/hardly/social.ts`
-asks the server's capability document whether it exists at all: `GET /api/v1/capabilities`, a
-named `features.social.activity`, and no required member session. The answer is one of four
-states — `activity`, `members`, `no-activity`, `absent` — and every failure lands in `absent`
-with a reason rather than as an empty feed. `Session.social()` is the seam; nothing draws a feed
-yet, and the probe is inert. The states, the read's typed refusals and the store-safe exception
-are in [player/social.md](player/social.md).
+The server advertises the `hardlyActivity` OpenSubsonic extension. The player uses its
+existing device credential to read the same community day cards, boosts and member
+profiles as the website. Other Subsonic servers use standard now-playing activity.
+See [player/social.md](player/social.md) for the extension contract and auth boundary.
 
 ## Not here yet
 
