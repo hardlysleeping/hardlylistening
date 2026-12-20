@@ -99,6 +99,22 @@ describe("keeping a song", () => {
     expect(calls.filter((call) => call.command === "keep_list").length).toBeGreaterThan(1);
   });
 
+  it("falls back to the album id when a song has no cover id of its own", async () => {
+    const held: KeptSong[] = [];
+    const { invoke, calls } = harness({
+      keep_list: () => held,
+      keep_add: () => null,
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.ready).toBe(true));
+
+    await keep.keep({ ...song("43"), albumId: "al-9" });
+
+    const add = calls.find((call) => call.command === "keep_add");
+    expect(add?.args).toMatchObject({ song: { id: "43", coverArt: "al-9" } });
+  });
+
   it("never fetches a song it already holds", async () => {
     const { invoke, calls } = harness({ keep_list: [KEPT] });
     const keep = new KeepStore();

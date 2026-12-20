@@ -27,6 +27,7 @@
     offline?: KeepView | null;
     onsort: (key: SongSortKey) => void;
     onplay: (index: number) => void;
+    onopenalbum?: (song: Song, index: number) => void;
     onqueue: (index: number) => void;
     onstar: (song: Song) => void;
     ondownload: (song: Song) => void;
@@ -51,6 +52,7 @@
     offline = null,
     onsort,
     onplay,
+    onopenalbum,
     onqueue,
     onstar,
     ondownload,
@@ -110,7 +112,7 @@
       <SongRow
         {song}
         {index}
-        art={covers[song.coverArt ?? song.albumId ?? ""] ?? ""}
+        art={covers[song.coverArt || song.albumId || ""] ?? ""}
         {playing}
         {canStar}
         canDownload={offline?.available ?? false}
@@ -121,6 +123,7 @@
         selected={selected.has(song.id)}
         {selectionMode}
         onplay={() => onplay(index)}
+        onopenalbum={onopenalbum ? () => onopenalbum(song, index) : undefined}
         onqueue={() => onqueue(index)}
         onstar={() => onstar(song)}
         ondownload={() => ondownload(song)}

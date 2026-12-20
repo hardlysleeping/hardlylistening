@@ -781,6 +781,20 @@ describe("now-playing metadata milestones", () => {
     await vi.waitFor(() => expect(player.cover).toBe("https://server/art-b"));
   });
 
+  it("requests the large fullscreen copy through the cover source", async () => {
+    const server = okServer();
+    const { player } = store(server);
+    const source = vi.fn(async () => "https://server/big-art");
+    player.useCoverSource(source);
+    const song: Song = { id: "a", title: "A", duration: 100, coverArt: "art-a" };
+
+    await player.playQueue([song], 0);
+
+    await vi.waitFor(() => expect(player.cover).toBe("https://server/big-art"));
+    expect(source).toHaveBeenCalledWith("art-a", 640);
+    expect(server.cover).not.toHaveBeenCalledWith("art-a", 300);
+  });
+
   it("keeps artwork when the next song is on the same album", async () => {
     const { player } = store(okServer());
     player.useCoverSource(async () => "data:image/png;base64,AA==");

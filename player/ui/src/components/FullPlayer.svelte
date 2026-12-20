@@ -7,13 +7,14 @@
    * `min(86vw,520px,54vh,calc(100vh - 360px))`, the 55 px foot glyphs, the 44 px heart box) are
    * the record's numbers.
    *
-   * What is not here is what the host puts there and this client does not own: cue pads and AutoDJ.
-   * The host's "add to my library" chip is not here either — its slot beside the heart carries the
-   * download control instead (`KeepControl`), the same offline copy a song row's download button
-   * keeps. The Lyrics reading stays because a Subsonic server can answer it.
+   * The DJ record and cue pads use the same gestures and layout as the site. The control beside
+   * the heart keeps the current song on this device.
    */
   import { EQ_LABELS } from "../lib/player/equalizer";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
+  import { WebAudioEngine } from "../lib/player/engine";
+  import { DiscScratch, DISC_TURN_SECONDS } from "../lib/player/disc-scratch";
+  import { CUE_KEYS, CUE_HOLD_MS, readCues, writeCues, type CueSlots } from "../lib/player/cues";
   import { SVG } from "../lib/ui/icons";
   import type { PlayerStore } from "../lib/player/store.svelte";
   import QueuePanel from "./QueuePanel.svelte";
@@ -35,6 +36,8 @@
     hideVolume?: boolean;
     /** Kept copies: fills the save slot beside the heart when this device holds songs. */
     keep?: KeepStore;
+    /** Account identity for the cue points kept on this device. */
+    cueScope?: string;
     /**
      * Opens or closes the reading. It comes from the page rather than the store because the
      * queue and the words share one square: the queue slot is drawn over the disc and the
@@ -50,13 +53,17 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, keep, onartist, onalbum }: Props = $props();
+  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, keep, cueScope = "preview", onartist, onalbum }: Props = $props();
 
   let eqOpen = $state(false);
-  $effect(() => { if (!open || queueOpen) eqOpen = false; });
+  let eqShown = $state(false);
+  let eqLanded = $state(false);
   function eqBand(index: number, value: number): void {
     const gains = [...player.equalizer.gains]; gains[index] = value;
-    player.setEqualizer({ ...player.equalizer, enabled: true, gains });
+    // A band moved off zero is the listener asking for the EQ; moving it back to zero
+    // does not switch the curve off behind their back.
+    const enabled = value !== 0 ? true : player.equalizer.enabled;
+    player.setEqualizer({ ...player.equalizer, enabled, gains });
   }
   let seeking = $state(false);
   let seekAt = $state(0);
@@ -113,6 +120,7 @@
   let textBlock = $state<HTMLDivElement>();
   /** The class that actually moves the column. Set one frame after the measurement. */
   let landed = $state(false);
+  let slotShown = $state(false);
   let slotTop = $state<string | null>(null);
   let slotBottom = $state<string | null>(null);
   let titleEl = $state<HTMLDivElement>();
@@ -158,26 +166,13 @@
     player.seekTo(Math.max(0, Math.min(duration, seconds)) / duration);
   }
 
-  /* ---- the record, dragged -------------------------------------------------------------
-   *
-   * The host's gesture on `#pf-disc`, with the host's numbers: read the angle under the
-   * pointer, and turn distance around the record into time at twelve seconds a turn. Nothing
-   * is committed until the hand lets go; the seeks during the drag are throttled to one per
-   * 60 ms, because a seek storm makes playback stutter and the browser starts ignoring most
-   * of them. Playback pauses on the first real movement rather than on a tap, so the seek is
-   * audible immediately instead of fighting the bytes still being played, and only resumes on
-   * release if it was playing.
-   *
-   * Not ported: the host's scratch sounds. They need a decoded copy of the file and an
-   * AudioContext voice reading it backwards; this player has neither, so a drag is silent
-   * until the release. The picture does not claim otherwise — the record simply turns.
-   */
-  const DISC_TURN_SECONDS = 12;
   const DISC_SEEK_MS = 60;
   const DISC_SPIN_SECONDS = 1.8;
+  const scratch = new DiscScratch();
 
   let discDrag = $state<{
     pointer: number;
+    trackId: string;
     last: number;
     angle: number;
     startAngle: number;
@@ -185,98 +180,287 @@
     target: number;
     moved: boolean;
     wasPlaying: boolean;
+    omega: number;
+    lastStamp: number;
   } | null>(null);
-  /** The angle the hand has the record at, or `null` when the animation owns it. */
   let discAngle = $state<number | null>(null);
-  /** Where the spin restarts, so a release does not snap the record back to zero. */
   let discDelay = $state(0);
   let discSeekAt = -Infinity;
+  let disc = $state<HTMLDivElement>();
+  let artEl = $state<HTMLImageElement>();
+  let artmode = $state(false);
+  let coverDown: { pointer: number; x: number; y: number; at: number } | null = null;
+  // Each open starts on the record, as on the site.
+  $effect(() => { if (!open) artmode = false; });
 
-  function discPointerAngle(event: PointerEvent): number {
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    return Math.atan2(
-      event.clientY - (rect.top + rect.height / 2),
-      event.clientX - (rect.left + rect.width / 2),
-    );
+  function setCoverArt(on: boolean): void {
+    artmode = on;
   }
 
-  /** A hand crossing the twelve-o'clock mark must not jump the song 345°. */
+  // Svelte's ARIA typing lags the attribute the site uses; write it on the bound node so the
+  // disc announces what a tap will do in both modes.
+  $effect(() => {
+    disc?.setAttribute(
+      "aria-description",
+      artmode ? "Album art. Tap to show the record again." : "Record. Tap the label to show the album art.",
+    );
+  });
+
+  function positionNow(): number {
+    return player.waveSource && player.engine instanceof WebAudioEngine
+      ? player.engine.position : player.position;
+  }
+
+  function phaseAt(position: number): number {
+    return (position % DISC_SPIN_SECONDS) / DISC_SPIN_SECONDS * 2 * Math.PI;
+  }
+
+  function discPhase(element: HTMLElement): number {
+    const matrix = getComputedStyle(element).transform;
+    try {
+      const transform = new DOMMatrixReadOnly(matrix === "none" ? undefined : matrix);
+      return Math.atan2(transform.b, transform.a);
+    } catch { return discAngle ?? phaseAt(positionNow()); }
+  }
+
+  $effect.pre(() => {
+    const playing = player.playing && open;
+    void player.track?.id;
+    untrack(() => {
+      if (discDrag) return;
+      const position = positionNow();
+      discDelay = position % DISC_SPIN_SECONDS;
+      discAngle = playing ? null : phaseAt(position);
+    });
+  });
+
+  $effect(() => {
+    const source = player.waveSource;
+    if (!open || !source || player.duration <= 0 || player.duration > 600) return;
+    void scratch.prepare(source);
+    return () => scratch.release();
+  });
+
+  $effect(() => {
+    const track = player.track?.id;
+    if (open && track) return () => untrack(() => {
+      // A gesture lost to a track switch or closing the surface must not leave audio paused.
+      if (discDrag?.trackId === player.track?.id) finishDiscDrag();
+      else cancelDiscDrag();
+    });
+  });
+
+  function discPointerAngle(event: PointerEvent, previous?: number): number {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const x = event.clientX - (rect.left + rect.width / 2);
+    const y = event.clientY - (rect.top + rect.height / 2);
+    // At the spindle the angle is undefined; holding the centre must not jump the time.
+    return Math.hypot(x, y) < 8 && previous !== undefined ? previous : Math.atan2(y, x);
+  }
+
   function wrapAngle(delta: number): number {
-    let wrapped = delta;
-    while (wrapped > Math.PI) wrapped -= 2 * Math.PI;
-    while (wrapped < -Math.PI) wrapped += 2 * Math.PI;
-    return wrapped;
+    if (delta > Math.PI) return delta - 2 * Math.PI;
+    if (delta < -Math.PI) return delta + 2 * Math.PI;
+    return delta;
   }
 
   function discDown(event: PointerEvent): void {
     const duration = player.duration;
-    if (event.button > 0 || !Number.isFinite(duration) || duration <= 0) return;
-    const phase = discAngle ?? 0;
+    if (event.button !== 0 || discDrag || !player.track || !Number.isFinite(duration) || duration <= 0) return;
+    const element = event.currentTarget as HTMLElement;
+    const phase = discPhase(element);
+    const position = positionNow();
     discDrag = {
       pointer: event.pointerId,
+      trackId: player.track.id,
       last: discPointerAngle(event),
       angle: phase,
       startAngle: phase,
-      base: player.position,
-      target: player.position,
+      base: position,
+      target: position,
       moved: false,
-      wasPlaying: player.playing,
+      wasPlaying: false,
+      omega: 0,
+      lastStamp: performance.now(),
     };
     discAngle = phase;
-    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    // Prevent a second finger or the fullscreen swipe handler from stealing the gesture.
+    element.setPointerCapture?.(event.pointerId);
     event.preventDefault();
+    coverDown = { pointer: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() };
+    if (player.engine.kind === "web") scratch.unlock();
+    // The popup may have opened before the track had a duration. A hand on the record is a
+    // good moment to retry a decode that failed or had not started yet.
+    if (player.waveSource && !scratch.ready) void scratch.prepare(player.waveSource);
   }
 
   function discMove(event: PointerEvent): void {
     const drag = discDrag;
-    if (!drag || drag.pointer !== event.pointerId) return;
+    if (!drag || drag.pointer !== event.pointerId || drag.trackId !== player.track?.id) return;
     const duration = player.duration;
     if (!Number.isFinite(duration) || duration <= 0) return;
-    const angle = discPointerAngle(event);
+    const angle = discPointerAngle(event, drag.last);
     const delta = wrapAngle(angle - drag.last);
     if (!drag.moved && Math.abs(delta) > 0.0005) {
       drag.moved = true;
+      drag.base = positionNow();
       drag.wasPlaying = player.playing;
-      if (drag.wasPlaying) void player.toggle();
+      if (drag.wasPlaying) player.engine.pause();
     }
+    const stamp = performance.now();
+    const elapsed = stamp - drag.lastStamp;
+    if (elapsed > 0) drag.omega = drag.omega * .55 + delta / (elapsed / 1000) * .45;
+    drag.lastStamp = stamp;
     drag.last = angle;
     drag.angle += delta;
     discAngle = drag.angle;
     const turned = ((drag.angle - drag.startAngle) * DISC_TURN_SECONDS) / (2 * Math.PI);
-    const target = Math.max(0, Math.min(duration, drag.base + turned));
-    drag.target = target;
+    drag.target = Math.max(0, Math.min(duration, drag.base + turned));
     if (!drag.moved) return;
-    /* The clock and the seek line read the drag, not the audio, so a scrub shows where it is
-       going before anything is committed — `shownPosition` and the filled track both come
-       from `seekAt`. */
     seeking = true;
-    seekAt = target / duration;
-    const stamp = performance.now();
+    seekAt = drag.target / duration;
     if (stamp - discSeekAt >= DISC_SEEK_MS) {
       discSeekAt = stamp;
       player.seekTo(seekAt);
     }
+    scratch.move(drag.target, drag.omega, player.muted ? 0 : player.volume);
     event.preventDefault();
   }
 
-  function discUp(event: PointerEvent): void {
+  function cancelDiscDrag(): void {
     const drag = discDrag;
-    if (!drag || drag.pointer !== event.pointerId) return;
     discDrag = null;
+    if (drag && disc?.hasPointerCapture?.(drag.pointer)) disc.releasePointerCapture(drag.pointer);
+    scratch.end();
     discSeekAt = -Infinity;
-    const figure = event.currentTarget as HTMLElement;
-    if (figure.hasPointerCapture?.(event.pointerId)) figure.releasePointerCapture(event.pointerId);
-    const duration = player.duration;
-    if (drag.moved && Number.isFinite(duration) && duration > 0) {
-      player.seekTo(Math.max(0, Math.min(duration, drag.target)) / duration);
-    }
     seeking = false;
-    /* The record resumes from where the sound actually is, not from the angle the hand
-       stopped at: a turn is a fixed number of seconds, so the angle belonging to the
-       committed time is known, and the spin picks up there. */
-    discDelay = Number.isFinite(duration) && duration > 0 ? player.position % DISC_SPIN_SECONDS : 0;
-    discAngle = null;
-    if (drag.moved && drag.wasPlaying && !player.playing) void player.toggle();
+  }
+
+  function finishDiscDrag(): void {
+    const drag = discDrag;
+    if (!drag) return;
+    cancelDiscDrag();
+    const duration = player.duration;
+    if (drag.trackId !== player.track?.id || duration <= 0) return;
+    if (drag.moved) player.seekTo(Math.max(0, Math.min(duration, drag.target)) / duration);
+    const position = drag.moved ? drag.target : positionNow();
+    discDelay = position % DISC_SPIN_SECONDS;
+    discAngle = phaseAt(position);
+    if (drag.moved && drag.wasPlaying) {
+      // The engine's pause event can be delivered after the pointer is released. Resume the
+      // earlier play intent directly rather than toggling from that possibly stale event.
+      player.engine.play();
+    }
+    if (drag.wasPlaying || player.playing) discAngle = null;
+  }
+
+  function discUp(event: PointerEvent): void {
+    const down = coverDown;
+    coverDown = null;
+    if (!discDrag || discDrag.pointer !== event.pointerId) return;
+    // One tap swaps the record for the sleeve and the sleeve for the record. The hit test is
+    // the cover's own box: 44% of the disc in record mode, the whole disc in art mode, so the
+    // same rule reads as "tap the label" and then "tap anywhere on the sleeve". A drag has
+    // travelled and a hold has lasted, so neither counts as a tap.
+    if (down && down.pointer === event.pointerId && event.type === "pointerup"
+        && Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 10
+        && performance.now() - down.at <= 500) {
+      const box = artEl?.getBoundingClientRect();
+      if (box && box.width && event.clientX >= box.left && event.clientX <= box.right
+          && event.clientY >= box.top && event.clientY <= box.bottom) {
+        setCoverArt(!artmode);
+      }
+    }
+    finishDiscDrag();
+  }
+
+  /* Four hot cues per track and account. This app accepts any Subsonic server, so the pads
+     persist locally with the account's library even when the device is offline. */
+  let cuesOn = $state(readCuesToggle());
+  let cueSlots = $state<CueSlots>([null, null, null, null]);
+  const cueStorageKey = $derived(`hl.player.cues.v1:${encodeURIComponent(cueScope)}:${encodeURIComponent(player.track?.id ?? "")}`);
+  let cueHold: ReturnType<typeof setTimeout> | undefined;
+  let cuePress: { pointer: number; slot: number; key: string; held: boolean } | null = null;
+  let pendingCue: AbortController | null = null;
+
+  function readCuesToggle(): boolean {
+    try { return localStorage.getItem("hl.cues.on") === "1"; } catch { return false; }
+  }
+
+  function toggleCues(): void {
+    cuesOn = !cuesOn;
+    try { localStorage.setItem("hl.cues.on", cuesOn ? "1" : "0"); } catch { /* session only */ }
+  }
+
+  $effect(() => {
+    const key = cueStorageKey;
+    cueSlots = readCues(key);
+    return () => {
+      cancelCuePress();
+      pendingCue?.abort();
+    };
+  });
+
+  function setCue(slot: number, position: number | null): void {
+    if (!player.track) return;
+    cueSlots[slot] = position;
+    writeCues(cueStorageKey, cueSlots);
+  }
+
+  async function jumpToCue(position: number): Promise<void> {
+    const trackId = player.track?.id;
+    if (!trackId || player.duration <= 0) return;
+    pendingCue?.abort();
+    const attempt = new AbortController();
+    pendingCue = attempt;
+    const engine = player.engine;
+    const seek = () => {
+      if (attempt.signal.aborted || player.track?.id !== trackId || player.duration <= 0) return;
+      player.seekTo(Math.min(position, player.duration) / player.duration);
+    };
+    // A restored song may have a duration in its catalogue record before the media is loaded.
+    // Start it first in that case, then move its real playhead as soon as metadata arrives.
+    if (engine instanceof WebAudioEngine && !engine.duration) {
+      if (!player.playing) await player.toggle();
+      if (attempt.signal.aborted || player.track?.id !== trackId) return;
+      if (engine.duration) seek();
+      else engine.element.addEventListener("loadedmetadata", seek, { once: true, signal: attempt.signal });
+    } else {
+      seek();
+      if (!player.playing) await player.toggle();
+    }
+  }
+
+  function activateCue(slot: number): void {
+    const at = cueSlots[slot];
+    if (at != null) void jumpToCue(at);
+    else if (player.duration > 0) setCue(slot, Math.max(0, Math.min(player.duration, positionNow())));
+  }
+
+  function cancelCuePress(): void {
+    if (cueHold !== undefined) clearTimeout(cueHold);
+    cueHold = undefined;
+    cuePress = null;
+  }
+
+  function cueDown(event: PointerEvent, slot: number): void {
+    if (event.button !== 0 || cuePress) return;
+    const press = { pointer: event.pointerId, slot, key: cueStorageKey, held: false };
+    cuePress = press;
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    if (cueSlots[slot] != null) cueHold = setTimeout(() => {
+      if (press !== cuePress || cueStorageKey !== press.key) return;
+      press.held = true;
+      setCue(slot, null);
+      navigator.vibrate?.(10);
+    }, CUE_HOLD_MS);
+  }
+
+  function cueUp(event: PointerEvent): void {
+    const press = cuePress;
+    if (!press || press.pointer !== event.pointerId) return;
+    cancelCuePress();
+    if (!press.held && press.key === cueStorageKey) activateCue(press.slot);
   }
 
   /* The title is measured only while the surface is up: a shut player is `display:none`, and a
@@ -347,42 +531,123 @@
     items.style.maxHeight = `${Math.max(120, Math.round(snap(details.getBoundingClientRect().height) - used))}px`;
   }
 
+  function clearSheetGeometry(): void {
+    headTravel = 0;
+    slotTop = null;
+    slotBottom = null;
+    const items = document.getElementById("playback-items");
+    if (items) items.style.maxHeight = "";
+  }
+
+  let queueVisible = false;
+  let eqVisible = false;
+  let queueTimer: ReturnType<typeof setTimeout> | undefined;
+  let eqTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function finishQueue(): void {
+    if (queueTimer !== undefined) { clearTimeout(queueTimer); queueTimer = undefined; }
+    slotShown = false;
+    if (!eqShown) clearSheetGeometry();
+  }
+
+  function slotTransitionEnd(event: TransitionEvent): void {
+    if (event.target !== slot || event.propertyName !== "transform") return;
+    if (queueOpen || !slotShown) return;
+    finishQueue();
+  }
+
+  // A fullscreen player that is closed leaves no overlay behind: every sheet resets at once.
   $effect(() => {
-    if (!open || (!queueOpen && !eqOpen)) {
+    if (open) return;
+    eqOpen = false;
+    seeking = false;
+    queueVisible = false;
+    eqVisible = false;
+    if (queueTimer !== undefined) { clearTimeout(queueTimer); queueTimer = undefined; }
+    if (eqTimer !== undefined) { clearTimeout(eqTimer); eqTimer = undefined; }
+    slotShown = false;
+    landed = false;
+    eqShown = false;
+    eqLanded = false;
+    clearSheetGeometry();
+  });
+
+  // The queue: show the slot, measure the column while closed, then add the class one frame
+  // later so the slide has a start value. Closing removes the class at once and keeps the
+  // geometry until the transform has landed (transitionend, or a 700 ms guard).
+  $effect(() => {
+    if (!open) return;
+    if (queueOpen) {
+      untrack(() => { if (eqOpen) eqOpen = false; });
+      queueVisible = true;
+      if (queueTimer !== undefined) { clearTimeout(queueTimer); queueTimer = undefined; }
       landed = false;
-      headTravel = 0;
-      slotTop = null;
-      slotBottom = null;
-      const items = document.getElementById("playback-items");
-      if (items) items.style.maxHeight = "";
+      slotShown = true;
+      let cancelled = false;
+      void tick().then(() => {
+        if (cancelled) return;
+        placeSheet();
+        requestAnimationFrame(() => {
+          if (cancelled) return;
+          landed = true;
+          requestAnimationFrame(() => {
+            if (!cancelled && queueOpen) capList();
+          });
+        });
+      });
+      return () => { cancelled = true; };
+    }
+    landed = false;
+    if (queueVisible) {
+      queueVisible = false;
+      if (queueTimer !== undefined) clearTimeout(queueTimer);
+      queueTimer = setTimeout(finishQueue, 700);
+    }
+  });
+
+  // The equalizer is the queue's twin: the same band of the column, entered and left with
+  // the same move, one open at a time, and hidden only after its 460 ms exit finishes.
+  $effect(() => {
+    if (!open) return;
+    if (queueOpen || !eqOpen) {
+      eqLanded = false;
+      if (eqVisible) {
+        eqVisible = false;
+        if (eqTimer !== undefined) clearTimeout(eqTimer);
+        eqTimer = setTimeout(() => {
+          eqTimer = undefined;
+          eqShown = false;
+          if (!slotShown) clearSheetGeometry();
+        }, 460);
+      } else if (!eqOpen) {
+        eqShown = false;
+      }
       return;
     }
-
+    eqVisible = true;
+    if (eqTimer !== undefined) { clearTimeout(eqTimer); eqTimer = undefined; }
+    eqShown = true;
+    eqLanded = false;
     let cancelled = false;
     void tick().then(() => {
       if (cancelled) return;
-      // Measured in the closed column, exactly as the host measures it.
       placeSheet();
       requestAnimationFrame(() => {
         if (cancelled) return;
-        landed = true;
-        requestAnimationFrame(() => {
-          if (!cancelled && queueOpen) capList();
-        });
+        eqLanded = true;
       });
     });
-
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   });
 </script>
 
 <div
   id="player-full"
   class:on={open}
-  class:queue-open={landed}
-  class:eq-open={eqOpen}
+  class:has-art={!!player.cover}
+  class:artmode={artmode}
+  class:queue-open={landed && queueOpen}
+  class:eq-open={eqLanded && eqOpen}
   role="dialog"
   aria-modal="true"
   aria-label="Now playing"
@@ -397,7 +662,8 @@
           <div
             id="pf-disc"
             class="pf-disc"
-            class:spinning={player.playing}
+            bind:this={disc}
+            class:spinning={player.playing && discDrag === null}
             class:dragging={discDrag !== null}
             role="slider"
             tabindex="0"
@@ -408,6 +674,7 @@
             onpointermove={discMove}
             onpointerup={discUp}
             onpointercancel={discUp}
+            onlostpointercapture={discUp}
             onkeydown={discKeys}
             aria-valuemin="0"
             aria-valuemax="1000"
@@ -420,6 +687,7 @@
                  `paintFullPlayer()` (`visibility` on the same test). -->
             <img
               id="pfart"
+              bind:this={artEl}
               alt="Album art on the record label"
               src={player.cover ?? ""}
               style:visibility={player.cover ? "visible" : "hidden"}
@@ -433,8 +701,23 @@
           current={player.lyricsLine}
           onclose={() => player.closeLyrics()}
         />
+        <div class="pf-cues" id="pf-cues" class:on={cuesOn} role="group" aria-label="Cue points" inert={queueOpen || eqOpen || player.lyricsOpen}>
+          {#each CUE_KEYS as key, slot (key)}
+            {@const at = cueSlots[slot]}
+            <button class="pf-cue" class:set={at != null} type="button" data-cue={slot}
+              aria-label={at != null ? `Cue ${key} at ${clock(at)}. Tap to jump, hold to clear.` : `Cue ${key} empty. Tap to set at the playhead.`}
+              title={at != null ? `Cue ${key} · ${clock(at)} — hold to clear` : `Set cue ${key} at the playhead`}
+              onpointerdown={(event) => cueDown(event, slot)} onpointerup={cueUp}
+              onpointercancel={cancelCuePress} onlostpointercapture={cancelCuePress}
+              oncontextmenu={(event) => { event.preventDefault(); if (cuePress) cuePress.held = true; setCue(slot, null); }}
+              onclick={(event) => { if (event.detail === 0) activateCue(slot); }}
+              onkeydown={(event) => { if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); setCue(slot, null); } }}>
+              <span class="pf-cue-key">{key}</span><span class="pf-cue-time">{at != null ? clock(at) : "—"}</span>
+            </button>
+          {/each}
+        </div>
       </div>
-      <div class="pf-text" bind:this={textBlock} style={headTravel ? `transform:translateY(-${headTravel}px)` : ""}>
+      <div class="pf-text" bind:this={textBlock} style={headTravel && (queueOpen || eqOpen) ? `transform:translateY(-${headTravel}px)` : ""}>
         <div class="pf-title" id="pftitle" bind:this={titleEl}></div>
         <div class="pf-sub" id="pfsub"><Subtitle
           variant="full"
@@ -466,9 +749,10 @@
       class="pf-queue-slot"
       id="pf-queue-slot"
       bind:this={slot}
-      style={queueOpen
+      style={slotShown
         ? `display:flex;${slotTop ? `--pf-slot-top:${slotTop};` : ""}${slotBottom ? `bottom:${slotBottom}` : ""}`
         : ""}
+      ontransitionend={slotTransitionEnd}
     >
       {#if open}
         <QueuePanel player={player} open={queueOpen} onclose={() => onqueue()} />
@@ -478,21 +762,22 @@
     <div
       class="pf-eq"
       id="pf-eq"
-      hidden={!eqOpen}
-      style={eqOpen ? `--pf-slot-top:${slotTop ?? "120px"};${slotBottom ? `bottom:${slotBottom};` : ""}` : ""}
+      hidden={!eqShown}
+      style={eqShown ? `--pf-slot-top:${slotTop ?? "120px"};${slotBottom ? `bottom:${slotBottom};` : ""}` : ""}
     >
       <div class="pf-eq-head"><b>Equalizer</b>
-        <button type="button" id="pf-eq-bypass" aria-pressed={!player.equalizer.enabled} onclick={() => player.setEqualizer({...player.equalizer, enabled: !player.equalizer.enabled})}>Bypass</button>
-        <button type="button" id="pf-eq-flat" onclick={() => player.setEqualizer({...player.equalizer, gains: [0,0,0,0,0,0], enabled: false, loudness: false})}>Flat</button>
-        <button type="button" id="pf-eq-close" onclick={() => (eqOpen = false)}>Close</button>
+        <button type="button" id="pf-eq-bypass" class:on={!player.equalizer.enabled} aria-pressed={!player.equalizer.enabled} onclick={() => player.setEqualizer({...player.equalizer, enabled: !player.equalizer.enabled})}>Bypass</button>
+        <button type="button" id="pf-eq-flat" onclick={() => player.setEqualizer({...player.equalizer, gains: [0,0,0,0,0,0], enabled: false, loudness: player.equalizer.loudness})}>Flat</button>
+        <button type="button" id="pf-eq-close" aria-label="Close the equalizer" onclick={() => (eqOpen = false)}>Close</button>
       </div>
       <div class="pf-eq-bands" id="pf-eq-bands">
         {#each EQ_LABELS as label, index (label)}
-          <label class="pf-eq-band"><span>{label}</span><input type="range" min="-12" max="12" step="1" value={player.equalizer.gains[index]} aria-label={`${label} gain`} oninput={(event) => eqBand(index, Number(event.currentTarget.value))} /><output>{player.equalizer.gains[index]} dB</output></label>
+          {@const gain = player.equalizer.gains[index] ?? 0}
+          <label class="pf-eq-band"><span>{label}</span><input type="range" min="-12" max="12" step="1" value={gain} aria-label={`${label} gain`} oninput={(event) => eqBand(index, Number(event.currentTarget.value))} /><output>{gain > 0 ? "+" : ""}{gain}</output></label>
         {/each}
       </div>
-      <label class="pf-eq-loud"><input type="checkbox" checked={player.equalizer.loudness} onchange={(event) => player.setEqualizer({...player.equalizer, enabled: true, loudness: event.currentTarget.checked})} /><span><b>Loudness</b> — bass lift and softer highs.</span></label>
-      <p class="pf-eq-note">On iPhone, bypass the equalizer for playback with the screen locked.</p>
+      <label class="pf-eq-loud"><input type="checkbox" checked={player.equalizer.loudness} onchange={(event) => player.setEqualizer({...player.equalizer, loudness: event.currentTarget.checked})} /><span><b>Loudness</b> — bass lift and softer highs, with a limiter so it cannot clip.</span></label>
+      <p class="pf-eq-note">Boosting bands above 0 dB can push the mix into clipping. On iPhone an active equalizer keeps audio inside the page, so leaving it bypassed keeps playback alive when the screen locks.</p>
     </div>
 
     <input
@@ -528,7 +813,9 @@
       <button class="iconbtn small" id="pfrepeat" type="button" title={repeatLabel} aria-label="Repeat" class:on={player.repeat !== "off"} aria-pressed={player.repeat !== "off"} onclick={() => player.cycleRepeat()}>{@html player.repeat === "one" ? SVG.repeatOne(16) : SVG.repeat(16)}</button>
     </div>
     <div class="pf-foot">
-      <div class="pf-side pf-start"><button type="button" class="iconbtn" id="pfeq" aria-label="Equalizer" title="Equalizer" aria-expanded={eqOpen} aria-controls="pf-eq" class:on={eqOpen} onclick={() => { if (queueOpen) onqueue(); eqOpen = !eqOpen; }}><svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6.2m0 4.4V20M12 4v2.6m0 4.4V20M18 4v10.4m0 4.4V20"/><circle cx="6" cy="12.4" r="2.2"/><circle cx="12" cy="8.8" r="2.2"/><circle cx="18" cy="16.6" r="2.2"/></svg></button></div>
+      <div class="pf-side pf-start">
+        <button type="button" class="iconbtn" id="pfcues" aria-pressed={cuesOn} aria-controls="pf-cues" class:on={cuesOn} title="Cue points" aria-label="Cue points" onclick={toggleCues}>Cue</button>
+        <button type="button" class="iconbtn" id="pfeq" aria-label="Equalizer" title="Equalizer" aria-expanded={eqOpen} aria-controls="pf-eq" class:on={player.equalizer.enabled || player.equalizer.loudness} onclick={() => { if (queueOpen) onqueue(); eqOpen = !eqOpen; }}><svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6.2m0 4.4V20M12 4v2.6m0 4.4V20M18 4v10.4m0 4.4V20"/><circle cx="6" cy="12.4" r="2.2"/><circle cx="12" cy="8.8" r="2.2"/><circle cx="18" cy="16.6" r="2.2"/></svg></button></div>
       <button
         type="button"
         class="iconbtn"

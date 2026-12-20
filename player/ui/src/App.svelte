@@ -410,6 +410,7 @@
     hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
     {keep}
+    cueScope={session.activeId ?? ""}
     onartist={openArtist}
     onalbum={openAlbum}
   />

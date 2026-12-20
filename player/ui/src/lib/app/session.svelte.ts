@@ -108,7 +108,7 @@ export interface SessionOptions {
 /** The slice of `Library` this file needs, so the store stays out of the session's way. */
 export interface LibrarySink {
   attach(server: SubsonicClient, options?: { accountId?: string; invoke?: InvokeLike | null; refresh?: boolean }): void;
-  rememberCover?(id: string | undefined): Promise<string | null>;
+  rememberCover?(id: string | undefined, size?: number): Promise<string | null>;
   restore?(): Promise<boolean>;
   sync?(): Promise<void>;
   detach(): void;
@@ -163,7 +163,8 @@ export class Session {
     library?.attach(client, { accountId: this.activeId ?? "", invoke: this.#invoke, refresh });
     // Restoring the queue immediately presents its current song. Bind the cache first,
     // including during an offline launch when the remote cover address cannot be used.
-    this.#player.useCoverSource(library?.rememberCover ? (id) => library.rememberCover!(id) : null);
+    this.#player.useCoverSource(library?.rememberCover
+      ? (id, size) => library.rememberCover!(id, size) : null);
     this.#player.attach(client, origin);
   }
 
