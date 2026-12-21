@@ -71,7 +71,8 @@ SERVER_TYPE = 'HardlyListening'
 EXTENSIONS = [{'name': 'formPost', 'versions': [1]},
               {'name': 'songLyrics', 'versions': [1]},
               {'name': 'transcoding', 'versions': [1]},
-              {'name': 'hardlyActivity', 'versions': [1]}]
+              {'name': 'hardlyActivity', 'versions': [1]},
+              {'name': 'hardlyHistory', 'versions': [1]}]
 
 NOT_IMPLEMENTED = {
     'hls',

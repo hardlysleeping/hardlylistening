@@ -71,6 +71,9 @@ class Capabilities(unittest.TestCase):
         """`openSubsonic` is not a badge: the extension list has to be true."""
         self.assertIn({'name': 'transcoding', 'versions': [1]}, self.caps()['subsonic']['extensions'])
 
+    def test_history_extension_is_announced(self):
+        self.assertIn({'name': 'hardlyHistory', 'versions': [1]}, self.caps()['subsonic']['extensions'])
+
     def test_google_is_reported_from_the_module_that_implements_it(self):
         import oauth_google
         self.assertEqual(self.caps()['features']['accounts']['google'],

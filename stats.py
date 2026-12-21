@@ -115,6 +115,20 @@ def totals(store, member_id: str, start: float, end: float) -> dict:
     }
 
 
+def own_history(store, member_id: str, now: float | None = None) -> dict:
+    """The newest play per track for one member, newest first, anchored to server time."""
+    with store.lock:
+        rows = store.conn.execute(
+            "SELECT track_id, MAX(ts) AS last_played FROM listen_events"
+            " WHERE member_id=? GROUP BY track_id"
+            " ORDER BY last_played DESC, track_id ASC", (member_id,)).fetchall()
+    return {
+        "asOf": float(time.time() if now is None else now),
+        "entries": [{"id": str(row["track_id"]), "lastPlayed": float(row["last_played"])}
+                    for row in rows],
+    }
+
+
 def top_tracks(store, member_id: str, start: float, end: float,
                limit: int = DEFAULT_LIMIT) -> list[dict]:
     clause, params = _span(start, end)
