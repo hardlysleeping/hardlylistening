@@ -529,6 +529,23 @@ also in the fullscreen copy), repeat reads "Repeat one" with `aria-pressed="true
 is still `[0, 1, 2]` and Up next is still tracks 2 and 3 with track 1 restored paused. Three store
 cases hold the adoption, the write, and the refusal of an unrecognised value.
 
+**Header Shuffle: tap is plain shuffle, long-press opens the rules.** The header Shuffle button
+(`#btn-shuffle` on desktop, `#btn-shuffle-mobile` on a phone) still shuffles the active view on a
+short tap, without opening anything. Holding it for 500 ms — or right-clicking, or pressing
+Shift+F10 / the ContextMenu key while it has focus — opens a one-shot Shuffle rules sheet instead.
+The sheet offers plain Shuffle plus "Not heard in the last day", "Not heard in the last week" and
+"Not heard in the last month"; choosing a rule applies to that shuffle only and the next tap or
+sheet choice starts plain again. A hold swallows the click that follows and moving more than 10 px
+cancels the hold, so the button still behaves as a normal press; its `aria-description` and title
+name the hint, and the button suppresses the iOS touch callout. The rules read the signed-in
+member's own play history through the server's `hardlyHistory` extension and filter the current
+shuffle pool locally (a song heard in the window is left out; one never played stays in). Older
+HardlyListening servers, plain Subsonic servers, and an offline launch with no history read yet
+show the rule rows disabled with the reason while plain Shuffle stays available — never a silent
+fallback to plain shuffle. Offline, the last history read in this session is used regardless of
+its age; a successful local scrobble patches that cached history for the song at the effective
+time while a failed scrobble changes nothing.
+
 **The fullscreen player takes the keyboard with it.** It declares `role="dialog"
 aria-modal="true"`, and behaved as though the declaration were decoration: opening it left focus on
 the docked bar's artwork, Tab walked the bar's thirteen controls — and everything else focusable on
