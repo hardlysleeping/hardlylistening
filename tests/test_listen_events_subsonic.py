@@ -4,6 +4,8 @@ Kept apart from `test_subsonic_extra.py` only because that suite is the general 
 contract; this is the stats' write path.
 """
 import json
+import math
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
@@ -50,6 +52,58 @@ class SubsonicDatedPlays(unittest.TestCase):
         self.response('scrobble', id=self.ids[0])
         self.response('scrobble', id=self.ids[0])
         self.assertEqual(len(self.dated()), 1)
+
+    def test_history_returns_newest_play_per_own_track(self):
+        self.response('scrobble', id=self.ids[0])
+        self.response('scrobble', id=self.ids[1])
+        with self.store.lock:
+            conn = self.store.conn
+            conn.execute('UPDATE listen_events SET ts=? WHERE member_id=? AND track_id=?',
+                         (1000.0, 'u1', self.ids[0]))
+            conn.execute('UPDATE listen_events SET ts=? WHERE member_id=? AND track_id=?',
+                         (2000.0, 'u1', self.ids[1]))
+            conn.execute('INSERT INTO listen_events(ts, member_id, track_id, source) VALUES(?,?,?,?)',
+                         (1500.0, 'u1', self.ids[0], 'web'))
+            conn.execute("INSERT INTO members(id,email,role,display_name) VALUES('u2','other@example.com','member','Other')")
+            conn.execute('INSERT INTO listen_events(ts, member_id, track_id, source) VALUES(?,?,?,?)',
+                         (3000.0, 'u2', self.ids[2], 'subsonic'))
+            conn.commit()
+        hist = self.response('getHardlyHistory')['hardlyHistory']
+        self.assertEqual(hist['entry'], [
+            {'id': str(self.ids[1]), 'lastPlayed': 2000.0},
+            {'id': str(self.ids[0]), 'lastPlayed': 1500.0},
+        ])
+        self.assertLess(abs(hist['asOf'] - time.time()), 5)
+
+    def test_history_is_empty_for_a_member_with_no_plays(self):
+        hist = self.response('getHardlyHistory')['hardlyHistory']
+        self.assertEqual(hist['entry'], [])
+        self.assertIsInstance(hist['asOf'], float)
+        self.assertTrue(math.isfinite(hist['asOf']))
+
+    def test_history_requires_device_credentials_and_keeps_xml_valid(self):
+        _, _, raw = self.request('/rest/getHardlyHistory.view?f=json')
+        self.assertEqual(json.loads(raw)['subsonic-response']['error']['code'], 40)
+        self.response('scrobble', id=self.ids[0])
+        query = urlencode({'u': self.device['username'], 'p': self.device['password'],
+                           'f': 'xml', 'v': '1.16.1', 'c': 'fixture'})
+        _, _, raw = self.request('/rest/getHardlyHistory.view?' + query)
+        root = ET.fromstring(raw)
+        self.assertEqual(root.attrib['status'], 'ok')
+        ns = '{http://subsonic.org/restapi}'
+        history = root.find(ns + 'hardlyHistory')
+        self.assertIsNotNone(history)
+        self.assertTrue(float(history.attrib['asOf']) > 0)
+        entries = history.findall(ns + 'entry')
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].attrib['id'], str(self.ids[0]))
+        self.assertIn('lastPlayed', entries[0].attrib)
+        self.api('devices/revoke', {'id': self.device['username']})
+        _, _, raw = self.request('/rest/getHardlyHistory.view?' + query)
+        denied = ET.fromstring(raw)
+        self.assertEqual(denied.attrib['status'], 'failed')
+        self.assertEqual(denied.find(ns + 'error').attrib['code'], '40')
+
     def test_activity_matches_member_feed_and_requires_a_valid_device(self):
         from social import service
         self.response('scrobble', id=self.ids[0])
