@@ -20,6 +20,7 @@ export const EXTENSIONS = {
   tokenInfo: "tokenInfo",
   indexing: "indexBasedQueue",
   transcode: "transcodeOffset",
+  hardlyHistory: "hardlyHistory",
 } as const;
 
 /** How many albums one `getAlbumList2` page asks for. Servers cap this; it is a request, not a promise. */
