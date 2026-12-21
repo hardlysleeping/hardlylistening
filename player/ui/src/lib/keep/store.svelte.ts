@@ -129,7 +129,7 @@ export class KeepStore {
         this.error = null;
         await invoke("keep_add", { accountId, song: {
           id: song.id, title: song.title ?? "", artist: song.artist ?? "",
-          album: song.album ?? "", coverArt: song.coverArt ?? "", suffix: song.suffix ?? "",
+          album: song.album ?? "", coverArt: song.coverArt || song.albumId || "", suffix: song.suffix ?? "",
         } });
         if (generation !== this.#generation) return false;
         await this.refresh();

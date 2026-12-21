@@ -101,13 +101,18 @@ export class Library {
   #generation = 0;
   #detailRequest = 0;
   #coverRequests = new Map<string, Promise<string | null>>();
+  /** Large renders (the fullscreen disc) live apart from the wall's 300 px map. */
+  #largeCovers = new Map<string, string>();
+  #largeRequests = new Map<string, Promise<string | null>>();
   #artActive = 0;
   #artWaiting: (() => void)[] = [];
   #songsRequest: Promise<boolean> | null = null;
   #playlistsRequest: Promise<void> | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
-  #details: Details = emptyDetails();
+  #details = $state.raw<Details>(emptyDetails());
+  #previewedPlaylists = new WeakSet<Playlist>();
+  #playlistPreviewQueue: Promise<void> = Promise.resolve();
   /** A pending write of the browse record. Opening five albums in a row is one write, not five. */
   #saveChain: Promise<void> = Promise.resolve();
   #savePending: ReturnType<typeof setTimeout> | null = null;
@@ -153,10 +158,15 @@ export class Library {
   #reset(): void {
     this.#generation++;
     this.#coverRequests.clear();
+    this.#largeCovers.clear();
+    this.#largeRequests.clear();
     this.covers = {};
     this.#cancelSave();
     this.#songsRequest = null;
     this.#playlistsRequest = null;
+    this.#details = emptyDetails();
+    this.#previewedPlaylists = new WeakSet();
+    this.#playlistPreviewQueue = Promise.resolve();
     this.songs = [];
     this.loadingSongs = false;
     this.loadingPlaylists = false;
@@ -437,6 +447,7 @@ export class Library {
    */
   async rememberCover(id: string | undefined, size = 300): Promise<string | null> {
     if (!id) return null;
+    if (size !== 300) return this.#rememberLargeCover(id, size);
     const known = this.covers[id];
     if (known) return known;
     const pending = this.#coverRequests.get(id);
@@ -450,12 +461,44 @@ export class Library {
       if (generation !== this.#generation) return null;
       const url = cached ?? await this.serverCover(id, size).catch(() => null);
       if (generation !== this.#generation) return null;
-      // A native request that failed may succeed on the next view or playback. Do not
-      // remember a remote URL as a kept image: it cannot survive an offline launch.
-      if (url && (cached || !this.#invoke)) this.#setCover(id, url);
+      // The map is a session display cache, not the on-disk keep: rows and the table read it
+      // directly while cards may still hold their own resolved URL. A remote URL here is fine
+      // for this session; the next launch asks the device again and offline it yields nothing.
+      if (url) this.#setCover(id, url);
       return url;
     })().finally(() => { if (this.#coverRequests.get(id) === request) this.#coverRequests.delete(id); });
     this.#coverRequests.set(id, request);
+    return request;
+  }
+
+  /**
+   * A larger render for the fullscreen disc, cached under its own key so the wall's 300 px
+   * map is untouched. When the large copy cannot be resolved (offline, or a server that
+   * only keeps one size) it answers with the 300 px cover instead of no picture at all.
+   */
+  async #rememberLargeCover(id: string, size: number): Promise<string | null> {
+    const key = `${id}:${size}`;
+    const known = this.#largeCovers.get(key);
+    if (known) return known;
+    const pending = this.#largeRequests.get(key);
+    if (pending) return pending;
+    const generation = this.#generation;
+    const request = (async () => {
+      const held = await this.#artHeld(id, size);
+      if (generation !== this.#generation) return null;
+      const kept = held ?? await this.#artKeep(id, size);
+      if (generation !== this.#generation) return null;
+      const url = kept ?? await this.serverCover(id, size).catch(() => null);
+      if (generation !== this.#generation) return null;
+      if (url) {
+        this.#largeCovers.set(key, url);
+        return url;
+      }
+      return this.rememberCover(id, 300);
+    })().finally(() => {
+      if (this.#largeRequests.get(key) === request) this.#largeRequests.delete(key);
+    });
+    this.#largeRequests.set(key, request);
     return request;
   }
 
@@ -598,6 +641,49 @@ export class Library {
       });
     this.#playlistsRequest = request;
     return request;
+  }
+
+  /** The last available contents of a playlist, including the copy restored from disk. */
+  playlistPreview(playlist: Playlist): Playlist | null {
+    if (this.playlist?.id === playlist.id) return this.playlist;
+    if (playlist.entry) return playlist;
+    return this.#details.playlists[playlist.id] ?? null;
+  }
+
+  /**
+   * Fetch the cover collage's source only when a playlist comes into view. Serialize these
+   * background reads and ask once per list entry; opening or downloading a playlist still
+   * takes the direct request path. Keep the existing snapshot for offline display.
+   */
+  ensurePlaylistPreview(playlist: Playlist): void {
+    const server = this.#server;
+    if (!server || playlist.entry || playlist.songCount === 0 || this.#previewedPlaylists.has(playlist)) return;
+    this.#previewedPlaylists.add(playlist);
+    const held = this.#details.playlists[playlist.id];
+    if (held && playlist.changed && held.changed === playlist.changed && held.songCount === playlist.songCount) return;
+    const generation = this.#generation;
+    const current = () => generation === this.#generation && this.playlists.find((item) => item.id === playlist.id) === playlist;
+    this.#playlistPreviewQueue = this.#playlistPreviewQueue.then(async () => {
+      if (!current()) return;
+      try {
+        const detail = await server.playlist(playlist.id);
+        if (current()) this.#remember("playlists", playlist.id, { ...detail, entry: detail.entry ?? [] });
+      } catch (error) {
+        if (!current()) return;
+        this.#previewedPlaylists.delete(playlist);
+        if (error instanceof SubsonicError && !error.isRateLimit && this.#details.playlists[playlist.id]) {
+          const { [playlist.id]: _removed, ...remaining } = this.#details.playlists;
+          this.#details = { ...this.#details, playlists: remaining };
+          this.#queueSave();
+        }
+      }
+    });
+  }
+
+  /** A previously read album supplies offline status on its summary card. */
+  albumPreview(album: Album): Album {
+    if (this.album?.id === album.id) return this.album;
+    return album.song ? album : this.#details.albums[album.id] ?? album;
   }
 
   /** Fetch/cache a complete collection for a download without navigating away from the list. */
@@ -894,6 +980,7 @@ export class Library {
     if (!this.#server) return;
     try {
       this.playlist = await this.#server.playlist(id);
+      this.#remember("playlists", id, this.playlist);
       this.playlists = await this.#server.playlists();
     } catch (error) {
       this.error = error instanceof Error ? error.message : "That playlist did not reload";

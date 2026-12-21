@@ -119,7 +119,7 @@ function fakeAudioContext() {
       return filter;
     }),
     createGain: vi.fn(() => ({ gain: makeParam(), connect: vi.fn() })),
-    createDynamicsCompressor: vi.fn(() => ({ threshold: makeParam(), ratio: makeParam(), connect: vi.fn() })),
+    createDynamicsCompressor: vi.fn(() => ({ threshold: makeParam(), knee: makeParam(), ratio: makeParam(), attack: makeParam(), release: makeParam(), connect: vi.fn() })),
     createMediaElementSource: vi.fn(() => ({ connect: vi.fn(), disconnect: vi.fn() })),
     resume: vi.fn(async () => {}),
     close: vi.fn(async () => {}),
@@ -227,7 +227,7 @@ describe("equalizer initialization", () => {
       finishProbe(new Response(null, { status: 206 }));
       await vi.waitFor(() => expect(context.createMediaElementSource).toHaveBeenCalledTimes(2));
 
-      expect(filters[0]?.gain.setTargetAtTime).toHaveBeenLastCalledWith(7, 0, 0.015);
+      expect(filters[0]?.gain.setTargetAtTime).toHaveBeenLastCalledWith(7, 0, 0.02);
       expect(active.crossOrigin).toBe("anonymous");
 
       engine.setSource("https://music.example.com/rest/stream?id=two");
@@ -262,6 +262,31 @@ describe("equalizer initialization", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
 
       expect(audioContext).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the loudness stage when the equalizer bands are bypassed", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 206 }));
+    const mock = fakeAudioContext();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("AudioContext", mock.AudioContext);
+
+    try {
+      const { engine, elements } = harness();
+      const original = elements[0] as FakeAudio;
+      engine.setSource("file:///kept-song.mp3");
+      original.paused = false;
+      engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: true });
+      await vi.waitFor(() => expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2));
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: true });
+      expect(mock.context.createMediaElementSource).toHaveBeenCalledTimes(2);
+      expect(mock.context.close).not.toHaveBeenCalled();
+
+      engine.setEqualizer({ enabled: false, gains: [0, 0, 0, 0, 0, 0], loudness: false });
+      await vi.waitFor(() => expect(engine.element).not.toBe(original as unknown as HTMLAudioElement));
     } finally {
       vi.unstubAllGlobals();
     }

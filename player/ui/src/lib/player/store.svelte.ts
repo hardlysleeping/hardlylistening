@@ -114,7 +114,7 @@ export class PlayerStore {
   #milestoneHandler: ((kind: MediaMilestone) => void) | null = null;
   /** A kept copy's address, when this device holds the song. Asked before the server. */
   #local: ((id: string) => Promise<string | null>) | null = null;
-  #coverSource: ((id: string | undefined) => Promise<string | null>) | null = null;
+  #coverSource: ((id: string | undefined, size?: number) => Promise<string | null>) | null = null;
   #presentationSeq = 0;
   #startedPresentation = -1;
   #reportedPresentation = -1;
@@ -245,8 +245,8 @@ export class PlayerStore {
    * server: a song held on this device is the one case where a bad connection cannot stop the
    * music. Returns `null` for a song that is not held, and the player falls back to the stream.
    */
-  useCoverSource(resolver: ((id: string | undefined) => Promise<string | null>) | null): void {
-    this.#coverSource = resolver;
+  useCoverSource(loader: ((id: string | undefined, size?: number) => Promise<string | null>) | null): void {
+    this.#coverSource = loader;
   }
 
   useLocalSource(resolver: ((id: string) => Promise<string | null>) | null): void {
@@ -721,7 +721,11 @@ export class PlayerStore {
     if (!server) return;
 
     if (!this.cover && coverId) {
-      void (this.#coverSource ? this.#coverSource(coverId) : server.cover(coverId, 300))
+      // The disc label is the largest artwork on screen, so it asks for the tighter render
+      // the site asks a provider for; the device falls back to its 300 px copy when that
+      // one cannot be had.
+      const big = 640;
+      void (this.#coverSource ? this.#coverSource(coverId, big) : server.cover(coverId, big))
         .then((url) => {
           if (seq === this.#presentationSeq) this.cover = url;
         })

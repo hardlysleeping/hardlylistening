@@ -460,8 +460,10 @@ export class WebAudioEngine implements AudioEngine {
 
   setEqualizer(settings: EqualizerSettings): void {
     this.#pendingEqualizerSettings = settings;
+    // Loudness is a stage of its own, so it engages the graph even with the bands bypassed.
+    const engaged = settings.enabled || settings.loudness;
     if (this.#equalizer) {
-      if (!settings.enabled) {
+      if (!engaged) {
         const source = this.#active.currentSrc || this.#active.src;
         const pending = this.#equalizerRestore;
         const sameRestore = pending && pending.generation === this.#sourceGeneration && pending.source === source;
@@ -473,7 +475,7 @@ export class WebAudioEngine implements AudioEngine {
       this.#equalizer.apply(settings);
       return;
     }
-    if (!settings.enabled && !this.#equalizerSetup) return;
+    if (!engaged && !this.#equalizerSetup) return;
     // Slider, Flat and Bypass changes can all arrive while the CORS probe is in flight.
     // Keep one probe and let its continuation read the newest settings.
     if (this.#equalizerSetup) return;
@@ -490,7 +492,7 @@ export class WebAudioEngine implements AudioEngine {
         if (!response.ok && response.status !== 206) throw new Error("CORS unavailable");
         await response.body?.cancel();
         const latest = this.#pendingEqualizerSettings;
-        if (!latest?.enabled) return;
+        if (!latest?.enabled && !latest?.loudness) return;
         const active = this.#active, standby = this.#standby;
         const source = active.currentSrc || active.src;
         // A track may change during the probe. Do not enable WebAudio on an unprobed URL;
@@ -527,7 +529,7 @@ export class WebAudioEngine implements AudioEngine {
         if (standbySource) { standby.src = standbySource; standby.load(); }
       }
       catch {
-        if (this.#pendingEqualizerSettings?.enabled && (this.#active.currentSrc || this.#active.src) === url) {
+        if ((this.#pendingEqualizerSettings?.enabled || this.#pendingEqualizerSettings?.loudness) && (this.#active.currentSrc || this.#active.src) === url) {
           this.#events.error("This server does not allow equalizer access; playback continues without EQ");
         }
       } finally {
@@ -535,7 +537,7 @@ export class WebAudioEngine implements AudioEngine {
         this.#equalizerSetup = null;
         const latest = this.#pendingEqualizerSettings;
         const currentSource = this.#active.currentSrc || this.#active.src;
-        if (latest?.enabled && !this.#equalizer && currentSource && currentSource !== url) {
+        if ((latest?.enabled || latest?.loudness) && !this.#equalizer && currentSource && currentSource !== url) {
           this.setEqualizer(latest);
         }
       }

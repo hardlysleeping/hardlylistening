@@ -142,6 +142,46 @@ describe("the library loads lazily", () => {
     expect(server.playlist).toHaveBeenCalledWith("p1");
   });
 
+  it("loads visible playlist previews once and keeps full details without opening a page", async () => {
+    const server = fake({
+      playlists: vi.fn(async () => [{ id: "p1", name: "Mix", songCount: 1 }, { id: "p2", name: "Other" }]),
+      playlist: vi.fn(async (id: string) => ({ id, name: "Mix", songCount: 1, entry: [{ id: "s1", title: "Song", coverArt: "art" }] })),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadPlaylists();
+
+    expect(server.playlist).not.toHaveBeenCalled();
+    const summary = library.playlists[0]!;
+    library.ensurePlaylistPreview(summary);
+    library.ensurePlaylistPreview(summary);
+
+    await vi.waitFor(() => expect(library.playlistPreview(summary)?.entry?.[0]?.coverArt).toBe("art"));
+    expect(server.playlist).toHaveBeenCalledTimes(1);
+    expect(server.playlist).toHaveBeenCalledWith("p1");
+    expect(library.playlist).toBeNull();
+    expect(library.snapshot().details?.playlists["p1"]?.entry?.[0]?.id).toBe("s1");
+  });
+
+  it("discards delayed playlist artwork from a previously attached account", async () => {
+    let resolve!: (playlist: Playlist) => void;
+    const request = new Promise<Playlist>((done) => { resolve = done; });
+    const server = fake({ playlist: vi.fn(() => request) });
+    const library = new Library();
+    library.attach(server, { refresh: false, accountId: "old" });
+    library.playlists = [{ id: "shared", name: "Old" }];
+    library.ensurePlaylistPreview(library.playlists[0]!);
+    await vi.waitFor(() => expect(server.playlist).toHaveBeenCalledTimes(1));
+
+    library.attach(fake(), { refresh: false, accountId: "new" });
+    library.playlists = [{ id: "shared", name: "New" }];
+    resolve({ id: "shared", name: "Old", entry: [{ id: "private", title: "Private" }] });
+    await request;
+    await Promise.resolve();
+    expect(library.playlistPreview(library.playlists[0]!)).toBeNull();
+    expect(library.snapshot().details?.playlists["shared"]).toBeUndefined();
+  });
+
   it("asks for favourites and search only when they are used", async () => {
     const server = fake();
     const library = new Library();
@@ -385,6 +425,43 @@ describe("the library opens from this device", () => {
     expect(server.cover).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(library.covers["al-1"]).toBe("http://127.0.0.1:9/art/al-1-1-300.img"));
     expect(calls.some((call) => call.command === "art_keep")).toBe(true);
+  });
+
+  it("fills the display map from the server when the device cannot keep the artwork", async () => {
+    const server = fake({ cover: vi.fn(async () => "https://music.example/cover?id=al-1&size=300") });
+    const { invoke } = device(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "art_cached") return null;
+      if (command === "art_keep") throw new Error("The artwork could not be fetched");
+      return null;
+    });
+
+    expect(await library.rememberCover("al-1", 300)).toBe("https://music.example/cover?id=al-1&size=300");
+    expect(library.covers["al-1"]).toBe("https://music.example/cover?id=al-1&size=300");
+    expect(server.cover).toHaveBeenCalledWith("al-1", 300);
+  });
+
+  it("asks for the fullscreen cover at its own size without touching the wall's 300 px map", async () => {
+    const server = fake({ cover: vi.fn(async () => "https://music.example/cover?id=al-1&size=640") });
+    const { invoke, calls } = device(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+
+    invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args });
+      if (command === "art_cached") return null;
+      if (command === "art_keep") return "http://127.0.0.1:9/art/al-1-1-640.img";
+      return null;
+    });
+
+    expect(await library.rememberCover("al-1", 640)).toBe("http://127.0.0.1:9/art/al-1-1-640.img");
+    expect(library.covers["al-1"]).toBeUndefined();
+    expect(calls.some((call) => call.command === "art_keep" && call.args?.["size"] === 640)).toBe(true);
+    expect(await library.rememberCover("al-1", 640)).toBe("http://127.0.0.1:9/art/al-1-1-640.img");
+    expect(server.cover).not.toHaveBeenCalled();
   });
 });
 
