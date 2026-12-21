@@ -843,4 +843,44 @@ describe("listening activity", () => {
     expect(server.scrobble).toHaveBeenCalledTimes(2);
     expect(server.scrobble).toHaveBeenLastCalledWith(next.id);
   });
+
+  it("tells the scrobble handler only after the server accepts the play", async () => {
+    let settle!: () => void;
+    const server = okServer();
+    server.scrobble = vi.fn(() => new Promise<void>((resolve) => { settle = resolve; }));
+    const { player } = store(server);
+    const handler = vi.fn();
+    player.useScrobbleHandler(handler);
+    await player.playQueue([SONG], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(1, 200);
+    await Promise.resolve();
+    expect(handler).not.toHaveBeenCalled();
+    settle();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    expect(handler).toHaveBeenCalledWith(SONG.id);
+  });
+
+  it("never tells the handler when the scrobble fails or after unregistering", async () => {
+    const server = okServer();
+    server.scrobble = vi.fn(async () => { throw new Error("refused"); });
+    const { player } = store(server);
+    const handler = vi.fn();
+    const stop = player.useScrobbleHandler(handler);
+    await player.playQueue([SONG, { ...SONG, id: "song-2", title: "Second" }], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(1, 200);
+    await vi.waitFor(() => expect(server.scrobble).toHaveBeenCalledTimes(1));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(handler).not.toHaveBeenCalled();
+
+    server.scrobble = vi.fn(async () => {});
+    stop();
+    await player.next();
+    player.engineEvents.playing(true);
+    player.engineEvents.time(1, 200);
+    await vi.waitFor(() => expect(server.scrobble).toHaveBeenCalledTimes(1));
+    await new Promise((done) => setTimeout(done, 0));
+    expect(handler).not.toHaveBeenCalled();
+  });
 });

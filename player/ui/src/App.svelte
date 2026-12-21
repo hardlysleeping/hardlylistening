@@ -45,6 +45,7 @@
   // to let it go — see `Session.signOut`).
   const library = new Library();
   player.useLikeHandler((songId) => library.toggleStar("song", songId));
+  player.useScrobbleHandler((songId) => library.noteScrobble(songId));
   const session = new Session(player, { library });
   /* What this device holds. Built here rather than inside the shell because the player needs it
      too: `useLocalSource` is what makes a kept song play with no network, and it is the same

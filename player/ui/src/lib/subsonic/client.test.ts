@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SubsonicClient } from "./client";
+import { HISTORY_INVALID_MESSAGE, HISTORY_UPDATE_MESSAGE } from "../hardly/history";
 import { SubsonicError, NotSubsonicError } from "./errors";
 import type { SubsonicRequest, SubsonicTransport, StreamOptions } from "./transport";
 import type { PlayableSource } from "./types";
@@ -420,5 +421,55 @@ describe("member profiles", () => {
       { endpoint: "getHardlyMemberProfile", params: { id: "m1", period: "month" } },
       { endpoint: "getSong", params: { id: "1" } },
     ]);
+  });
+});
+
+describe("play history", () => {
+  const hardly = (extensions: unknown[]) =>
+    envelope({ type: "HardlyListening", openSubsonic: true, openSubsonicExtensions: extensions });
+
+  it("reads the member's own history when the server announces hardlyHistory", async () => {
+    const transport = new FakeTransport({
+      ping: hardly([{ name: "hardlyActivity", versions: [1] }, { name: "hardlyHistory", versions: [1] }]),
+      getHardlyHistory: envelope({ hardlyHistory: { asOf: 2000, entry: [{ id: "1", lastPlayed: 1900.5 }] } }),
+    });
+    const client = new SubsonicClient({ transport });
+    const history = await client.history();
+    expect(history).toEqual({ asOf: 2000, lastPlayed: { "1": 1900.5 } });
+    expect(client.historySupport()).toBe("available");
+    expect(transport.calls).toEqual([
+      { endpoint: "ping", params: {} },
+      { endpoint: "getHardlyHistory", params: {} },
+    ]);
+  });
+
+  it("keeps plain Subsonic servers without a history read", async () => {
+    const transport = new FakeTransport({ ping: envelope({ type: "navidrome" }) });
+    const client = new SubsonicClient({ transport });
+    expect(client.historySupport()).toBe("plain");
+    expect(await client.history()).toBeNull();
+    expect(client.historySupport()).toBe("plain");
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+
+  it("tells an older HardlyListening server to update instead of silently shuffling plainly", async () => {
+    const transport = new FakeTransport({ ping: hardly([{ name: "hardlyActivity", versions: [1] }]) });
+    const client = new SubsonicClient({ transport });
+    await expect(client.history()).rejects.toThrow(HISTORY_UPDATE_MESSAGE);
+    expect(client.historySupport()).toBe("outdated");
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+
+  it("rejects a malformed history payload", async () => {
+    const transport = new FakeTransport({
+      ping: hardly([{ name: "hardlyHistory", versions: [1] }]),
+      getHardlyHistory: envelope({ hardlyHistory: { entry: "not a list" } }),
+    });
+    await expect(new SubsonicClient({ transport }).history()).rejects.toThrow(HISTORY_INVALID_MESSAGE);
+  });
+
+  it("reports plain support before the first ping", () => {
+    const client = new SubsonicClient({ transport: new FakeTransport() });
+    expect(client.historySupport()).toBe("plain");
   });
 });

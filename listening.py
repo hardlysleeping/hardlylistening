@@ -14,6 +14,7 @@ import hmac
 import json
 import secrets
 import re
+import time
 import xml.etree.ElementTree as ET
 from urllib.parse import parse_qs, urlparse
 from security import SECURITY, Denied
@@ -368,6 +369,12 @@ def rest(handler, store, security):
                               'busiest_day', 'empty')
                     profile['stats'] = {field: profile['stats'][field] for field in fields}
                 envelope(handler, params, {'hardlyMemberProfile': profile})
+                return
+            if endpoint == 'getHardlyHistory':
+                import stats
+                history = stats.own_history(store, uid)
+                envelope(handler, params, {'hardlyHistory': {'asOf': history['asOf'],
+                                                             'entry': history['entries']}})
                 return
             import subsonic
             import nowplaying

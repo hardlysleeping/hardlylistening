@@ -67,7 +67,23 @@ function nativeFixture() {
   };
   const getKept = () => JSON.parse(localStorage.getItem("fixture.kept") || "[]");
   const saveKept = (rows) => localStorage.setItem("fixture.kept", JSON.stringify(rows));
+  const readHistory = () => {
+    let override = window.fixtureHistory;
+    if (window.fixture && Array.isArray(window.fixture.history)) override = window.fixture.history;
+    if (!Array.isArray(override)) {
+      try {
+        const raw = localStorage.getItem("fixture.history");
+        override = raw ? JSON.parse(raw) : null;
+      } catch { override = null; }
+    }
+    if (Array.isArray(override)) return override;
+    const now = Date.now() / 1000;
+    const allHeard = window.fixtureAllHeard === true || localStorage.getItem("fixture.allHeard") === "1";
+    if (allHeard) return songs.map((song) => ({ id: song.id, lastPlayed: now - 60 }));
+    return songs.filter((song) => song.id !== "s11").map((song) => ({ id: song.id, lastPlayed: now - 3 * 86400 }));
+  };
   window.fixtureCalls = [];
+  window.fixturePingDone = false;
   window.__TAURI__ = { core: { invoke: async (cmd, args = {}) => {
     window.fixtureCalls.push([cmd, args.endpoint]);
     if (cmd === "cache_get") return localStorage.getItem("fixture.snapshot");
@@ -87,7 +103,12 @@ function nativeFixture() {
     const id = Array.isArray(params.id) ? params.id[0] : params.id;
     let payload = {};
     switch (endpoint) {
-      case "ping": await new Promise((resolve) => setTimeout(resolve, 2200)); payload = { openSubsonic: true, openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }] }; break;
+      case "ping": await new Promise((resolve) => setTimeout(resolve, 2200));
+        payload = { openSubsonic: true, openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }, ...(localStorage.getItem("fixture.noHistory") === "1" ? [] : [{ name: "hardlyHistory", versions: [1] }])] };
+        window.fixturePingExtensions = payload.openSubsonicExtensions.map((extension) => extension.name);
+        window.fixturePingDone = true;
+        break;
+      case "getHardlyHistory": payload = { hardlyHistory: { asOf: Date.now() / 1000, entry: readHistory() } }; break;
       case "getAlbumList2": payload = { albumList2: { album: albums } }; break;
       case "getArtists": payload = { artists: { index: [{ name: "A", artist: artists }] } }; break;
       case "getAlbum": {
@@ -426,6 +447,134 @@ async function testPhone(browser, width, height) {
   }
 }
 
+async function testShuffleRules(browser) {
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const button = "#btn-shuffle-mobile";
+  async function open(flags = {}) {
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: "dark",
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+    });
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(nativeFixture);
+    if (Object.keys(flags).length) {
+      await page.addInitScript((flags) => {
+        if (flags.allHeard) window.fixtureAllHeard = true;
+        if (flags.noHistory) localStorage.setItem("fixture.noHistory", "1");
+      }, flags);
+    }
+    await page.goto(url);
+    await page.locator(button).waitFor();
+    await page.waitForFunction(() => window.fixturePingDone === true);
+    return { page, errors };
+  }
+  const sheetOf = (page) => page.getByRole("dialog", { name: "Shuffle rules" });
+  const savedQueue = (page) => page.evaluate(() => localStorage.getItem("hl.player.queue.v1"));
+  const queueIds = async (page) => JSON.parse(await savedQueue(page)).queue.map((song) => song.id);
+  async function hold(page) {
+    const box = await page.locator(button).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(650);
+    await page.mouse.up();
+  }
+  async function toast(page, message) {
+    await page.locator("#toast").getByText(message, { exact: true }).waitFor();
+  }
+  async function returnedFocus(page) {
+    await page.waitForFunction(() => document.activeElement?.id === "btn-shuffle-mobile");
+  }
+
+  // 1-3: tap, hold, keyboard/context-menu and a ruled shuffle on one page.
+  {
+    const { page, errors } = await open();
+    try {
+      await page.locator(button).click();
+      await toast(page, "Shuffling 12 songs");
+      assert.equal(await sheetOf(page).count(), 0, "a short tap must not open the rules sheet");
+      const afterTap = await savedQueue(page);
+      assert.equal(JSON.parse(afterTap).queue.length, 12);
+
+      await hold(page);
+      const sheet = sheetOf(page);
+      await sheet.waitFor();
+      await page.waitForTimeout(100);
+      assert.equal(await savedQueue(page), afterTap, "the swallowed click after a hold must not reshuffle");
+      for (const label of ["Shuffle", "Not heard in the last day", "Not heard in the last week", "Not heard in the last month"])
+        assert.equal(await sheet.getByRole("button", { name: label, exact: true }).count(), 1, label);
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden" });
+      await returnedFocus(page);
+
+      await page.keyboard.press("Shift+F10");
+      await sheet.waitFor();
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden" });
+      await returnedFocus(page);
+
+      const prevented = await page.locator(button).evaluate((element) => {
+        const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+        return element.dispatchEvent(event) === false;
+      });
+      assert.equal(prevented, true, "contextmenu default must be prevented");
+      await sheet.waitFor();
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden" });
+      await returnedFocus(page);
+
+      await hold(page);
+      await sheet.waitFor();
+      await sheet.getByRole("button", { name: "Not heard in the last week", exact: true }).click();
+      await sheet.waitFor({ state: "hidden" });
+      await toast(page, "Shuffling 1 song not heard in the last week");
+      assert.deepEqual(await queueIds(page), ["s11"]);
+      assert.deepEqual(errors, [], "no uncaught browser errors on rules page");
+    } finally { await page.close(); }
+  }
+
+  // 4: every song heard 60 seconds ago -> ruled shuffle reports empty and leaves the queue alone.
+  {
+    const { page, errors } = await open({ allHeard: true });
+    try {
+      await page.locator(button).click();
+      await toast(page, "Shuffling 12 songs");
+      const before = await savedQueue(page);
+      await hold(page);
+      const sheet = sheetOf(page);
+      await sheet.waitFor();
+      await sheet.getByRole("button", { name: "Not heard in the last week", exact: true }).click();
+      await sheet.waitFor({ state: "hidden" });
+      await toast(page, "Every song here was heard in the last week. Try a wider window.");
+      assert.equal(await savedQueue(page), before, "an empty ruled shuffle must not touch the queue");
+      assert.deepEqual(errors, [], "no uncaught browser errors on all-heard page");
+    } finally { await page.close(); }
+  }
+
+  // 5: server without hardlyHistory disables the rules but keeps plain shuffle.
+  {
+    const { page, errors } = await open({ noHistory: true });
+    try {
+      assert.deepEqual(await page.evaluate(() => window.fixturePingExtensions), ["hardlyActivity"]);
+      await hold(page);
+      const sheet = sheetOf(page);
+      await sheet.waitFor();
+      for (const label of ["Not heard in the last day", "Not heard in the last week", "Not heard in the last month"])
+        assert.equal(await sheet.getByRole("button", { name: label, exact: true }).isDisabled(), true, label);
+      const plain = sheet.getByRole("button", { name: "Shuffle", exact: true });
+      assert.equal(await plain.isEnabled(), true);
+      await sheet.getByText("Update the HardlyListening server to use shuffle rules.", { exact: true }).waitFor();
+      await plain.click();
+      await sheet.waitFor({ state: "hidden" });
+      await toast(page, "Shuffling 12 songs");
+      assert.equal(JSON.parse(await savedQueue(page)).queue.length, 12);
+      assert.deepEqual(errors, [], "no uncaught browser errors on no-history page");
+    } finally { await page.close(); }
+  }
+  console.log("PASS shuffle rules: tap, long-press, context menu, keyboard, ruled, empty, unavailable");
+}
+
 (async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const browser = await engine.launch({ headless: true });
@@ -443,6 +592,7 @@ async function testPhone(browser, width, height) {
       assert(layout.height >= 58 && Math.abs(layout.bottom - layout.viewport) <= 1 && layout.padded >= layout.height, JSON.stringify(layout));
       console.log("PASS wide touch navigation reserves its full height");
     } finally { await wide.close(); }
+    await testShuffleRules(browser);
     console.log("Screenshots:", output);
   } finally {
     await browser.close();

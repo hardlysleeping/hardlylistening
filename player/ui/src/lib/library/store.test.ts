@@ -6,10 +6,12 @@
  * exactly which calls the action is allowed to make.
  */
 
-import { describe, expect, it, vi } from "vitest";
-import { Library } from "./store.svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Library, HISTORY_CHANGED_MESSAGE, HISTORY_FRESH_MS } from "./store.svelte";
 import type { Album, Artist, MusicServer, Playlist, SearchResults } from "../subsonic";
 import { SubsonicError } from "../subsonic";
+import { HISTORY_REASONS, type PlayHistory } from "../hardly/history";
+import { filterUnheard } from "../hardly/shuffleRules";
 
 function album(id: string): Album {
   return { id, name: `Album ${id}` };
@@ -39,6 +41,8 @@ function fake(overrides: Partial<MusicServer> = {}): MusicServer & Record<string
     starred: vi.fn(async () => EMPTY_RESULTS),
     source: vi.fn(async (id: string) => ({ url: `stream/${id}`, format: "mp3" })),
     cover: vi.fn(async () => null),
+    historySupport: vi.fn(() => "plain" as const),
+    history: vi.fn(async () => null),
     ...overrides,
   } as never;
 }
@@ -692,5 +696,175 @@ describe("independent library refreshes", () => {
     expect(library.playlist).toBeNull();
     expect(library.snapshot().details?.playlists["p"]?.entry?.[0]?.id).toBe("s1");
     await library.offlineAlbum("a");expect(library.album).toBeNull();
+  });
+});
+
+describe("play history cache", () => {
+  const AS_OF = 1_000_000;
+  const historyOf = (lastPlayed: Record<string, number> = {}): PlayHistory => ({ asOf: AS_OF, lastPlayed });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("answers availability from support and cache without fetching", () => {
+    const history = vi.fn(async () => historyOf());
+    const plain = fake({ history, historySupport: () => "plain" });
+    const library = new Library();
+    library.attach(plain, { refresh: false });
+    expect(library.historyAvailability()).toEqual({ state: "plain", reason: HISTORY_REASONS.plain });
+    expect(library.historyAvailability(true)).toEqual({ state: "offline", reason: HISTORY_REASONS.offline });
+
+    const outdated = fake({ history, historySupport: () => "outdated" });
+    const old = new Library();
+    old.attach(outdated, { refresh: false });
+    expect(old.historyAvailability()).toEqual({ state: "outdated", reason: HISTORY_REASONS.outdated });
+    expect(old.historyAvailability(true)).toEqual({ state: "offline", reason: HISTORY_REASONS.offline });
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("stays available offline once a history is cached", async () => {
+    const history = vi.fn(async () => historyOf({ "1": AS_OF - 10 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadHistory();
+    expect(library.historyAvailability(true)).toEqual({ state: "available", reason: "" });
+  });
+
+  it("reuses a history read for ten minutes and advances its clock", async () => {
+    expect(HISTORY_FRESH_MS).toBe(600_000);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
+    const history = vi.fn(async () => historyOf({ "1": AS_OF - 100 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    const first = await library.loadHistory();
+    expect(first).toEqual({ history: historyOf({ "1": AS_OF - 100 }), now: AS_OF });
+
+    vi.setSystemTime(new Date(1_000_000_000 + 9 * 60_000));
+    const second = await library.loadHistory();
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(second.now).toBe(AS_OF + 540);
+  });
+
+  it("refreshes after ten minutes and refuses to pass stale history off as fresh", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
+    const history = vi.fn()
+      .mockResolvedValueOnce(historyOf({ "1": AS_OF - 100 }))
+      .mockRejectedValueOnce(new Error("server down"));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    await library.loadHistory();
+    vi.setSystemTime(new Date(1_000_000_000 + 10 * 60_000));
+    await expect(library.loadHistory()).rejects.toThrow("server down");
+    expect(history).toHaveBeenCalledTimes(2);
+  });
+
+  it("serves an old cache offline but rejects a library with no history offline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
+    const history = vi.fn(async () => historyOf({ "1": AS_OF - 100 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadHistory();
+
+    vi.setSystemTime(new Date(1_000_000_000 + 2 * 60 * 60_000));
+    const offline = await library.loadHistory(true);
+    expect(offline).toEqual({ history: historyOf({ "1": AS_OF - 100 }), now: AS_OF + 7200 });
+    expect(history).toHaveBeenCalledTimes(1);
+
+    const fresh = new Library();
+    fresh.attach(server, { refresh: false });
+    await expect(fresh.loadHistory(true)).rejects.toThrow(HISTORY_REASONS.offline);
+  });
+
+  it("shares one in-flight history read between concurrent callers", async () => {
+    let resolve!: (value: PlayHistory) => void;
+    const history = vi.fn(() => new Promise<PlayHistory>((done) => { resolve = done; }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    const first = library.loadHistory();
+    const second = library.loadHistory();
+    expect(history).toHaveBeenCalledTimes(1);
+    resolve(historyOf({ "1": AS_OF - 50 }));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual(b);
+    expect(a.now).toBe(AS_OF);
+  });
+
+  it("drops a stale history response after the account changed", async () => {
+    let resolveOld!: (value: PlayHistory) => void;
+    const oldHistory = vi.fn(() => new Promise<PlayHistory>((done) => { resolveOld = done; }));
+    const serverA = fake({ history: oldHistory, historySupport: () => "available" });
+    const newHistory = vi.fn(async () => historyOf({ "2": AS_OF - 20 }));
+    const serverB = fake({ history: newHistory, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(serverA, { refresh: false });
+    const pending = library.loadHistory().catch((error: unknown) => error);
+
+    library.attach(serverB, { refresh: false });
+    resolveOld(historyOf({ "1": AS_OF - 10 }));
+    expect(await pending).toEqual(new Error(HISTORY_CHANGED_MESSAGE));
+    expect(library.historyAvailability(true)).toEqual({ state: "offline", reason: HISTORY_REASONS.offline });
+
+    const next = await library.loadHistory();
+    expect(newHistory).toHaveBeenCalledTimes(1);
+    expect(next.history).toEqual(historyOf({ "2": AS_OF - 20 }));
+  });
+
+  it("forgets the cached history on detach and account switch", async () => {
+    const history = vi.fn(async () => historyOf({ "1": 900 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadHistory();
+
+    library.detach();
+    expect(library.historyAvailability(true)).toEqual({ state: "offline", reason: HISTORY_REASONS.offline });
+    library.attach(server, { refresh: false });
+    expect(library.historyAvailability(true)).toEqual({ state: "offline", reason: HISTORY_REASONS.offline });
+    await library.loadHistory();
+    expect(history).toHaveBeenCalledTimes(2);
+
+    library.attach(fake({ history, historySupport: () => "available" }), { refresh: false });
+    expect(library.historyAvailability(true)).toEqual({ state: "offline", reason: HISTORY_REASONS.offline });
+  });
+
+  it("patches the cached history for the song that just scrobbled", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
+    const history = vi.fn(async () => historyOf({ "1": AS_OF - 100 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    const loaded = await library.loadHistory();
+
+    vi.setSystemTime(new Date(1_000_000_000 + 60_000));
+    library.noteScrobble("s-new");
+    const after = await library.loadHistory();
+    expect(after.history.lastPlayed).toEqual({ "1": AS_OF - 100, "s-new": AS_OF + 60 });
+    expect(after.now).toBe(AS_OF + 60);
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(filterUnheard([{ id: "s-new" }], "week", after.now, after.history)).toEqual([]);
+    expect(loaded.history.lastPlayed).toEqual({ "1": AS_OF - 100 });
+  });
+
+  it("does nothing when there is no cached history to patch", async () => {
+    const history = vi.fn(async () => historyOf({ "1": 900 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    expect(() => library.noteScrobble("s-new")).not.toThrow();
+    await library.loadHistory();
+    expect(history).toHaveBeenCalledTimes(1);
   });
 });

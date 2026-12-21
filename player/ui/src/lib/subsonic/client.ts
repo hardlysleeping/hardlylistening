@@ -10,6 +10,12 @@
 
 import { normalizeActivity, type SocialItem } from "../hardly/social";
 import { normalizeMemberProfile, type MemberProfile, type ProfilePeriod } from "../hardly/member";
+import {
+  HISTORY_UPDATE_MESSAGE,
+  normalizeHistory,
+  type HistorySupport,
+  type PlayHistory,
+} from "../hardly/history";
 import { API_VERSION, CLIENT_NAME } from "./auth";
 import {
   capabilitiesFrom,
@@ -52,6 +58,10 @@ export interface MusicServer {
   playlists(): Promise<Playlist[]>;
   activity?(): Promise<SocialItem[] | null>;
   memberProfile?(id: string, period: ProfilePeriod): Promise<MemberProfile>;
+  /** The member's own play history, or `null` when the server has no such read. */
+  history?(): Promise<PlayHistory | null>;
+  /** Synchronous support verdict from the last ping, before any history request. */
+  historySupport?(): HistorySupport;
   song?(id: Id): Promise<Song>;
   nowPlaying?(): Promise<ListeningActivity[]>;
   scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
@@ -248,6 +258,24 @@ export class SubsonicClient implements MusicServer {
       throw new Error("The activity feed returned an invalid response.");
     }
     return normalizeActivity(feed["entry"]);
+  }
+
+  historySupport(): HistorySupport {
+    if (this.#capabilities?.has("hardlyHistory")) return "available";
+    if (this.#info?.type.toLowerCase() === "hardlylistening") return "outdated";
+    return "plain";
+  }
+
+  async history(): Promise<PlayHistory | null> {
+    const capabilities = await this.ensureCapabilities();
+    if (!capabilities.has("hardlyHistory")) {
+      if (this.#info?.type.toLowerCase() === "hardlylistening") {
+        throw new Error(HISTORY_UPDATE_MESSAGE);
+      }
+      return null;
+    }
+    const envelope = await this.#call("getHardlyHistory", {});
+    return normalizeHistory(envelope["hardlyHistory"]);
   }
 
   async memberProfile(id: string, period: ProfilePeriod): Promise<MemberProfile> {

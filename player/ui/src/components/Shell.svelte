@@ -14,7 +14,7 @@
    * download queue on the server — this client plays what the server has and keeps what this
    * device may hold.
    */
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import type { Library } from "../lib/library/store.svelte";
   import type { PlayerStore } from "../lib/player/store.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
@@ -25,6 +25,15 @@
   import { SVG } from "../lib/ui/icons";
   import ActivityFeed from "./ActivityFeed.svelte";
   import type { SocialItem } from "../lib/hardly/social";
+  import type { HistoryAvailability, PlayHistory } from "../lib/hardly/history";
+  import {
+    filterUnheard,
+    RULE_LABELS,
+    ruleEmptyMessage,
+    ruleSuccessMessage,
+    SHUFFLE_RULE_IDS,
+    type ShuffleRule,
+  } from "../lib/hardly/shuffleRules";
   import Cover from "./Cover.svelte";
   import AlbumCard from "./library/AlbumCard.svelte";
   import PlaylistCollection from "./library/PlaylistCollection.svelte";
@@ -395,19 +404,51 @@
      already in hand; Downloads, Liked, search results and Songs are their own pools; the root
      library (and an offline device) falls back to the server's song page or kept copies. */
   let shuffling = $state(false);
-  async function shuffleContext(): Promise<void> {
+  type ShufflePool = { list: Song[]; local: boolean; empty: string; success: string };
+
+  function shuffleCount(list: readonly Song[]): string {
+    return `Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`;
+  }
+
+  async function finishShuffle(pool: ShufflePool, rule: ShuffleRule | undefined): Promise<void> {
+    if (!pool.list.length) {
+      say(pool.empty);
+      return;
+    }
+    if (!rule) {
+      await player.playQueue(shuffled(pool.list), 0);
+      say(pool.success);
+      return;
+    }
+    let loaded: { history: PlayHistory; now: number };
+    try {
+      loaded = await library.loadHistory(pool.local);
+    } catch (error) {
+      say(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    const list = filterUnheard(pool.list, rule, loaded.now, loaded.history);
+    if (!list.length) {
+      say(ruleEmptyMessage(rule));
+      return;
+    }
+    await player.playQueue(shuffled(list), 0);
+    say(ruleSuccessMessage(rule, list.length));
+  }
+
+  async function shuffleContext(rule?: ShuffleRule): Promise<void> {
     if (shuffling) return;
     shuffling = true;
     try {
       const collection = library.playlist ?? library.album;
       if (collection) {
         const list = shown;
-        if (!list.length) {
-          say(`No songs in ${library.playlist ? "this playlist" : "this album"} yet.`);
-          return;
-        }
-        await player.playQueue(shuffled(list), 0);
-        say(`Shuffling ${collection.name}`);
+        await finishShuffle({
+          list,
+          local: offline || !navigator.onLine,
+          empty: `No songs in ${library.playlist ? "this playlist" : "this album"} yet.`,
+          success: `Shuffling ${collection.name}`,
+        }, rule);
         return;
       }
 
@@ -415,24 +456,24 @@
         const local = offline || !navigator.onLine;
         const all = await artistSongs(library.artist);
         const list = local ? all.filter((song) => keep.has(song.id)) : all;
-        if (!list.length) {
-          say(local && all.length ? "No songs from this artist downloaded for offline shuffle yet." : "No songs in this artist yet.");
-          return;
-        }
-        await player.playQueue(shuffled(list), 0);
-        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        await finishShuffle({
+          list,
+          local,
+          empty: local && all.length ? "No songs from this artist downloaded for offline shuffle yet." : "No songs in this artist yet.",
+          success: shuffleCount(list),
+        }, rule);
         return;
       }
 
       if (searching && tab === "songs") {
         const local = offline || !navigator.onLine;
         const list = local ? shown.filter((song) => keep.has(song.id)) : shown.slice();
-        if (!list.length) {
-          say(local && shown.length ? "No downloaded songs match that for offline shuffle." : "No songs match that.");
-          return;
-        }
-        await player.playQueue(shuffled(list), 0);
-        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        await finishShuffle({
+          list,
+          local,
+          empty: local && shown.length ? "No downloaded songs match that for offline shuffle." : "No songs match that.",
+          success: shuffleCount(list),
+        }, rule);
         return;
       }
 
@@ -457,20 +498,26 @@
           try { lists.push(...((await library.offlinePlaylist(playlist.id)).entry ?? [])); } catch { /* unavailable playlist */ }
         }
         const songs = [...new Map(lists.map((song) => [song.id, song])).values()];
-        const available = offline || !navigator.onLine ? songs.filter((song) => keep.has(song.id)) : songs;
-        if (available.length) await player.playQueue(shuffled(available), 0);
-        else say("No playable tracks match this view.");
+        const local = offline || !navigator.onLine;
+        const available = local ? songs.filter((song) => keep.has(song.id)) : songs;
+        await finishShuffle({
+          list: available,
+          local,
+          empty: "No playable tracks match this view.",
+          success: shuffleCount(available),
+        }, rule);
         return;
       }
 
       if (tab === "kept") {
         const list = keptSongs.slice();
-        if (!list.length) {
-          say("No songs downloaded for offline shuffle yet.");
-          return;
-        }
-        await player.playQueue(shuffled(list), 0);
-        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        const local = offline || !navigator.onLine;
+        await finishShuffle({
+          list,
+          local,
+          empty: "No songs downloaded for offline shuffle yet.",
+          success: shuffleCount(list),
+        }, rule);
         return;
       }
 
@@ -479,24 +526,24 @@
         const list = local
           ? shown.filter((song) => keep.has(song.id))
           : shown.slice();
-        if (!list.length) {
-          say(local && library.starred.songs.length ? "No liked songs downloaded for offline shuffle yet." : library.error || "No liked songs to shuffle yet.");
-          return;
-        }
-        await player.playQueue(shuffled(list), 0);
-        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        await finishShuffle({
+          list,
+          local,
+          empty: local && library.starred.songs.length ? "No liked songs downloaded for offline shuffle yet." : library.error || "No liked songs to shuffle yet.",
+          success: shuffleCount(list),
+        }, rule);
         return;
       }
 
       if (tab === "songs" && !(offline || !navigator.onLine)) {
         if (!library.songs.length) await library.loadSongs();
         const list = library.songs.slice();
-        if (!list.length) {
-          say(library.error || "No songs to shuffle yet.");
-          return;
-        }
-        await player.playQueue(shuffled(list), 0);
-        say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+        await finishShuffle({
+          list,
+          local: false,
+          empty: library.error || "No songs to shuffle yet.",
+          success: shuffleCount(list),
+        }, rule);
         return;
       }
 
@@ -512,12 +559,12 @@
         await library.loadSongs();
       }
       const list: Song[] = local ? keptSongs.slice() : library.songs.slice();
-      if (!list.length) {
-        say(local ? "No songs downloaded for offline shuffle yet." : library.error || "No songs to shuffle yet.");
-        return;
-      }
-      await player.playQueue(shuffled(list), 0);
-      say(`Shuffling ${list.length} song${list.length === 1 ? "" : "s"}`);
+      await finishShuffle({
+        list,
+        local,
+        empty: local ? "No songs downloaded for offline shuffle yet." : library.error || "No songs to shuffle yet.",
+        success: shuffleCount(list),
+      }, rule);
     } finally { shuffling = false; }
   }
 
@@ -531,6 +578,78 @@
     }
     return out;
   }
+
+  const LONG_PRESS_MS = 500;
+  const LONG_PRESS_SLOP = 10;
+  const SHUFFLE_HINT = "Long-press or right-click for shuffle rules";
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  let holdStart = { x: 0, y: 0 };
+  let swallowShuffleClick = false;
+
+  function cancelHold(): void {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  }
+
+  function openShuffleRules(button: HTMLElement): void {
+    if (shuffleRulesOpen || shuffling) return;
+    shuffleAvailability = library.historyAvailability(offline || !navigator.onLine);
+    shuffleReturnFocus = button;
+    actionSong = null;
+    playlistPickerSongs = null;
+    shuffleRulesOpen = true;
+  }
+
+  function handleShufflePointerDown(event: PointerEvent): void {
+    if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0)) return;
+    swallowShuffleClick = false;
+    cancelHold();
+    const button = event.currentTarget as HTMLElement;
+    holdStart = { x: event.clientX, y: event.clientY };
+    holdTimer = setTimeout(() => {
+      holdTimer = null;
+      openShuffleRules(button);
+      swallowShuffleClick = true;
+    }, LONG_PRESS_MS);
+  }
+
+  function handleShufflePointerMove(event: PointerEvent): void {
+    if (holdTimer === null) return;
+    if (Math.hypot(event.clientX - holdStart.x, event.clientY - holdStart.y) > LONG_PRESS_SLOP) cancelHold();
+  }
+
+  function handleShuffleClick(): void {
+    if (swallowShuffleClick) {
+      swallowShuffleClick = false;
+      return;
+    }
+    void shuffleContext();
+  }
+
+  function handleShuffleContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    cancelHold();
+    openShuffleRules(event.currentTarget as HTMLElement);
+    swallowShuffleClick = true;
+  }
+
+  function handleShuffleKeydown(event: KeyboardEvent): void {
+    swallowShuffleClick = false;
+    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+      event.preventDefault();
+      openShuffleRules(event.currentTarget as HTMLElement);
+    }
+  }
+  onDestroy(cancelHold);
+
+  let shuffleButton = $state<HTMLButtonElement | null>(null);
+  // Svelte's attribute typing lags the ARIA attribute; set it on the node so the button
+  // announces the long-press hint alongside its shuffle label.
+  $effect(() => {
+    shuffleButton?.setAttribute("aria-description", SHUFFLE_HINT);
+  });
 
   /* The host answers a queue press with a toast (`queueSong()` in `web/index.html`: "Playing
      next" / "Added to queue"), and that is the whole visible result of the press. Without it the
@@ -1087,9 +1206,13 @@
   let actionSong = $state<Song | null>(null);
   let actionSongPosition = $state<number | null>(null);
   let playlistPickerSongs = $state<Song[] | null>(null);
+  let shuffleRulesOpen = $state(false);
   let shellRoot = $state<HTMLElement | null>(null);
   let actionDialog = $state<HTMLElement | null>(null);
   let pickerDialog = $state<HTMLElement | null>(null);
+  let shuffleDialog = $state<HTMLElement | null>(null);
+  let shuffleReturnFocus: HTMLElement | null = null;
+  let shuffleAvailability = $state<HistoryAvailability>({ state: "available", reason: "" });
   let dialogReturnFocus: HTMLElement | null = null;
   let pickerReturnFocus: HTMLElement | null = null;
   const inertBeforeModal = new Map<HTMLElement, boolean>();
@@ -1108,7 +1231,8 @@
     const dialog = event.currentTarget as HTMLElement;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (playlistPickerSongs) playlistPickerSongs = null;
+      if (shuffleRulesOpen) shuffleRulesOpen = false;
+      else if (playlistPickerSongs) playlistPickerSongs = null;
       else actionSong = null;
       return;
     }
@@ -1133,8 +1257,8 @@
   }
 
   $effect(() => {
-    const modalOpen = Boolean(actionSong || playlistPickerSongs);
-    const dialog = playlistPickerSongs ? pickerDialog : actionSong ? actionDialog : null;
+    const modalOpen = Boolean(actionSong || playlistPickerSongs || shuffleRulesOpen);
+    const dialog = shuffleRulesOpen ? shuffleDialog : playlistPickerSongs ? pickerDialog : actionSong ? actionDialog : null;
     if (!shellRoot) return;
     if (!modalOpen) {
       for (const [element, previous] of inertBeforeModal) element.inert = previous;
@@ -1155,7 +1279,8 @@
         (first ?? dialog)?.focus({ preventScroll: true });
       });
     } else {
-      const target = pickerReturnFocus ?? dialogReturnFocus;
+      const target = shuffleReturnFocus ?? pickerReturnFocus ?? dialogReturnFocus;
+      shuffleReturnFocus = null;
       pickerReturnFocus = null;
       dialogReturnFocus = null;
       void tick().then(() => {
@@ -1370,7 +1495,16 @@
       {#if activityOpen}
         <button type="button" class="header-button" aria-label="Refresh activity" disabled={activityLoading} onclick={() => void loadActivity()}>↻</button>
       {:else}
-      <button type="button" class="header-button" id={mobileHeader ? "btn-shuffle-mobile" : "btn-shuffle"} title={shuffleTitle} aria-label={shuffleTitle} disabled={shuffling} onclick={() => void shuffleContext()}>
+      <button type="button" class="header-button" id={mobileHeader ? "btn-shuffle-mobile" : "btn-shuffle"} title={`${shuffleTitle} — ${SHUFFLE_HINT}`} aria-label={shuffleTitle} disabled={shuffling} bind:this={shuffleButton}
+        onpointerdown={handleShufflePointerDown}
+        onpointermove={handleShufflePointerMove}
+        onpointerup={cancelHold}
+        onpointercancel={cancelHold}
+        onpointerleave={cancelHold}
+        onblur={cancelHold}
+        onclick={handleShuffleClick}
+        oncontextmenu={handleShuffleContextMenu}
+        onkeydown={handleShuffleKeydown}>
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l5 10h6m-15 0h4l1.6-3.2M14 7h4m-1.5-2.5L19 7l-2.5 2.5m0 5L19 17l-2.5 2.5"/></svg>
       </button>
       {/if}
@@ -1479,6 +1613,25 @@
           {/each}
         {:else}
           <p class="hint">No playlists are available.</p>
+        {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if shuffleRulesOpen}
+    <div class="song-action-scrim">
+      <button type="button" class="song-action-backdrop" aria-label="Close shuffle rules" onclick={() => (shuffleRulesOpen = false)}></button>
+      <div bind:this={shuffleDialog} class="song-action-sheet shuffle-rules" role="dialog" aria-modal="true" aria-label="Shuffle rules" tabindex="-1" onkeydown={handleDialogKeydown}>
+        <div class="song-action-heading">
+          <div><b>Shuffle</b><span>Applies to this shuffle only</span></div>
+          <button type="button" aria-label="Close shuffle rules" onclick={() => (shuffleRulesOpen = false)}>×</button>
+        </div>
+        <button type="button" disabled={shuffling} onclick={() => { shuffleRulesOpen = false; void shuffleContext(); }}>Shuffle</button>
+        {#each SHUFFLE_RULE_IDS as rule (rule)}
+          <button type="button" disabled={shuffling || shuffleAvailability.state !== "available"} onclick={() => { shuffleRulesOpen = false; void shuffleContext(rule); }}>{RULE_LABELS[rule]}</button>
+        {/each}
+        {#if shuffleAvailability.state !== "available"}
+          <p class="shuffle-reason" role="status">{shuffleAvailability.reason}</p>
         {/if}
       </div>
     </div>
@@ -2326,6 +2479,9 @@
   .song-action-sheet > button span { float: right; color: var(--dim); font-size: 12px; }
   .song-action-sheet > button:active,
   .bulkbar button:active { transform: scale(.98); }
+  #btn-shuffle, #btn-shuffle-mobile { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; }
+  .shuffle-reason { margin: 2px 3px 0; color: var(--dim); font-size: 12px; }
+  .shuffle-rules > button:disabled { opacity: .45; }
 
   :global(.covergrid .covercell .coverart .acover) {
     width: 100%; height: 100%; aspect-ratio: auto; border-radius: inherit;
