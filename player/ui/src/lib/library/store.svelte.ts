@@ -13,6 +13,14 @@
 import type { Album, AlbumListType, Artist, ListeningActivity, MusicServer, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
 import { SubsonicError } from "../subsonic";
 import {
+  HISTORY_REASONS,
+  applyHistoryPlay,
+  historyAvailability as resolveHistoryAvailability,
+  historyNow,
+  type HistoryAvailability,
+  type PlayHistory,
+} from "../hardly/history";
+import {
   applyAlbumPages,
   clearSnapshot,
   emptyDetails,
@@ -35,6 +43,10 @@ const MAX_SYNC_PAGES = 400;
  *  dozens of times for a large catalogue, and the page in hand is already on screen. */
 const SAVE_EVERY = 10;
 const OFFLINE_SAVE_ERROR = "This device could not save the library for offline use. Check free storage and try again.";
+
+/** How long a history read is reused before asking the server again. */
+export const HISTORY_FRESH_MS = 600_000;
+export const HISTORY_CHANGED_MESSAGE = "The account changed before the play history arrived.";
 
 export type LibraryView = "albums" | "artists" | "playlists" | "favorites" | "search";
 
@@ -108,6 +120,9 @@ export class Library {
   #artWaiting: (() => void)[] = [];
   #songsRequest: Promise<boolean> | null = null;
   #playlistsRequest: Promise<void> | null = null;
+  /** The member's own play history, plus when it was read. Session only, never snapshotted. */
+  #history: { data: PlayHistory; fetchedAt: number } | null = null;
+  #historyRequest: { generation: number; promise: Promise<PlayHistory> } | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
   #details = $state.raw<Details>(emptyDetails());
@@ -155,6 +170,58 @@ export class Library {
     await clearSnapshot(this.#invoke, accountId);
   }
 
+  historyAvailability(offline = false): HistoryAvailability {
+    const support = this.#server?.historySupport?.() ?? (this.#server?.history ? "available" : "plain");
+    return resolveHistoryAvailability(this.#history !== null, offline, support);
+  }
+
+  async loadHistory(offline = false): Promise<{ history: PlayHistory; now: number }> {
+    const availability = this.historyAvailability(offline);
+    if (availability.state !== "available") throw new Error(availability.reason);
+    const current = Date.now();
+    if (this.#history && (offline || current - this.#history.fetchedAt < HISTORY_FRESH_MS)) {
+      return {
+        history: this.#history.data,
+        now: historyNow(this.#history.data, this.#history.fetchedAt, current),
+      };
+    }
+    const generation = this.#generation;
+    let request = this.#historyRequest;
+    if (!request || request.generation !== generation) {
+      const server = this.#server;
+      if (!server?.history) throw new Error(HISTORY_REASONS.plain);
+      const promise = server.history().then((data) => {
+        if (data === null) throw new Error(HISTORY_REASONS.plain);
+        return data;
+      });
+      request = { generation, promise };
+      this.#historyRequest = request;
+    }
+    let data: PlayHistory;
+    try {
+      data = await request.promise;
+    } catch (error) {
+      if (this.#historyRequest === request) this.#historyRequest = null;
+      if (generation !== this.#generation) throw new Error(HISTORY_CHANGED_MESSAGE);
+      throw error;
+    }
+    if (generation !== this.#generation) throw new Error(HISTORY_CHANGED_MESSAGE);
+    if (this.#historyRequest === request) this.#historyRequest = null;
+    const fetchedAt = Date.now();
+    this.#history = { data, fetchedAt };
+    return { history: data, now: historyNow(data, fetchedAt, fetchedAt) };
+  }
+
+  /** A local scrobble that the server accepted counts as a play at the effective local time. */
+  noteScrobble(songId: string): void {
+    if (!this.#history) return;
+    const now = historyNow(this.#history.data, this.#history.fetchedAt, Date.now());
+    this.#history = {
+      data: applyHistoryPlay(this.#history.data, songId, now),
+      fetchedAt: this.#history.fetchedAt,
+    };
+  }
+
   #reset(): void {
     this.#generation++;
     this.#coverRequests.clear();
@@ -164,6 +231,8 @@ export class Library {
     this.#cancelSave();
     this.#songsRequest = null;
     this.#playlistsRequest = null;
+    this.#history = null;
+    this.#historyRequest = null;
     this.#details = emptyDetails();
     this.#previewedPlaylists = new WeakSet();
     this.#playlistPreviewQueue = Promise.resolve();

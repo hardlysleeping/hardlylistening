@@ -112,6 +112,7 @@ export class PlayerStore {
   #server: MusicServer | null = null;
   #likeHandler: ((songId: string) => Promise<boolean>) | null = null;
   #milestoneHandler: ((kind: MediaMilestone) => void) | null = null;
+  #scrobbleHandler: ((songId: string) => void) | null = null;
   /** A kept copy's address, when this device holds the song. Asked before the server. */
   #local: ((id: string) => Promise<string | null>) | null = null;
   #coverSource: ((id: string | undefined, size?: number) => Promise<string | null>) | null = null;
@@ -152,7 +153,8 @@ export class PlayerStore {
           // Like the website, report one play for each track that actually starts.
           // A resume, seek or buffering event cannot send another report for the same play.
           this.#reportedPresentation = this.#presentationSeq;
-          void this.#server.scrobble(this.track.id).catch(() => {});
+          const songId = this.track.id;
+          void this.#server.scrobble(songId).then(() => this.#scrobbleHandler?.(songId)).catch(() => {});
         }
       },
       ended: () => void this.advance(),
@@ -681,6 +683,13 @@ export class PlayerStore {
     this.#milestoneHandler = handler;
     return () => {
       if (this.#milestoneHandler === handler) this.#milestoneHandler = null;
+    };
+  }
+
+  useScrobbleHandler(handler: (songId: string) => void): () => void {
+    this.#scrobbleHandler = handler;
+    return () => {
+      if (this.#scrobbleHandler === handler) this.#scrobbleHandler = null;
     };
   }
 
