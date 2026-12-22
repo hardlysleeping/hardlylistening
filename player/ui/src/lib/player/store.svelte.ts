@@ -430,6 +430,15 @@ export class PlayerStore {
     this.#pushQueue();
   }
 
+  /** The songs before the current one, in order; skipped entries count as passed. */
+  get queuePast(): Song[] {
+    if (this.index < 0) return [];
+    return this.#order
+      .slice(0, this.index)
+      .map((at) => this.queue[at])
+      .filter((song): song is Song => song !== undefined);
+  }
+
   /** The songs after the current one, with their position in the up-next list. */
   get upNext(): Song[] {
     if (this.index < 0) return this.queue.slice();
@@ -441,11 +450,17 @@ export class PlayerStore {
 
   /* ---- editing the queue ---------------------------------------------------------------- */
 
-  async playUpNext(position: number): Promise<void> {
-    const orderAt = this.index + 1 + position;
-    if (this.#order[orderAt] === undefined) return;
+  /** Play the absolute order position, forward or backward, without rebuilding the queue. */
+  async playQueueAt(orderIndex: number): Promise<void> {
+    if (!Number.isInteger(orderIndex)) return;
+    if (orderIndex < 0 || orderIndex >= this.#order.length) return;
+    if (this.#order[orderIndex] === undefined) return;
     // One path for both engines: `#start` is where "the order is the player's" is decided.
-    await this.#start(orderAt);
+    await this.#start(orderIndex);
+  }
+
+  async playUpNext(position: number): Promise<void> {
+    await this.playQueueAt(this.index + 1 + position);
   }
 
   /**

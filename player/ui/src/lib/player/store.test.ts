@@ -884,3 +884,90 @@ describe("listening activity", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 });
+
+describe("queue history", () => {
+  it("keeps played and skipped entries before the playhead, in order", async () => {
+    const a = { ...SONG, id: "a" }, b = { ...SONG, id: "b" };
+    const c = { ...SONG, id: "c" }, d = { ...SONG, id: "d" };
+    const { player } = store(okServer());
+
+    await player.playQueue([a, b, c, d], 0);
+    expect(player.queuePast).toEqual([]);
+
+    await player.playUpNext(1); // absolute order position 2 -> c, skipping b
+    expect(player.queuePast.map((song) => song.id)).toEqual(["a", "b"]);
+    expect(player.track?.id).toBe("c");
+    expect(player.upNext.map((song) => song.id)).toEqual(["d"]);
+  });
+
+  it("keeps duplicate songs as separate history and upcoming entries", async () => {
+    const a = { ...SONG, id: "a" }, b = { ...SONG, id: "b" };
+    const { player } = store(okServer());
+    await player.playQueue([a, b, a], 2);
+
+    expect(player.track?.id).toBe("a");
+    expect(player.queuePast.map((song) => song.id)).toEqual(["a", "b"]);
+
+    await player.playQueueAt(0);
+    expect(player.track?.id).toBe("a");
+    expect(player.queuePast).toEqual([]);
+    expect(player.upNext.map((song) => song.id)).toEqual(["b", "a"]);
+    expect(player.queue).toHaveLength(3);
+  });
+
+  it("plays any absolute order position forward and backward", async () => {
+    const a = { ...SONG, id: "a" }, b = { ...SONG, id: "b" };
+    const c = { ...SONG, id: "c" }, d = { ...SONG, id: "d" };
+    const { player } = store(okServer());
+    await player.playQueue([a, b, c, d], 0);
+
+    await player.playQueueAt(3);
+    expect(player.track?.id).toBe("d");
+    expect(player.queuePast.map((song) => song.id)).toEqual(["a", "b", "c"]);
+    expect(player.upNext).toEqual([]);
+
+    await player.playQueueAt(0);
+    expect(player.track?.id).toBe("a");
+    expect(player.queuePast).toEqual([]);
+    expect(player.upNext.map((song) => song.id)).toEqual(["b", "c", "d"]);
+  });
+
+  it("uses shuffled order for history and jumps", async () => {
+    const a = { ...SONG, id: "a" }, b = { ...SONG, id: "b" };
+    const c = { ...SONG, id: "c" }, d = { ...SONG, id: "d" };
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    const { player } = store(okServer());
+    await player.playQueue([a, b, c, d], 0);
+    player.toggleShuffle(); // fixed order: a, c, d, b
+    random.mockRestore();
+
+    await player.playQueueAt(3); // b
+    expect(player.queuePast.map((song) => song.id)).toEqual(["a", "c", "d"]);
+    expect(player.track?.id).toBe("b");
+
+    await player.playQueueAt(1); // c
+    expect(player.queuePast.map((song) => song.id)).toEqual(["a"]);
+    expect(player.upNext.map((song) => song.id)).toEqual(["d", "b"]);
+    expect(player.track?.id).toBe("c");
+  });
+
+  it("ignores an order index outside the queue", async () => {
+    const a = { ...SONG, id: "a" }, b = { ...SONG, id: "b" };
+    const c = { ...SONG, id: "c" }, d = { ...SONG, id: "d" };
+    const { player, engine } = store(okServer());
+    await player.playQueue([a, b, c, d], 0);
+    const before = engine.setSource as ReturnType<typeof vi.fn>;
+    const calls = before.mock.calls.length;
+
+    await player.playQueueAt(-1);
+    await player.playQueueAt(1.5);
+    await player.playQueueAt(4);
+    await player.playQueueAt(Number.NaN);
+
+    expect(player.track?.id).toBe("a");
+    expect(player.index).toBe(0);
+    expect(player.queuePast).toEqual([]);
+    expect(player.upNext.map((song) => song.id)).toEqual(["b", "c", "d"]);
+    expect(before.mock.calls.length).toBe(calls);
+  });
+});
