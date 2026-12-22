@@ -9,6 +9,62 @@
 */
 let activityExpiryTimer = null;
 const openDays = new Set();   // collapsed day cards stay as you left them across polls
+let incognitoOn = false;      // the account-wide toggle, owned by the server
+let incognitoSaving = false;
+
+
+function incognitoIcon(label, title){
+  const name = esc(label || "Incognito play");
+  const tip = title ? ` title="${esc(title)}"` : "";
+  return `<svg class="inc-icon incognito-icon" role="img" aria-label="${name}"${tip} viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 11h18"/><path d="M6 11l1.5-4h9L18 11"/><circle cx="7.5" cy="14.5" r="2.5"/><circle cx="16.5" cy="14.5" r="2.5"/><path d="M10 14.5h4"/></svg>`;
+}
+
+function paintIncognito(on, message){
+  incognitoOn = !!on;
+  const button = document.getElementById("incognito-toggle");
+  if (button){
+    button.setAttribute("aria-pressed", String(incognitoOn));
+    button.setAttribute("aria-checked", String(incognitoOn));
+    button.classList.toggle("on", incognitoOn);
+    button.disabled = incognitoSaving;
+  }
+  const state = document.getElementById("incognito-state");
+  if (state) state.textContent = message || (incognitoOn
+    ? "On — only you see your plays."
+    : "Off — your plays appear in Activity.");
+}
+
+async function loadIncognito(){
+  try {
+    const r = await fetch("/api/listening/incognito", {cache: "no-store"});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+    paintIncognito(!!data.incognito);
+  } catch (e) {
+    paintIncognito(incognitoOn, e.message || "Could not load incognito setting");
+  }
+}
+
+async function toggleIncognito(){
+  if (incognitoSaving) return;
+  const previous = incognitoOn;
+  const next = !previous;
+  incognitoSaving = true;
+  paintIncognito(previous, "Saving…");
+  try {
+    const result = await api("/api/listening/incognito", {incognito: next}, {cache: "no-store"});
+    incognitoSaving = false;
+    paintIncognito(typeof result?.incognito === "boolean" ? result.incognito : next);
+  } catch (e) {
+    incognitoSaving = false;
+    paintIncognito(previous, e.message || "Could not save incognito setting");
+    if (typeof showToast === "function") showToast(e.message || "Could not save incognito setting");
+  } finally {
+    incognitoSaving = false;
+    const button = document.getElementById("incognito-toggle");
+    if (button) button.disabled = false;
+  }
+}
 
 
 function ago(ts){
@@ -92,7 +148,8 @@ function actGroup(label, rows){
 }
 
 function actSongLine(t){
-  return `<li><b>${esc(t.title || "Untitled")}</b>${t.artist_name ? ` <span>— ${esc(t.artist_name)}</span>` : ""}</li>`;
+  const mark = t.incognito ? `${incognitoIcon("Incognito play")} ` : "";
+  return `<li>${mark}<b>${esc(t.title || "Untitled")}</b>${t.artist_name ? ` <span>— ${esc(t.artist_name)}</span>` : ""}</li>`;
 }
 
 function actDayCard(item){
@@ -252,12 +309,14 @@ function popularRow(row, index){
   // Only say how many people when it took more than one: "1 person" on every row of a
   // one-member library is noise.
   const sub = people > 1 ? `${artist} · ${people} people` : artist;
+  const mark = Number(row.incognito_plays) > 0
+    ? ` ${incognitoIcon("Incognito play", "Includes your incognito plays")}` : "";
   return `<button type="button" class="mprow" data-st-track="${Number(row.id)}"
       aria-label="Play ${esc(row.title || "untitled")} by ${esc(artist)}">
     <b class="strank">${index + 1}</b>
     ${art ? `<img class="mpart" src="${esc(art)}" alt="" loading="lazy">`
           : `<span class="mpart" aria-hidden="true"></span>`}
-    <span class="mptext"><b>${esc(row.title || "…")}</b><small>${esc(sub)}</small></span>
+    <span class="mptext"><b>${esc(row.title || "…")}${mark}</b><small>${esc(sub)}</small></span>
     <span class="mpmeta">${plays}×</span></button>`;
 }
 
@@ -287,6 +346,7 @@ async function loadPopular(){
 
 async function loadActivity(){
   const err = $("#acterr");
+  loadIncognito();
   try {
     const r = await fetch("/api/activity?limit=80", {cache: "no-store"});
     const data = await r.json();
@@ -370,10 +430,12 @@ function statsRankRow(rank, title, sub, plays){
 }
 
 function statsSongRow(row, index){
+  const mark = Number(row.incognito_plays) > 0
+    ? ` ${incognitoIcon("Incognito play", "Includes your incognito plays")}` : "";
   return `<div class="strow stsong" role="button" tabindex="0" data-st-track="${Number(row.id)}"
       aria-label="Play ${esc(row.title)} by ${esc(row.artist_name || "unknown artist")}">
     <b class="strank">${index + 1}</b>
-    <span class="stname"><b>${esc(row.title)}</b><small>${esc(row.artist_name || "—")}</small></span>
+    <span class="stname"><b>${esc(row.title)}${mark}</b><small>${esc(row.artist_name || "—")}</small></span>
     <em>${Number(row.plays)}×</em></div>`;
 }
 
@@ -475,11 +537,13 @@ function memberTrackRow(t, meta){
   const art = memberTrackArt(t.id);
   const title = t.title || "…";
   const artist = t.artist || t.artist_name || "—";
+  const mark = Number(t.incognito_plays) > 0
+    ? ` ${incognitoIcon("Incognito play", "Includes your incognito plays")}` : "";
   return `<button type="button" class="mprow" data-st-track="${Number(t.id)}"
       aria-label="Play ${esc(title)} by ${esc(artist)}">
     ${art ? `<img class="mpart" src="${esc(art)}" alt="" loading="lazy">`
           : `<span class="mpart" aria-hidden="true"></span>`}
-    <span class="mptext"><b>${esc(title)}</b><small>${esc(artist)}</small></span>
+    <span class="mptext"><b>${esc(title)}${mark}</b><small>${esc(artist)}</small></span>
     <span class="mpmeta">${esc(meta || "")}</span></button>`;
 }
 

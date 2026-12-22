@@ -165,6 +165,12 @@
         onclick="setFeedTab('popular')">Popular</button>
     </nav>
     <div id="feedpane-activity">
+      <div class="incognito-toggle">
+        <button type="button" id="incognito-toggle" role="switch" aria-checked="false"
+          aria-pressed="false" aria-describedby="incognito-state"
+          onclick="toggleIncognito()">Incognito</button>
+        <small id="incognito-state">Off — your plays appear in Activity.</small>
+      </div>
       <div class="hint" id="acterr" style="margin:-2px 0 10px"></div>
       <div id="activitylist"></div>
     </div>
