@@ -684,7 +684,7 @@ mod ios {
 
     use objc2::rc::Retained;
     use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
-    use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
     use objc2_foundation::{NSArray, NSData, NSString, NSURLBookmarkCreationOptions, NSURL};
     use objc2_ui_kit::{
         UIApplication, UIDocumentPickerDelegate, UIDocumentPickerMode,
@@ -702,20 +702,6 @@ mod ios {
         #[thread_kind = MainThreadOnly]
         #[ivars = PickerIvars]
         struct FolderPickerDelegate;
-
-        impl FolderPickerDelegate {
-            fn finish(&self, outcome: PickerResult) {
-                let sender = self
-                    .ivars()
-                    .sender
-                    .lock()
-                    .ok()
-                    .and_then(|mut sender| sender.take());
-                if let Some(sender) = sender {
-                    let _ = sender.send(outcome);
-                }
-            }
-        }
 
         unsafe impl NSObjectProtocol for FolderPickerDelegate {}
 
@@ -739,6 +725,20 @@ mod ios {
             }
         }
     );
+
+    impl FolderPickerDelegate {
+        fn finish(&self, outcome: PickerResult) {
+            let sender = self
+                .ivars()
+                .sender
+                .lock()
+                .ok()
+                .and_then(|mut sender| sender.take());
+            if let Some(sender) = sender {
+                let _ = sender.send(outcome);
+            }
+        }
+    }
 
     fn pick_folder(url: &NSURL) -> PickerResult {
         let Some(dir) = url.path().map(|path| PathBuf::from(path.to_string())) else {
