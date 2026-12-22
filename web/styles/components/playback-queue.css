@@ -284,6 +284,30 @@ body.fullplayer #playback-panel.open{
   background:#20222a
 }
 
+/* Player unified queue: the current song is an inline read-only row between passed and up-next
+   rows, so it carries no card margin and never lifts; passed rows stay playable but read dimmer
+   until hovered or focused. Scoped to the player's own panel, leaving the website's queue (whose
+   current row sits above the list) untouched. */
+#playback-panel[data-player-queue] #playback-items>.pq-now{
+  flex:0 0 auto;
+  margin:0;
+  cursor:default
+}
+
+#playback-panel[data-player-queue] #playback-items>.pq-now:focus-visible{
+  outline:2px solid #7aa2ff;
+  outline-offset:-2px
+}
+
+#playback-panel[data-player-queue] #playback-items .pq-row.pq-passed .pq-name{
+  color:var(--dim)
+}
+
+#playback-panel[data-player-queue] #playback-items .pq-row.pq-passed:hover .pq-name,
+#playback-panel[data-player-queue] #playback-items .pq-row.pq-passed:focus-within .pq-name{
+  color:var(--text)
+}
+
 .pq-now[hidden]{
   display:none
 }
@@ -617,6 +641,17 @@ body.fullplayer #playback-panel{left:8px;right:8px;bottom:0;width:auto}
   min-height:0;
   overflow-y:auto;
   -webkit-overflow-scrolling:touch
+}
+
+/* The player's list carries its current row inline, so the fullscreen column has three rows
+   (head, scrolling list, status) and the list takes the middle one. The website panel keeps its
+   four-row grid and separate current row above the list. */
+#player-full .pf-queue-slot #playback-panel[data-player-queue] #playback-details{
+  grid-template-rows:auto minmax(0,1fr) auto
+}
+
+#player-full .pf-queue-slot #playback-panel[data-player-queue] #playback-items{
+  grid-row:2
 }
 
 #player-full .pf-queue-slot #playback-details{

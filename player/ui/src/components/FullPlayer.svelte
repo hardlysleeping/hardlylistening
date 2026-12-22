@@ -525,9 +525,8 @@
   function capList(): void {
     const details = document.getElementById("playback-details");
     const items = document.getElementById("playback-items");
-    const now = document.getElementById("playback-now");
     if (!details || !items) return;
-    const used = (now ? snap(now.getBoundingClientRect().height) : 0) + 56;
+    const used = 56;
     items.style.maxHeight = `${Math.max(120, Math.round(snap(details.getBoundingClientRect().height) - used))}px`;
   }
 
