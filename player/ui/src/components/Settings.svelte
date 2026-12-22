@@ -8,6 +8,8 @@
    */
   import type { Appearance, Accent, Density, Theme } from "../lib/app/appearance.svelte";
   import { ACCENTS } from "../lib/app/appearance.svelte";
+  import type { KeepStore } from "../lib/keep/store.svelte";
+  import { storageLocation, storageNote } from "../lib/keep/store.svelte";
 
   interface Props {
     appearance: Appearance;
@@ -18,12 +20,13 @@
     name: string;
     serverLabel: string;
     released: string;
+    keep: KeepStore;
     onclose: () => void;
     onsignout: () => void;
     onrename: (name: string) => void;
   }
 
-  let { appearance, open, inline = false, who, name, serverLabel, released, onclose, onsignout, onrename }: Props = $props();
+  let { appearance, open, inline = false, who, name, serverLabel, released, keep, onclose, onsignout, onrename }: Props = $props();
   let confirming = $state(false);
   /* The field commits on blur and on Enter, not per keystroke: a write to the account record on
      every character would put a dozen entries in the save's history for one name. */
@@ -156,6 +159,22 @@
         <span>Cover corners <b>{appearance.coverRadius}px</b></span>
         <input type="range" min="0" max="22" step="1" value={appearance.coverRadius} aria-label="Cover corner radius" oninput={(event) => round(Number(event.currentTarget.value))} />
       </label>
+
+      {#if keep.storage.canChoose}
+        <h3>Downloads</h3>
+        <div class="downloads-storage">
+          <b>{storageLocation(keep.storage)}</b>
+          <span>{keep.storage.connected ? storageNote(keep.storage) : (keep.storage.reason || "Choose the folder again to reconnect.")}</span>
+        </div>
+        {#if keep.storage.mode === "app" && keep.rows.length}
+          <p class="hint">Existing downloads will be moved into the chosen folder.</p>
+        {/if}
+        <p class="hint">Choose iCloud Drive or On My iPhone in the folder picker.</p>
+        {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
+        <button type="button" class="ghost downloads-choose" disabled={keep.storageBusy} onclick={() => void keep.chooseStorage()}>
+          {keep.storage.mode === "folder" && keep.storage.connected ? "Change folder…" : "Choose folder…"}
+        </button>
+      {/if}
 
       <h3>Account</h3>
       {#if confirming}
@@ -419,6 +438,31 @@
   }
 
   .signout {
+    justify-self: start;
+    min-height: 44px;
+    padding-inline: 16px;
+  }
+
+  .downloads-storage {
+    display: grid;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel2);
+  }
+
+  .downloads-storage b {
+    font-size: 14px;
+  }
+
+  .downloads-storage span {
+    font-size: 12.5px;
+    color: var(--dim);
+    line-height: 1.4;
+  }
+
+  .downloads-choose {
     justify-self: start;
     min-height: 44px;
     padding-inline: 16px;

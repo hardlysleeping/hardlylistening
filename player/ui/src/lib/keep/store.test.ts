@@ -6,8 +6,25 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { KeepStore, type KeptSong } from "./store.svelte";
+import {
+  KeepStore,
+  deleteMessage,
+  type KeptSong,
+  type StorageDescriptor,
+} from "./store.svelte";
 import type { Song } from "../subsonic";
+
+const APP_STORAGE: StorageDescriptor = {
+  mode: "app", label: "Inside the app", connected: true, canChoose: false, reason: "",
+};
+const IPHONE_APP: StorageDescriptor = { ...APP_STORAGE, canChoose: true };
+const IPHONE_FOLDER: StorageDescriptor = {
+  mode: "folder", label: "Music", connected: true, canChoose: true, reason: "",
+};
+const LOST_FOLDER: StorageDescriptor = {
+  mode: "folder", label: "Music", connected: false, canChoose: true,
+  reason: "Choose the folder again to reconnect.",
+};
 
 const KEPT: KeptSong = {
   id: "42",
@@ -290,3 +307,273 @@ it("serializes overlapping collection/song downloads and shares duplicate reques
   expect(maxConcurrent).toBe(1);
   expect(held.map(row=>row.id)).toEqual(["1","2"]);
 });
+
+describe("kept storage", () => {
+  it("reads the storage descriptor when it is attached, without asking for a path", async () => {
+    const { invoke, calls } = harness({ keep_list: [], keep_storage_get: IPHONE_APP });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+    const call = calls.find((entry) => entry.command === "keep_storage_get");
+    expect(call?.args).toBeUndefined();
+    expect(keep.storage).toEqual(IPHONE_APP);
+  });
+
+  it("falls back to app storage with no picker on an older shell", async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "keep_list") return [];
+      throw new Error(`${command} is not a command`);
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(callsOf(invoke)).toContain("keep_storage_get"));
+    expect(keep.storage).toEqual(APP_STORAGE);
+    expect(await keep.chooseStorage()).toBe(false);
+  });
+
+  it("updates the descriptor after choosing a folder, with no arguments", async () => {
+    const { invoke, calls } = harness({
+      keep_list: [], keep_storage_get: IPHONE_APP, keep_storage_choose: IPHONE_FOLDER,
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+
+    expect(await keep.chooseStorage()).toBe(true);
+
+    expect(calls.find((entry) => entry.command === "keep_storage_choose")?.args).toBeUndefined();
+    expect(keep.storage).toEqual(IPHONE_FOLDER);
+  });
+
+  it("keeps the previous descriptor when the picker is cancelled or fails", async () => {
+    let next: unknown = IPHONE_APP;
+    let fail = false;
+    const { invoke } = harness({
+      keep_list: [], keep_storage_get: IPHONE_APP,
+      keep_storage_choose: () => {
+        if (fail) throw new Error("The folder picker is unavailable.");
+        return next;
+      },
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+
+    expect(await keep.chooseStorage()).toBe(false);
+    expect(keep.storage).toEqual(IPHONE_APP);
+
+    fail = true;
+    expect(await keep.chooseStorage()).toBe(false);
+    expect(keep.storage).toEqual(IPHONE_APP);
+    expect(keep.storageError).toContain("picker is unavailable");
+  });
+
+  it("loads a lost folder descriptor without pretending it is connected", async () => {
+    const { invoke } = harness({ keep_list: [], keep_storage_get: LOST_FOLDER });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage).toEqual(LOST_FOLDER));
+    expect(keep.storage.connected).toBe(false);
+    expect(keep.storage.reason).toBe("Choose the folder again to reconnect.");
+  });
+
+  it("does not call the picker on a build that cannot choose", async () => {
+    const { invoke, calls } = harness({ keep_list: [], keep_storage_get: APP_STORAGE });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(callsOf(invoke)).toContain("keep_storage_get"));
+    expect(await keep.chooseStorage()).toBe(false);
+    expect(calls.some((entry) => entry.command === "keep_storage_choose")).toBe(false);
+  });
+});
+
+describe("the first keep in app storage on iPhone", () => {
+  function iphoneHarness(descriptor: StorageDescriptor = IPHONE_APP, choose: unknown = IPHONE_FOLDER) {
+    const held: KeptSong[] = [];
+    const harnessed = harness({
+      keep_list: () => [...held],
+      keep_storage_get: descriptor,
+      keep_storage_choose: choose,
+      keep_add: (args?: unknown) => {
+        const song = (args as { song: KeptSong }).song;
+        const row = { ...song, bytes: 100, keptAt: 1 };
+        held.push(row);
+        return row;
+      },
+    });
+    return { ...harnessed, held };
+  }
+
+  it("asks where to save before keep_add and proceeds once the person keeps inside the app", async () => {
+    const { invoke, calls } = iphoneHarness();
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+    expect(keep.needsFirstKeepChoice).toBe(true);
+
+    const first = keep.keep(song("42"));
+    await vi.waitFor(() => expect(keep.storagePrompt).toBe(true));
+    expect(calls.some((entry) => entry.command === "keep_add")).toBe(false);
+
+    keep.keepInsideAppForNow();
+    expect(await first).toBe(true);
+    expect(calls.filter((entry) => entry.command === "keep_add")).toHaveLength(1);
+    expect(keep.storagePrompt).toBe(false);
+
+    // Later keeps in the same session do not ask again.
+    expect(await keep.keep(song("43"))).toBe(true);
+    expect(keep.storagePrompt).toBe(false);
+    expect(calls.filter((entry) => entry.command === "keep_add")).toHaveLength(2);
+  });
+
+  it("chooses a folder from the question and keeps the song there", async () => {
+    const { invoke, calls } = iphoneHarness();
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+
+    const first = keep.keep(song("42"));
+    await vi.waitFor(() => expect(keep.storagePrompt).toBe(true));
+    expect(await keep.chooseForFirstKeep()).toBe(true);
+    expect(await first).toBe(true);
+
+    expect(keep.storage).toEqual(IPHONE_FOLDER);
+    expect(keep.storagePrompt).toBe(false);
+    expect(calls.filter((entry) => entry.command === "keep_add")).toHaveLength(1);
+  });
+
+  it("holds the keep back when the folder picker is cancelled, and asks again next time", async () => {
+    let choice: unknown = IPHONE_APP;
+    const { invoke, calls } = iphoneHarness(IPHONE_APP, () => choice);
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+
+    const first = keep.keep(song("42"));
+    await vi.waitFor(() => expect(keep.storagePrompt).toBe(true));
+    expect(await keep.chooseForFirstKeep()).toBe(false);
+    expect(keep.storagePrompt).toBe(true); // still open, so the person can decide
+    expect(keep.storage.mode).toBe("app");
+
+    keep.cancelStoragePrompt();
+    expect(await first).toBe(false);
+    expect(keep.storagePrompt).toBe(false);
+    expect(keep.promptCancelled).toBe(true);
+    expect(calls.some((entry) => entry.command === "keep_add")).toBe(false);
+
+    choice = IPHONE_FOLDER;
+    const second = keep.keep(song("42"));
+    await vi.waitFor(() => expect(keep.storagePrompt).toBe(true));
+    expect(await keep.chooseForFirstKeep()).toBe(true);
+    expect(await second).toBe(true);
+    expect(keep.storage).toEqual(IPHONE_FOLDER);
+  });
+
+  it("does not ask when storage is a connected folder or the build is not iPhone", async () => {
+    for (const descriptor of [IPHONE_FOLDER, APP_STORAGE]) {
+      const { invoke, calls } = iphoneHarness(descriptor, descriptor);
+      const keep = new KeepStore();
+      keep.attach(invoke, "acct");
+      await vi.waitFor(() => expect(callsOf(invoke)).toContain("keep_storage_get"));
+      await vi.waitFor(() => expect(keep.storage).toEqual(descriptor));
+      expect(keep.needsFirstKeepChoice).toBe(false);
+      expect(await keep.keep(song("42"))).toBe(true);
+      expect(keep.storagePrompt).toBe(false);
+      expect(calls.some((entry) => entry.command === "keep_storage_choose")).toBe(false);
+    }
+  });
+});
+
+describe("delete confirmation", () => {
+  it("builds the sentence with the count and where the files live", () => {
+    expect(deleteMessage(1, { mode: "app", label: "Inside the app" }))
+      .toBe("Remove 1 downloaded song from this device?");
+    expect(deleteMessage(2, { mode: "app", label: "Inside the app" }))
+      .toBe("Remove 2 downloaded songs from this device?");
+    expect(deleteMessage(1, { mode: "folder", label: "Music" }))
+      .toBe("Delete 1 downloaded song from 「Music」? This removes the file from Files.");
+    expect(deleteMessage(3, { mode: "folder", label: "Music" }))
+      .toBe("Delete 3 downloaded songs from 「Music」? This removes the files from Files.");
+  });
+
+  it("asks before removing one and leaves the row alone when cancelled", async () => {
+    const { invoke, calls } = harness({
+      keep_list: [KEPT], keep_storage_get: IPHONE_FOLDER, keep_remove: null,
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.rows).toHaveLength(1));
+
+    keep.requestDelete("one", ["42"]);
+
+    expect(keep.pendingDelete).toMatchObject({
+      kind: "one", ids: ["42"], mode: "folder", label: "Music", confirmLabel: "Delete",
+    });
+    expect(keep.pendingDelete?.message)
+      .toBe("Delete 1 downloaded song from 「Music」? This removes the file from Files.");
+    expect(calls.some((entry) => entry.command === "keep_remove")).toBe(false);
+
+    keep.cancelDelete();
+    expect(keep.pendingDelete).toBeNull();
+    expect(keep.rows).toHaveLength(1);
+  });
+
+  it("removes only after confirming and reports what was removed", async () => {
+    const { invoke, calls } = harness({
+      keep_list: [KEPT], keep_storage_get: IPHONE_APP, keep_remove: null,
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.rows).toHaveLength(1));
+
+    keep.requestDelete("one", ["42"]);
+    expect(keep.pendingDelete?.message).toBe("Remove 1 downloaded song from this device?");
+    expect(keep.pendingDelete?.confirmLabel).toBe("Remove");
+
+    const removed = await keep.confirmDelete();
+
+    expect(removed.map((row) => row.id)).toEqual(["42"]);
+    expect(calls.find((entry) => entry.command === "keep_remove")?.args).toEqual({ songId: "42" });
+    expect(keep.rows).toHaveLength(0);
+    expect(keep.pendingDelete).toBeNull();
+  });
+
+  it("asks before clearing all, counting every kept song", async () => {
+    const second: KeptSong = { ...KEPT, id: "43", title: "Another" };
+    const { invoke, calls } = harness({
+      keep_list: [KEPT, second], keep_storage_get: IPHONE_FOLDER, keep_clear: null,
+      keep_remove: null,
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.rows).toHaveLength(2));
+
+    keep.requestDelete("all", []);
+    expect(keep.pendingDelete).toMatchObject({ kind: "all", ids: ["42", "43"], mode: "folder" });
+    expect(keep.pendingDelete?.message)
+      .toBe("Delete 2 downloaded songs from 「Music」? This removes the files from Files.");
+    expect(calls.some((entry) => entry.command === "keep_clear")).toBe(false);
+
+    const removed = await keep.confirmDelete();
+    expect(removed.map((row) => row.id)).toEqual(["42", "43"]);
+    expect(calls.some((entry) => entry.command === "keep_clear")).toBe(true);
+    expect(keep.rows).toHaveLength(0);
+  });
+
+  it("ignores ids that are not kept and asks for nothing", async () => {
+    const { invoke } = harness({ keep_list: [KEPT], keep_storage_get: IPHONE_APP });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.rows).toHaveLength(1));
+
+    keep.requestDelete("selected", ["42", "nope"]);
+    expect(keep.pendingDelete?.ids).toEqual(["42"]);
+    keep.cancelDelete();
+    keep.requestDelete("selected", ["nope"]);
+    expect(keep.pendingDelete).toBeNull();
+  });
+});
+
+function callsOf(invoke: ReturnType<typeof vi.fn>): string[] {
+  return invoke.mock.calls.map(([command]) => String(command));
+}

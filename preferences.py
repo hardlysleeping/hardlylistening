@@ -36,7 +36,7 @@ def virtual_tracks(store, uid, target):
         if not raw.isdigit():
             return []
         import stats
-        return stats.year_tracks(store, uid, int(raw))
+        return stats.year_tracks(store, uid, int(raw), include_incognito=True)
     return []
 
 
@@ -188,7 +188,8 @@ def snapshot(store, uid):
     playlists = {str(r[0]) for r in store.conn.execute('SELECT id FROM playlists')}
     playlists.update(VIRTUAL_PLAYLISTS)
     # A yearly top-100 is addressed by `top-100:<year>` and belongs on the same wall.
-    playlists.update(YEAR_PREFIX + str(year) for year in stats.years(store, uid))
+    playlists.update(YEAR_PREFIX + str(year)
+                     for year in stats.years(store, uid, include_incognito=True))
     albums = {social.album_id(dict(r)) for r in store.conn.execute('SELECT artist_name,album FROM tracks')}
     valid = {'track': tracks, 'playlist': playlists, 'album': albums}
     return {'favorites_id': FAVORITES_ID,
@@ -204,7 +205,7 @@ def snapshot(store, uid):
             'public_favorites': public_favorites(store),
             # One card per year that has plays; the songs are computed on read (24 h cache),
             # so the card can never hold a membership that has gone stale.
-            'years': stats.year_cards(store, uid),
+            'years': stats.year_cards(store, uid, include_incognito=True),
             'eq': eq(store, uid),
             'playback': playback(store, uid),
             'theme': theme(store, uid)}

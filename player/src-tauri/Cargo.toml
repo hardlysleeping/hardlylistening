@@ -44,6 +44,36 @@ keyring = { version = "3", default-features = false, features = ["apple-native",
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The folder picker and security-scoped bookmarks exist on iPhone only. Keeping these here
+# leaves the desktop and Android builds exactly as they were.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "alloc",
+    "block2",
+    "NSArray",
+    "NSData",
+    "NSError",
+    "NSFileCoordinator",
+    "NSFileManager",
+    "NSObject",
+    "NSString",
+    "NSURL",
+] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "alloc",
+    "block2",
+    "UIApplication",
+    "UIDocumentPickerViewController",
+    "UIResponder",
+    "UIView",
+    "UIViewController",
+    "UIWindow",
+] }
+
 # The public read's glue is exercised against a real socket in `subsonic.rs`; a runtime is what
 # that test needs, and this is a test-only dependency — nothing here ships.
 [dev-dependencies]

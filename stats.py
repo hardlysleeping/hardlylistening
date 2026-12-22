@@ -5,7 +5,10 @@ over that table joined to `tracks` for the display fields — no counters are st
 a number can never drift from the plays underneath it.
 
 Most of these are per-member. The one that is not is `popular_tracks`, the community
-chart: it takes no member and counts every play by everybody.
+chart: as a public chart it counts only public plays, plus the viewer's own incognito
+plays when a viewer is given. Every listen_events helper accepts `include_incognito`,
+which defaults to False so a caller that forgets a viewer cannot leak a private play;
+only the owner's own view (viewer == member_id) turns it on.
 
 Profile windows are **rolling and relative to now**, which is what the profile offers:
 last 7 days, last 30, last 365, all time. The one calendar window there is the yearly
@@ -88,20 +91,28 @@ def _span(start: float, end: float) -> tuple[str, list]:
     return " AND e.ts<?", [end]
 
 
-def totals(store, member_id: str, start: float, end: float) -> dict:
+def _visibility(include_incognito: bool, alias: str = "e") -> str:
+    """SQL predicate: public plays only unless the member's own view is being built."""
+    return "" if include_incognito else f" AND {alias}.incognito=0"
+
+
+def totals(store, member_id: str, start: float, end: float,
+           include_incognito: bool = False) -> dict:
     """Plays, known listening seconds, and how many distinct things were played."""
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         row = store.conn.execute(
             "SELECT COUNT(*) AS plays, COALESCE(SUM(MAX(t.duration,0)),0) AS seconds,"
             " COUNT(DISTINCT e.track_id) AS tracks, COUNT(DISTINCT t.artist_name) AS artists,"
             " COUNT(CASE WHEN t.duration>0 THEN 1 END) AS timed"
             " FROM listen_events e LEFT JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=?" + clause, [member_id, *params]).fetchone()
+            " WHERE e.member_id=?" + vis + clause, [member_id, *params]).fetchone()
         albums = store.conn.execute(
             "SELECT COUNT(DISTINCT t.artist_name || char(31) || t.album)"
             " FROM listen_events e JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=? AND t.album<>''" + clause, [member_id, *params]).fetchone()[0]
+            " WHERE e.member_id=? AND t.album<>''" + vis + clause,
+            [member_id, *params]).fetchone()[0]
     plays = row["plays"] or 0
     return {
         "plays": plays,
@@ -130,85 +141,124 @@ def own_history(store, member_id: str, now: float | None = None) -> dict:
 
 
 def top_tracks(store, member_id: str, start: float, end: float,
-               limit: int = DEFAULT_LIMIT) -> list[dict]:
+               limit: int = DEFAULT_LIMIT, include_incognito: bool = False) -> list[dict]:
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
             "SELECT e.track_id AS id, COUNT(*) AS plays, MAX(e.ts) AS last,"
+            " SUM(e.incognito) AS incognito_plays,"
             " t.title, t.artist_name, t.album, t.artwork, t.duration"
             " FROM listen_events e JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=?" + clause +
+            " WHERE e.member_id=?" + vis + clause +
             " GROUP BY e.track_id ORDER BY plays DESC, last DESC, e.track_id LIMIT ?",
             [member_id, *params, int(limit)]).fetchall()
-    return [{"id": r["id"], "title": r["title"], "artist_name": r["artist_name"],
-             "album": r["album"] or "", "artwork": r["artwork"] or "",
-             "duration": r["duration"] or 0, "plays": r["plays"], "last": r["last"]}
-            for r in rows]
+    out = []
+    for r in rows:
+        entry = {"id": r["id"], "title": r["title"], "artist_name": r["artist_name"],
+                 "album": r["album"] or "", "artwork": r["artwork"] or "",
+                 "duration": r["duration"] or 0, "plays": r["plays"], "last": r["last"]}
+        if include_incognito and (r["incognito_plays"] or 0) > 0:
+            entry["incognito_plays"] = r["incognito_plays"]
+        out.append(entry)
+    return out
 
 
-def popular_tracks(store, start: float, end: float, limit: int = 50) -> list[dict]:
+def popular_tracks(store, start: float, end: float, limit: int = 50,
+                   viewer: str | None = None) -> list[dict]:
     """The most played tracks across every member in a window — the community chart.
 
-    The one read here with no member filter. `listeners` is how many different people it
-    took to reach that count, which is what makes a chart a chart rather than one
-    person's repeat plays.
+    Public plays from everyone, plus the viewer's own incognito plays when a viewer is
+    given (nobody else's incognito plays ever enter the count, the ranking or `listeners`).
+    `listeners` is how many different people it took to reach that count, which is what
+    makes a chart a chart rather than one person's repeat plays. Rows that include the
+    viewer's own incognito plays carry `incognito_plays`.
     """
     clause, params = _span(start, end)
+    if viewer:
+        vis = " AND (e.incognito=0 OR e.member_id=?)"
+        vis_params: list = [viewer]
+    else:
+        vis = " AND e.incognito=0"
+        vis_params = []
     with store.lock:
         rows = store.conn.execute(
             "SELECT e.track_id AS id, COUNT(*) AS plays,"
             " COUNT(DISTINCT e.member_id) AS listeners, MAX(e.ts) AS last,"
+            " SUM(CASE WHEN e.incognito=1 THEN 1 ELSE 0 END) AS incognito_plays,"
             " t.title, t.artist_name, t.album, t.artwork, t.duration"
             " FROM listen_events e JOIN tracks t ON t.id=e.track_id"
-            " WHERE 1=1" + clause +
+            " WHERE 1=1" + vis + clause +
             " GROUP BY e.track_id ORDER BY plays DESC, last DESC, e.track_id LIMIT ?",
-            [*params, int(limit)]).fetchall()
-    return [{"id": r["id"], "title": r["title"], "artist_name": r["artist_name"],
-             "album": r["album"] or "", "artwork": r["artwork"] or "",
-             "duration": r["duration"] or 0, "plays": r["plays"],
-             "listeners": r["listeners"], "last": r["last"]}
-            for r in rows]
+            [*vis_params, *params, int(limit)]).fetchall()
+    out = []
+    for r in rows:
+        entry = {"id": r["id"], "title": r["title"], "artist_name": r["artist_name"],
+                 "album": r["album"] or "", "artwork": r["artwork"] or "",
+                 "duration": r["duration"] or 0, "plays": r["plays"],
+                 "listeners": r["listeners"], "last": r["last"]}
+        if viewer and (r["incognito_plays"] or 0) > 0:
+            entry["incognito_plays"] = r["incognito_plays"]
+        out.append(entry)
+    return out
 
 
-def top_artists(store, member_id: str, start: float, end: float, limit: int = 20) -> list[dict]:
+def top_artists(store, member_id: str, start: float, end: float, limit: int = 20,
+                include_incognito: bool = False) -> list[dict]:
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
             "SELECT t.artist_name AS artist_name, COUNT(*) AS plays,"
-            " COUNT(DISTINCT e.track_id) AS tracks, MAX(e.ts) AS last"
+            " COUNT(DISTINCT e.track_id) AS tracks, MAX(e.ts) AS last,"
+            " SUM(e.incognito) AS incognito_plays"
             " FROM listen_events e JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=? AND t.artist_name<>''" + clause +
+            " WHERE e.member_id=? AND t.artist_name<>''" + vis + clause +
             " GROUP BY t.artist_name ORDER BY plays DESC, last DESC, artist_name LIMIT ?",
             [member_id, *params, int(limit)]).fetchall()
-    return [{"artist_name": r["artist_name"], "plays": r["plays"], "tracks": r["tracks"],
-             "last": r["last"]} for r in rows]
+    out = []
+    for r in rows:
+        entry = {"artist_name": r["artist_name"], "plays": r["plays"],
+                 "tracks": r["tracks"], "last": r["last"]}
+        if include_incognito and (r["incognito_plays"] or 0) > 0:
+            entry["incognito_plays"] = r["incognito_plays"]
+        out.append(entry)
+    return out
 
 
-def top_albums(store, member_id: str, start: float, end: float, limit: int = 20) -> list[dict]:
+def top_albums(store, member_id: str, start: float, end: float, limit: int = 20,
+               include_incognito: bool = False) -> list[dict]:
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
             "SELECT t.artist_name AS artist_name, t.album AS album, COUNT(*) AS plays,"
             " COUNT(DISTINCT e.track_id) AS tracks, MAX(e.ts) AS last,"
-            " MAX(t.artwork) AS artwork"
+            " MAX(t.artwork) AS artwork, SUM(e.incognito) AS incognito_plays"
             " FROM listen_events e JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=? AND t.album<>''" + clause +
+            " WHERE e.member_id=? AND t.album<>''" + vis + clause +
             " GROUP BY t.artist_name, t.album"
             " ORDER BY plays DESC, last DESC, album LIMIT ?",
             [member_id, *params, int(limit)]).fetchall()
-    return [{"artist_name": r["artist_name"], "album": r["album"], "plays": r["plays"],
-             "tracks": r["tracks"], "last": r["last"], "artwork": r["artwork"] or ""}
-            for r in rows]
+    out = []
+    for r in rows:
+        entry = {"artist_name": r["artist_name"], "album": r["album"], "plays": r["plays"],
+                 "tracks": r["tracks"], "last": r["last"], "artwork": r["artwork"] or ""}
+        if include_incognito and (r["incognito_plays"] or 0) > 0:
+            entry["incognito_plays"] = r["incognito_plays"]
+        out.append(entry)
+    return out
 
 
 def day_histogram(store, member_id: str, start: float, end: float,
-                  days: int = 30) -> list[dict]:
+                  days: int = 30, include_incognito: bool = False) -> list[dict]:
     """Plays per local day, oldest first, with empty days present as zero."""
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
             "SELECT date(e.ts,'unixepoch','localtime') AS day, COUNT(*) AS plays"
-            " FROM listen_events e WHERE e.member_id=?" + clause +
+            " FROM listen_events e WHERE e.member_id=?" + vis + clause +
             " GROUP BY day", [member_id, *params]).fetchall()
     counts = {r["day"]: r["plays"] for r in rows}
     # Walk back from the end of the window so a quiet day is a zero, not a gap.
@@ -223,22 +273,24 @@ def day_histogram(store, member_id: str, start: float, end: float,
     return out
 
 
-def _days(store, member_id: str) -> list[str]:
+def _days(store, member_id: str, include_incognito: bool = False) -> list[str]:
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
-            "SELECT DISTINCT date(ts,'unixepoch','localtime') AS day FROM listen_events"
-            " WHERE member_id=? ORDER BY day", (member_id,)).fetchall()
+            "SELECT DISTINCT date(e.ts,'unixepoch','localtime') AS day FROM listen_events e"
+            " WHERE e.member_id=?" + vis + " ORDER BY day", (member_id,)).fetchall()
     return [r["day"] for r in rows]
 
 
-def streak(store, member_id: str, now: float | None = None) -> dict:
+def streak(store, member_id: str, now: float | None = None,
+           include_incognito: bool = False) -> dict:
     """Current run of consecutive days with a play, and the longest such run ever.
 
     The current streak survives a day that has not been listened to yet, so opening the
     page in the morning does not show the streak reset.
     """
     now = time.time() if now is None else float(now)
-    days = _days(store, member_id)
+    days = _days(store, member_id, include_incognito)
     if not days:
         return {"current": 0, "longest": 0, "last_day": ""}
     import datetime
@@ -261,25 +313,29 @@ def streak(store, member_id: str, now: float | None = None) -> dict:
     return {"current": current_run, "longest": longest, "last_day": days[-1]}
 
 
-def new_artists(store, member_id: str, start: float, end: float) -> list[dict]:
-    """Artists whose *first ever* play by this member falls inside the window."""
+def new_artists(store, member_id: str, start: float, end: float,
+                include_incognito: bool = False) -> list[dict]:
+    """Artists whose *first ever* visible play by this member falls inside the window."""
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
             "SELECT t.artist_name AS artist_name, MIN(e.ts) AS first"
             " FROM listen_events e JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=? AND t.artist_name<>''"
+            " WHERE e.member_id=? AND t.artist_name<>''" + vis +
             " GROUP BY t.artist_name HAVING first>=? AND first<?"
             " ORDER BY first, artist_name", (member_id, start, end)).fetchall()
     return [{"artist_name": r["artist_name"], "first": r["first"]} for r in rows]
 
 
-def first_play(store, member_id: str, start: float, end: float) -> dict | None:
+def first_play(store, member_id: str, start: float, end: float,
+               include_incognito: bool = False) -> dict | None:
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         row = store.conn.execute(
             "SELECT e.ts, t.title, t.artist_name, t.id FROM listen_events e"
             " JOIN tracks t ON t.id=e.track_id"
-            " WHERE e.member_id=?" + clause + " ORDER BY e.ts LIMIT 1",
+            " WHERE e.member_id=?" + vis + clause + " ORDER BY e.ts LIMIT 1",
             [member_id, *params]).fetchone()
     if not row:
         return None
@@ -287,28 +343,31 @@ def first_play(store, member_id: str, start: float, end: float) -> dict | None:
             "artist_name": row["artist_name"]}
 
 
-def busiest_day(store, member_id: str, start: float, end: float) -> dict | None:
+def busiest_day(store, member_id: str, start: float, end: float,
+                include_incognito: bool = False) -> dict | None:
     clause, params = _span(start, end)
+    vis = _visibility(include_incognito)
     with store.lock:
         row = store.conn.execute(
             "SELECT date(e.ts,'unixepoch','localtime') AS day, COUNT(*) AS plays"
-            " FROM listen_events e WHERE e.member_id=?" + clause +
+            " FROM listen_events e WHERE e.member_id=?" + vis + clause +
             " GROUP BY day ORDER BY plays DESC, day LIMIT 1", [member_id, *params]).fetchone()
     return {"day": row["day"], "plays": row["plays"]} if row else None
 
 
-def years(store, member_id: str) -> list[int]:
-    """Every calendar year this member has a play in, newest first."""
+def years(store, member_id: str, include_incognito: bool = False) -> list[int]:
+    """Every calendar year this member has a visible play in, newest first."""
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
-            "SELECT DISTINCT strftime('%Y', ts, 'unixepoch', 'localtime') AS year"
-            " FROM listen_events WHERE member_id=? ORDER BY year DESC",
+            "SELECT DISTINCT strftime('%Y', e.ts, 'unixepoch', 'localtime') AS year"
+            " FROM listen_events e WHERE e.member_id=?" + vis + " ORDER BY year DESC",
             (member_id,)).fetchall()
     return [int(r["year"]) for r in rows if r["year"]]
 
 
 def year_tracks(store, member_id: str, year: int, limit: int = DEFAULT_LIMIT,
-                now: float | None = None) -> list[int]:
+                now: float | None = None, include_incognito: bool = False) -> list[int]:
     """The top tracks of one calendar year, cached for a day.
 
     This is the yearly top-100 playlist: recomputed at most once every 24 hours so a
@@ -316,13 +375,14 @@ def year_tracks(store, member_id: str, year: int, limit: int = DEFAULT_LIMIT,
     as membership, so it cannot go stale across a year boundary either.
     """
     now = time.time() if now is None else float(now)
-    key = (member_id, int(year))
+    key = (member_id, int(year), bool(include_incognito))
     with _year_lock:
         entry = _year_cache.get(key)
         if entry and now - entry[0] < YEAR_CACHE_TTL:
             return list(entry[1])
     start, end = year_window(year)
-    ids = [row["id"] for row in top_tracks(store, member_id, start, end, limit)]
+    ids = [row["id"] for row in top_tracks(store, member_id, start, end, limit,
+                                            include_incognito=include_incognito)]
     with _year_lock:
         _year_cache[key] = (now, list(ids))
     return ids
@@ -334,7 +394,8 @@ def clear_year_cache() -> None:
         _year_cache.clear()
 
 
-def year_cards(store, member_id: str, now: float | None = None) -> list[dict]:
+def year_cards(store, member_id: str, now: float | None = None,
+               include_incognito: bool = False) -> list[dict]:
     """One card per calendar year with plays: the count and up to four covers.
 
     The cover art comes from the year's own top tracks (the same cached list the
@@ -342,16 +403,18 @@ def year_cards(store, member_id: str, now: float | None = None) -> list[dict]:
     hold.
     """
     now = time.time() if now is None else float(now)
+    vis = _visibility(include_incognito)
     with store.lock:
         rows = store.conn.execute(
-            "SELECT strftime('%Y', ts, 'unixepoch', 'localtime') AS year,"
-            " COUNT(*) AS plays, COUNT(DISTINCT track_id) AS tracks"
-            " FROM listen_events WHERE member_id=? GROUP BY year ORDER BY year DESC",
-            (member_id,)).fetchall()
+            "SELECT strftime('%Y', e.ts, 'unixepoch', 'localtime') AS year,"
+            " COUNT(*) AS plays, COUNT(DISTINCT e.track_id) AS tracks"
+            " FROM listen_events e WHERE e.member_id=?" + vis +
+            " GROUP BY year ORDER BY year DESC", (member_id,)).fetchall()
     cards = []
     for row in rows:
         year = int(row["year"])
-        ids = year_tracks(store, member_id, year, now=now)
+        ids = year_tracks(store, member_id, year, now=now,
+                          include_incognito=include_incognito)
         art = []
         if ids:
             with store.lock:
@@ -365,8 +428,13 @@ def year_cards(store, member_id: str, now: float | None = None) -> list[dict]:
 
 
 def summary(store, member_id: str, period: str = "week", *,
-            now: float | None = None, year: int | None = None) -> dict:
-    """Everything the profile's Listening section needs, in one read."""
+            now: float | None = None, year: int | None = None,
+            viewer: str | None = None) -> dict:
+    """Everything the profile's Listening section needs, in one read.
+
+    `viewer` is the signed-in member id (or None for anonymous). Only the member's
+    own view includes incognito plays, and only that view gets `incognito_plays`.
+    """
     now = time.time() if now is None else float(now)
     if year is not None:
         start, end = year_window(year)
@@ -374,23 +442,25 @@ def summary(store, member_id: str, period: str = "week", *,
     else:
         start, end = window(period, now)
         label = period
-    totals_row = totals(store, member_id, start, end)
-    artists = top_artists(store, member_id, start, end)
+    own = viewer is not None and viewer == member_id
+    totals_row = totals(store, member_id, start, end, include_incognito=own)
+    artists = top_artists(store, member_id, start, end, include_incognito=own)
     return {
         "period": label,
         "start": start,
         "end": end,
         "totals": totals_row,
-        "top_tracks": top_tracks(store, member_id, start, end),
+        "top_tracks": top_tracks(store, member_id, start, end, include_incognito=own),
         "top_artists": artists,
-        "top_albums": top_albums(store, member_id, start, end),
+        "top_albums": top_albums(store, member_id, start, end, include_incognito=own),
         "favourite_artist": artists[0] if artists else None,
         "day_histogram": day_histogram(store, member_id, start, end,
-                                       days=30 if period != "all" else 90),
-        "streak": streak(store, member_id, now),
-        "new_artists": new_artists(store, member_id, start, end),
-        "first_play": first_play(store, member_id, start, end),
-        "busiest_day": busiest_day(store, member_id, start, end),
-        "years": years(store, member_id),
+                                       days=30 if period != "all" else 90,
+                                       include_incognito=own),
+        "streak": streak(store, member_id, now, include_incognito=own),
+        "new_artists": new_artists(store, member_id, start, end, include_incognito=own),
+        "first_play": first_play(store, member_id, start, end, include_incognito=own),
+        "busiest_day": busiest_day(store, member_id, start, end, include_incognito=own),
+        "years": years(store, member_id, include_incognito=own),
         "empty": totals_row["plays"] == 0,
     }

@@ -72,7 +72,8 @@ EXTENSIONS = [{'name': 'formPost', 'versions': [1]},
               {'name': 'songLyrics', 'versions': [1]},
               {'name': 'transcoding', 'versions': [1]},
               {'name': 'hardlyActivity', 'versions': [1]},
-              {'name': 'hardlyHistory', 'versions': [1]}]
+              {'name': 'hardlyHistory', 'versions': [1]},
+              {'name': 'hardlyIncognito', 'versions': [1]}]
 
 NOT_IMPLEMENTED = {
     'hls',
@@ -792,6 +793,8 @@ def handle(endpoint, params, multi, ctx):
         # must not put a second dated row in the stats history.
         dated = str(params.get('submission', 'true')).lower() not in ('false', '0')
         import activity
+        import incognito
+        private = int(incognito.get(store, uid))
         for value in ids_of('id'):
             try:
                 track_id = int(value)
@@ -800,8 +803,10 @@ def handle(endpoint, params, multi, ctx):
             if not any(song['id'] == str(track_id) for song in songs):
                 continue
             service.record_play(store, uid, track_id, when=now)
-            if dated and activity.log_play(store, uid, track_id, 'subsonic', now):
-                activity.record(store, activity.KIND_LISTEN, member_id=uid, track_id=track_id)
+            if dated and activity.log_play(store, uid, track_id, 'subsonic', now,
+                                           incognito=private):
+                activity.record(store, activity.KIND_LISTEN, member_id=uid,
+                                track_id=track_id, incognito=private)
         return {}
     if endpoint == 'getTopSongs':
         artist = params.get('artist', '').casefold()
@@ -823,7 +828,7 @@ def handle(endpoint, params, multi, ctx):
         return {}
     if endpoint in ('getPlayQueue', 'getPlayQueueByIndex'):
         import nowplaying
-        state = nowplaying.get(store, uid) or {}
+        state = nowplaying.get(store, uid, viewer=uid) or {}
         entry = [s for track_id in state.get('queue') or [] for s in songs if s['id'] == str(track_id)]
         current = next((s for s in songs if s['id'] == str(state.get('id') or '')), None)
         return {'playQueue': {'current': current['id'] if current else '',
@@ -848,7 +853,8 @@ def handle(endpoint, params, multi, ctx):
             item.update({'username': ctx.get('username') or uid,
                          'minutesAgo': max(0, int((time.time() - updated) // 60)) if updated else 0,
                          'playerId': ctx.get('username') or uid,
-                         'playerName': ctx.get('device_label') or 'HardlyListening'})
+                         'playerName': ctx.get('device_label') or 'HardlyListening',
+                         'incognito': bool(state.get('incognito'))})
             entry.append(item)
         return {'nowPlaying': {'entry': entry}}
 

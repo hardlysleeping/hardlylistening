@@ -21,6 +21,13 @@ import {
   type PlayHistory,
 } from "../hardly/history";
 import {
+  INCOGNITO_REASONS,
+  INCOGNITO_UPDATE_MESSAGE,
+  incognitoIconState,
+  type IncognitoState,
+  type IncognitoSupport,
+} from "../hardly/incognito";
+import {
   applyAlbumPages,
   clearSnapshot,
   emptyDetails,
@@ -109,9 +116,13 @@ export class Library {
    *  something else. Null when nothing is pending. */
   failedDetail = $state<{ kind: "album" | "artist" | "playlist"; id: string } | null>(null);
 
+  /** The account-wide incognito switch, read on Activity open and never cached across accounts. */
+  incognito = $state<IncognitoState>(incognitoIconState());
+
   #server: MusicServer | null = null;
   #generation = 0;
   #detailRequest = 0;
+  #incognitoRequest = 0;
   #coverRequests = new Map<string, Promise<string | null>>();
   /** Large renders (the fullscreen disc) live apart from the wall's 300 px map. */
   #largeCovers = new Map<string, string>();
@@ -224,6 +235,15 @@ export class Library {
 
   #reset(): void {
     this.#generation++;
+    const incognitoSupport = this.incognitoSupport();
+    this.#incognitoRequest++;
+    this.incognito = {
+      available: incognitoSupport === "available",
+      support: incognitoSupport,
+      enabled: false,
+      busy: false,
+      error: "",
+    };
     this.#coverRequests.clear();
     this.#largeCovers.clear();
     this.#largeRequests.clear();
@@ -1058,6 +1078,91 @@ export class Library {
 
   async activity() {
     return this.#server?.activity ? this.#server.activity() : null;
+  }
+
+  incognitoSupport(): IncognitoSupport {
+    const server = this.#server;
+    if (!server) return "plain";
+    return server.incognitoSupport?.() ?? (server.incognito ? "available" : "plain");
+  }
+
+  /** Read the account setting from the server; a stale answer after an account switch is dropped. */
+  async loadIncognito(): Promise<boolean> {
+    const server = this.#server;
+    if (!server?.incognito) {
+      const support = this.incognitoSupport();
+      this.incognito = { available: false, support, enabled: false, busy: false, error: "" };
+      return false;
+    }
+    const generation = this.#generation;
+    const request = ++this.#incognitoRequest;
+    const previous = this.incognito.enabled;
+    try {
+      const value = await server.incognito();
+      if (generation !== this.#generation || request !== this.#incognitoRequest) return false;
+      if (value === null) {
+        this.incognito = { available: false, support: "plain", enabled: false, busy: false, error: "" };
+        return false;
+      }
+      const support = this.incognitoSupport();
+      const available = support === "available";
+      this.incognito = {
+        available,
+        support,
+        enabled: available ? value : false,
+        busy: false,
+        error: "",
+      };
+      return available ? value : false;
+    } catch (error) {
+      if (generation !== this.#generation || request !== this.#incognitoRequest) return false;
+      const support = this.incognitoSupport();
+      const message = error instanceof Error ? error.message : INCOGNITO_REASONS.invalid;
+      if (support === "outdated" || message === INCOGNITO_UPDATE_MESSAGE) {
+        this.incognito = { available: false, support: "outdated", enabled: false, busy: false, error: "" };
+      } else if (support === "plain") {
+        this.incognito = { available: false, support: "plain", enabled: false, busy: false, error: "" };
+      } else {
+        this.incognito = {
+          available: this.incognito.available,
+          support,
+          enabled: previous,
+          busy: false,
+          error: message,
+        };
+      }
+      return false;
+    }
+  }
+
+  /** Write the setting; the server's answer is authoritative and a failure keeps the old state. */
+  async setIncognito(on: boolean): Promise<boolean> {
+    if (this.incognito.busy) return this.incognito.enabled;
+    const server = this.#server;
+    if (!server?.setIncognito || !this.incognito.available) return this.incognito.enabled;
+    const generation = this.#generation;
+    const request = this.#incognitoRequest;
+    const previous = this.incognito.enabled;
+    this.incognito = { ...this.incognito, busy: true, error: "" };
+    try {
+      const value = await server.setIncognito(on);
+      if (generation !== this.#generation || request !== this.#incognitoRequest) return previous;
+      if (value === null) {
+        this.incognito = { ...this.incognito, available: false, support: "plain", enabled: false, busy: false, error: "" };
+        return false;
+      }
+      this.incognito = { ...this.incognito, available: true, support: "available", enabled: value, busy: false, error: "" };
+      return value;
+    } catch (error) {
+      if (generation !== this.#generation || request !== this.#incognitoRequest) return previous;
+      this.incognito = {
+        ...this.incognito,
+        enabled: previous,
+        busy: false,
+        error: error instanceof Error ? error.message : INCOGNITO_REASONS.save,
+      };
+      return previous;
+    }
   }
 
   async memberProfile(id: string, period: import("../hardly/member").ProfilePeriod) {

@@ -16,6 +16,7 @@
 
 mod accounts;
 mod cache;
+mod folders;
 pub mod keep;
 mod native_audio;
 pub mod native_queue;
@@ -36,7 +37,9 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             let data = app.path().app_data_dir().ok();
-            app.manage(accounts::Vault::open(data));
+            app.manage(accounts::Vault::open(data.clone()));
+            let restored = data.as_deref().and_then(folders::restore_folder);
+            app.manage(keep::SharedStorage::open(data, restored));
             Ok(())
         })
         // The addresses this session has bound, by account id. Empty until a person signs in.
@@ -60,6 +63,8 @@ pub fn run() {
             keep::keep_remove,
             keep::keep_clear,
             keep::keep_source,
+            keep::keep_storage_get,
+            keep::keep_storage_choose,
             accounts::accounts_mode,
             accounts::accounts_put,
             accounts::accounts_secret,

@@ -300,14 +300,36 @@ class PlayerBuild(unittest.TestCase):
             r'#\[tauri::command[^\]]*\]\s*pub (?:async )?fn (keep_[a-z_]+)\(([^)]*)\)',
             source, re.S))
         self.assertEqual(sorted(signatures), ['keep_add', 'keep_clear', 'keep_list',
-                                              'keep_remove', 'keep_source'])
+                                              'keep_remove', 'keep_source',
+                                              'keep_storage_choose', 'keep_storage_get'])
         for name, arguments in signatures.items():
-            for banned in ('url:', 'origin:', 'address:', 'host:'):
+            for banned in ('url:', 'origin:', 'address:', 'host:',
+                           'path:', 'dir:', 'folder:', 'bookmark:', 'label:', 'file:'):
                 self.assertNotIn(banned, arguments,
                                  f'{name} takes {banned}, so a page could point it anywhere')
         self.assertIn('song_id: String', signatures['keep_source'])
         self.assertIn('keep::keep_add', read(RUST / 'lib.rs'),
                       'the command is reachable, not merely written')
+        for name in ('keep_storage_get', 'keep_storage_choose'):
+            arguments = re.findall(r'(\w+)\s*:', signatures[name])
+            self.assertTrue(set(arguments) <= {'app', '_app', 'storage'},
+                            f'{name} accepts only Tauri handles, not a path: {arguments}')
+            self.assertIn(f'keep::{name}', read(RUST / 'lib.rs'),
+                          f'{name} is registered with the window')
+        # The page learns where kept songs live as words, never as a filesystem location.
+        descriptor = re.search(
+            r'pub struct StorageDescriptor\s*\{([^}]*)\}', source, re.S)
+        self.assertIsNotNone(descriptor, 'StorageDescriptor is the shape the page receives')
+        fields = re.findall(r'pub (\w+):', descriptor.group(1))
+        self.assertEqual(fields,
+                         ['mode', 'label', 'connected', 'can_choose', 'reason'])
+        self.assertIn('rename_all = "camelCase"',
+                      source[max(0, descriptor.start() - 160):descriptor.start()])
+        self.assertIn('MANIFEST_FILE: &str = ".hardlylistening-kept.json"', source)
+        folders = read(RUST / 'folders.rs')
+        self.assertIn('BOOKMARK_FILE: &str = "kept-folder.bookmark"', folders)
+        self.assertIn('path: data.join(BOOKMARK_FILE)', folders,
+                      'the bookmark lives in the app data folder, not the music folder')
 
     def test_the_audit_reports_planted_problems(self):
         # The negative control. If this ever passes silently, the assertions above prove nothing.

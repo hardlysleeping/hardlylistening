@@ -61,9 +61,12 @@ def record(store, kind: str, member_id: str = "", track_id: int = 0, playlist_id
                             playlist_id=playlist_id, detail=detail, commit=commit)
 
 
-def feed(store, limit: int = 80, now: float | None = None) -> list[dict]:
+def feed(store, limit: int = 80, now: float | None = None,
+         viewer: str | None = None) -> list[dict]:
     """Active boosts first, then one collapsed card per member per day."""
-    return _activity.feed(store, limit, now)
+    if viewer is None:
+        return _activity.feed(store, limit, now)
+    return _activity.feed(store, limit, now, viewer)
 
 
 def listen(store, member: dict | None, track_id: int) -> None:
@@ -135,11 +138,15 @@ def comment(store, kind, target, member, *, body=None, comment_id=None, delete=F
 
 # -- profiles -------------------------------------------------------------------------------------
 
-def profile(store, member_id: str, limit: int = 40) -> dict | None:
+def profile(store, member_id: str, limit: int = 40, viewer: str | None = None) -> dict | None:
     """One member's public page: history, adds, playlists, votes and saves."""
-    return _profiles.profile(store, member_id, limit)
+    if viewer is None:
+        return _profiles.profile(store, member_id, limit)
+    return _profiles.profile(store, member_id, limit, viewer)
 
 
-def recent(store, limit: int = 20) -> list[dict]:
+def recent(store, limit: int = 20, viewer: str | None = None) -> list[dict]:
     """The newest public events across all members."""
-    return _profiles.recent(store, limit)
+    if viewer is None:
+        return _profiles.recent(store, limit)
+    return _profiles.recent(store, limit, viewer)

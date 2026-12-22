@@ -204,8 +204,8 @@ class Gate:
                 return False
             if path == '/api/stats' or path.startswith('/api/stats/'):
                 # Listening numbers for one member, read-only. Own by default; the
-                # `/<member_id>` form is another member's, and the app has no private
-                # profiles, so nothing is hidden.
+                # `/<member_id>` form is another member's, where incognito plays stay
+                # hidden unless the viewer is that member.
                 import stats
                 store, _ = boot()
                 self.member = security().authenticate(self, store)
@@ -227,7 +227,8 @@ class Gate:
                 try:
                     summary = stats.summary(
                         store, target or self.member['id'], period,
-                        year=int(year) if year.isdigit() else None)
+                        year=int(year) if year.isdigit() else None,
+                        viewer=self.member['id'])
                 except ValueError as error:
                     raise Denied(400, str(error))
                 self.json(summary)

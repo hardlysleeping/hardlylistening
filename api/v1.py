@@ -192,7 +192,7 @@ def library_bookmarks(handler, store, security, query):
 def playback_state(handler, store, security, query):
     import nowplaying
     member = _member(handler, store, security)
-    envelope(handler, 'playback.state', nowplaying.get(store, member['id']))
+    envelope(handler, 'playback.state', nowplaying.get(store, member['id'], viewer=member['id']))
 
 
 def playback_save(handler, store, security, query):
@@ -205,7 +205,7 @@ def playback_save(handler, store, security, query):
 def playback_queue(handler, store, security, query):
     import nowplaying
     member = _member(handler, store, security)
-    state = nowplaying.get(store, member['id'])
+    state = nowplaying.get(store, member['id'], viewer=member['id'])
     queue = None if not state else {
         'track_ids': state.get('queue') or [],
         'current': state.get('id'),
@@ -219,7 +219,7 @@ def playback_queue(handler, store, security, query):
 def playback_now(handler, store, security, query):
     import nowplaying
     member = _member(handler, store, security)
-    state = nowplaying.get(store, member['id'])
+    state = nowplaying.get(store, member['id'], viewer=member['id'])
     now = None if not state else {
         'track_id': state.get('id'),
         'position': state.get('time') or 0,

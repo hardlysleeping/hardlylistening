@@ -16,6 +16,11 @@ import {
   type HistorySupport,
   type PlayHistory,
 } from "../hardly/history";
+import {
+  INCOGNITO_INVALID_MESSAGE,
+  INCOGNITO_UPDATE_MESSAGE,
+  type IncognitoSupport,
+} from "../hardly/incognito";
 import { API_VERSION, CLIENT_NAME } from "./auth";
 import {
   capabilitiesFrom,
@@ -62,6 +67,10 @@ export interface MusicServer {
   history?(): Promise<PlayHistory | null>;
   /** Synchronous support verdict from the last ping, before any history request. */
   historySupport?(): HistorySupport;
+  /** The account-wide incognito setting, or `null` on a plain Subsonic server. */
+  incognito?(): Promise<boolean | null>;
+  setIncognito?(on: boolean): Promise<boolean | null>;
+  incognitoSupport?(): IncognitoSupport;
   song?(id: Id): Promise<Song>;
   nowPlaying?(): Promise<ListeningActivity[]>;
   scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
@@ -276,6 +285,36 @@ export class SubsonicClient implements MusicServer {
     }
     const envelope = await this.#call("getHardlyHistory", {});
     return normalizeHistory(envelope["hardlyHistory"]);
+  }
+
+  incognitoSupport(): IncognitoSupport {
+    if (this.#capabilities?.has("hardlyIncognito")) return "available";
+    if (this.#info?.type.toLowerCase() === "hardlylistening") return "outdated";
+    return "plain";
+  }
+
+  async incognito(): Promise<boolean | null> {
+    const capabilities = await this.ensureCapabilities();
+    if (!capabilities.has("hardlyIncognito")) {
+      if (this.#info?.type.toLowerCase() === "hardlylistening") {
+        throw new Error(INCOGNITO_UPDATE_MESSAGE);
+      }
+      return null;
+    }
+    const envelope = await this.#call("getHardlyIncognito", {});
+    return incognitoFrom(envelope);
+  }
+
+  async setIncognito(on: boolean): Promise<boolean | null> {
+    const capabilities = await this.ensureCapabilities();
+    if (!capabilities.has("hardlyIncognito")) {
+      if (this.#info?.type.toLowerCase() === "hardlylistening") {
+        throw new Error(INCOGNITO_UPDATE_MESSAGE);
+      }
+      return null;
+    }
+    const envelope = await this.#call("setHardlyIncognito", { incognito: on ? "true" : "false" });
+    return incognitoFrom(envelope);
   }
 
   async memberProfile(id: string, period: ProfilePeriod): Promise<MemberProfile> {
@@ -494,3 +533,11 @@ export class SubsonicClient implements MusicServer {
 
 /** Alias the app uses when it does not care which implementation it has. */
 export type { Song };
+
+function incognitoFrom(envelope: Bag): boolean {
+  const feed = envelope["hardlyIncognito"];
+  if (!isBag(feed) || typeof feed["incognito"] !== "boolean") {
+    throw new Error(INCOGNITO_INVALID_MESSAGE);
+  }
+  return feed["incognito"];
+}

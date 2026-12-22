@@ -11,6 +11,7 @@ import { Library, HISTORY_CHANGED_MESSAGE, HISTORY_FRESH_MS } from "./store.svel
 import type { Album, Artist, MusicServer, Playlist, SearchResults } from "../subsonic";
 import { SubsonicError } from "../subsonic";
 import { HISTORY_REASONS, type PlayHistory } from "../hardly/history";
+import { INCOGNITO_UPDATE_MESSAGE } from "../hardly/incognito";
 import { filterUnheard } from "../hardly/shuffleRules";
 
 function album(id: string): Album {
@@ -866,5 +867,157 @@ describe("play history cache", () => {
     expect(() => library.noteScrobble("s-new")).not.toThrow();
     await library.loadHistory();
     expect(history).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("incognito setting", () => {
+  const capable = (overrides: Partial<MusicServer> = {}) =>
+    fake({
+      incognitoSupport: vi.fn(() => "available" as const),
+      incognito: vi.fn(async () => false),
+      setIncognito: vi.fn(async (on: boolean) => on),
+      ...overrides,
+    });
+
+  it("loads the account setting from the server", async () => {
+    const server = capable({ incognito: vi.fn(async () => true) });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    expect(library.incognito).toMatchObject({
+      available: true, support: "available", enabled: false, busy: false, error: "",
+    });
+    expect(library.incognitoSupport()).toBe("available");
+
+    expect(await library.loadIncognito()).toBe(true);
+    expect(library.incognito).toMatchObject({
+      available: true, support: "available", enabled: true, busy: false, error: "",
+    });
+    expect(server.incognito).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates the setting through the server and clears a previous error", async () => {
+    const setIncognito = vi.fn(async (on: boolean) => on);
+    const server = capable({ incognito: vi.fn(async () => true), setIncognito });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadIncognito();
+
+    expect(await library.setIncognito(false)).toBe(false);
+    expect(setIncognito).toHaveBeenCalledWith(false);
+    expect(library.incognito).toMatchObject({ enabled: false, busy: false, error: "" });
+
+    expect(await library.setIncognito(true)).toBe(true);
+    expect(setIncognito).toHaveBeenLastCalledWith(true);
+    expect(library.incognito.enabled).toBe(true);
+  });
+
+  it("drops a stale load response after the account changed", async () => {
+    let resolveOld!: (value: boolean | null) => void;
+    const oldIncognito = vi.fn(() => new Promise<boolean | null>((done) => { resolveOld = done; }));
+    const serverA = capable({ incognito: oldIncognito });
+    const newIncognito = vi.fn(async () => false);
+    const serverB = capable({ incognito: newIncognito });
+    const library = new Library();
+    library.attach(serverA, { refresh: false });
+    const pending = library.loadIncognito();
+
+    library.attach(serverB, { refresh: false });
+    resolveOld(true);
+    expect(await pending).toBe(false);
+    expect(library.incognito.enabled).toBe(false);
+    expect(library.incognito.error).toBe("");
+
+    expect(await library.loadIncognito()).toBe(false);
+    expect(newIncognito).toHaveBeenCalledTimes(1);
+    expect(library.incognito.enabled).toBe(false);
+  });
+
+  it("keeps the previous state and shows an error when saving fails", async () => {
+    const server = capable({
+      incognito: vi.fn(async () => true),
+      setIncognito: vi.fn(async () => { throw new Error("Could not save incognito setting."); }),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadIncognito();
+
+    expect(await library.setIncognito(false)).toBe(true);
+    expect(library.incognito).toMatchObject({
+      available: true, support: "available", enabled: true, busy: false,
+      error: "Could not save incognito setting.",
+    });
+  });
+
+  it("ignores a second toggle while one is in flight", async () => {
+    let resolveSet!: (value: boolean | null) => void;
+    const setIncognito = vi.fn(() => new Promise<boolean | null>((done) => { resolveSet = done; }));
+    const server = capable({ incognito: vi.fn(async () => true), setIncognito });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadIncognito();
+
+    const first = library.setIncognito(false);
+    expect(library.incognito.busy).toBe(true);
+    expect(library.incognito.enabled).toBe(true);
+    expect(await library.setIncognito(true)).toBe(true);
+    expect(setIncognito).toHaveBeenCalledTimes(1);
+
+    resolveSet(false);
+    expect(await first).toBe(false);
+    expect(library.incognito).toMatchObject({ enabled: false, busy: false, error: "" });
+  });
+
+  it("resets on detach and when another account attaches", async () => {
+    const server = capable({ incognito: vi.fn(async () => true) });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    await library.loadIncognito();
+    expect(library.incognito.enabled).toBe(true);
+
+    library.detach();
+    expect(library.incognito).toMatchObject({
+      available: false, support: "plain", enabled: false, busy: false, error: "",
+    });
+
+    library.attach(server, { refresh: false });
+    expect(library.incognito).toMatchObject({
+      available: true, support: "available", enabled: false, busy: false, error: "",
+    });
+    await library.loadIncognito();
+    expect(library.incognito.enabled).toBe(true);
+
+    library.attach(capable({ incognito: vi.fn(async () => false) }), { refresh: false });
+    expect(library.incognito).toMatchObject({ enabled: false, error: "" });
+  });
+
+  it("reports an older HardlyListening server as outdated instead of failing", async () => {
+    const server = capable({
+      incognitoSupport: vi.fn(() => "outdated" as const),
+      incognito: vi.fn(async () => { throw new Error(INCOGNITO_UPDATE_MESSAGE); }),
+      setIncognito: vi.fn(async () => true),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    expect(library.incognito).toMatchObject({ available: false, support: "outdated" });
+
+    expect(await library.loadIncognito()).toBe(false);
+    expect(library.incognito).toMatchObject({
+      available: false, support: "outdated", enabled: false, busy: false, error: "",
+    });
+    expect(await library.setIncognito(true)).toBe(false);
+    expect(server.setIncognito).not.toHaveBeenCalled();
+  });
+
+  it("hides the control on ordinary Subsonic servers", async () => {
+    const server = capable({
+      incognitoSupport: vi.fn(() => "plain" as const),
+      incognito: vi.fn(async () => null),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    expect(await library.loadIncognito()).toBe(false);
+    expect(library.incognito).toMatchObject({
+      available: false, support: "plain", enabled: false, busy: false, error: "",
+    });
   });
 });

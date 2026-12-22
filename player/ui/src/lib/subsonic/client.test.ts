@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SubsonicClient } from "./client";
 import { HISTORY_INVALID_MESSAGE, HISTORY_UPDATE_MESSAGE } from "../hardly/history";
+import { INCOGNITO_INVALID_MESSAGE, INCOGNITO_UPDATE_MESSAGE } from "../hardly/incognito";
 import { SubsonicError, NotSubsonicError } from "./errors";
 import type { SubsonicRequest, SubsonicTransport, StreamOptions } from "./transport";
 import type { PlayableSource } from "./types";
@@ -471,5 +472,68 @@ describe("play history", () => {
   it("reports plain support before the first ping", () => {
     const client = new SubsonicClient({ transport: new FakeTransport() });
     expect(client.historySupport()).toBe("plain");
+  });
+});
+
+describe("incognito listening", () => {
+  const hardly = (extensions: unknown[]) =>
+    envelope({ type: "HardlyListening", openSubsonic: true, openSubsonicExtensions: extensions });
+
+  it("reads and writes the account setting when the server announces hardlyIncognito", async () => {
+    const transport = new FakeTransport({
+      ping: hardly([{ name: "hardlyIncognito", versions: [1] }]),
+      getHardlyIncognito: envelope({ hardlyIncognito: { incognito: true } }),
+      setHardlyIncognito: envelope({ hardlyIncognito: { incognito: false } }),
+    });
+    const client = new SubsonicClient({ transport });
+    expect(client.incognitoSupport()).toBe("plain");
+    expect(await client.incognito()).toBe(true);
+    expect(client.incognitoSupport()).toBe("available");
+    expect(await client.setIncognito(false)).toBe(false);
+    expect(await client.setIncognito(true)).toBe(false);
+    expect(transport.calls).toEqual([
+      { endpoint: "ping", params: {} },
+      { endpoint: "getHardlyIncognito", params: {} },
+      { endpoint: "setHardlyIncognito", params: { incognito: "false" } },
+      { endpoint: "setHardlyIncognito", params: { incognito: "true" } },
+    ]);
+  });
+
+  it("keeps plain Subsonic servers without an incognito setting", async () => {
+    const transport = new FakeTransport({ ping: envelope({ type: "navidrome" }) });
+    const client = new SubsonicClient({ transport });
+    expect(client.incognitoSupport()).toBe("plain");
+    expect(await client.incognito()).toBeNull();
+    expect(await client.setIncognito(true)).toBeNull();
+    expect(client.incognitoSupport()).toBe("plain");
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+
+  it("tells an older HardlyListening server to update", async () => {
+    const transport = new FakeTransport({ ping: hardly([{ name: "hardlyActivity", versions: [1] }]) });
+    const client = new SubsonicClient({ transport });
+    await expect(client.incognito()).rejects.toThrow(INCOGNITO_UPDATE_MESSAGE);
+    expect(client.incognitoSupport()).toBe("outdated");
+    await expect(client.setIncognito(true)).rejects.toThrow(INCOGNITO_UPDATE_MESSAGE);
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+
+  it("rejects a malformed incognito payload", async () => {
+    const transport = new FakeTransport({
+      ping: hardly([{ name: "hardlyIncognito", versions: [1] }]),
+      getHardlyIncognito: envelope({ hardlyIncognito: { incognito: "yes" } }),
+    });
+    await expect(new SubsonicClient({ transport }).incognito()).rejects.toThrow(INCOGNITO_INVALID_MESSAGE);
+  });
+
+  it("surfaces a server refusal from setHardlyIncognito", async () => {
+    const transport = new FakeTransport({
+      ping: hardly([{ name: "hardlyIncognito", versions: [1] }]),
+      setHardlyIncognito: envelope({ error: { code: 10, message: "incognito must be true or false" } }, { status: "failed" }),
+    });
+    const failure = await new SubsonicClient({ transport }).setIncognito(true).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(SubsonicError);
+    expect((failure as SubsonicError).code).toBe(10);
+    expect((failure as SubsonicError).message).toContain("incognito must be true or false");
   });
 });

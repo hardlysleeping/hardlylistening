@@ -157,9 +157,10 @@ class Pages:
             except ValueError as error:
                 self.json({"error": str(error)}, 400)
                 return
+            viewer = (self.member or {}).get("id") or None
             self.json({"period": period, "start": start, "end": end,
                        "items": stats_module.popular_tracks(
-                           store, start, end, max(1, min(200, limit)))})
+                           store, start, end, max(1, min(200, limit)), viewer=viewer)})
             return
         if path == "/api/activity":
             query = parse_qs(urlparse(self.path).query)
@@ -168,7 +169,9 @@ class Pages:
             except ValueError:
                 limit = 80
             from social import service as social_service
-            self.json({"items": social_service.feed(store, max(1, min(200, limit)))})
+            viewer = (self.member or {}).get("id") or None
+            self.json({"items": social_service.feed(store, max(1, min(200, limit)),
+                                                     viewer=viewer)})
             return
         if path.startswith("/api/member/"):
             target = path.rsplit("/", 1)[-1]
@@ -176,7 +179,8 @@ class Pages:
                 self.json({"error": "Unknown member"}, 404)
                 return
             from social import service as social_service
-            found = social_service.profile(store, target)
+            viewer = (self.member or {}).get("id") or None
+            found = social_service.profile(store, target, viewer=viewer)
             if not found:
                 self.json({"error": "Unknown member"}, 404)
                 return

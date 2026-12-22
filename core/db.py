@@ -367,7 +367,8 @@ CREATE TABLE IF NOT EXISTS activity (
   kind TEXT NOT NULL,
   track_id INTEGER NOT NULL DEFAULT 0,
   playlist_id INTEGER NOT NULL DEFAULT 0,
-  detail TEXT NOT NULL DEFAULT ''
+  detail TEXT NOT NULL DEFAULT '',
+  incognito INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS activity_ts ON activity(ts DESC);
 
@@ -381,7 +382,8 @@ CREATE TABLE IF NOT EXISTS listen_events (
   ts REAL NOT NULL,
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
-  source TEXT NOT NULL DEFAULT 'web'
+  source TEXT NOT NULL DEFAULT 'web',
+  incognito INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS listen_events_member_ts ON listen_events(member_id, ts DESC);
 CREATE INDEX IF NOT EXISTS listen_events_ts ON listen_events(ts DESC);
@@ -570,6 +572,14 @@ ADDED_COLUMNS = {
         # HL-207: the plaintext token, so the listing can show the URL again. Rows created
         # before this column existed stay '' and are reported as recreate-it.
         "token": "TEXT NOT NULL DEFAULT ''",
+    },
+    "activity": {
+        # 1 = an incognito listen: hidden from other members, visible to its owner with an icon.
+        "incognito": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "listen_events": {
+        # 1 = an incognito play at write time; toggling later never reclassifies old rows.
+        "incognito": "INTEGER NOT NULL DEFAULT 0",
     },
 }
 

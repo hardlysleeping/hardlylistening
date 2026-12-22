@@ -75,6 +75,14 @@ dispatcher so a client can ask what the server does before it holds a session.
 `social.discussion` validates. `target` is that object's id (an album target is the 64-character
 album key `social.album_id` produces).
 
+`GET /api/v1/social/activity` is a shared, reader-auth read and has no viewer parameter, so its
+feed contains public rows only (no member's incognito listens). Member-scoped Activity reads and
+the account-wide incognito setting are on the unversioned routes: `/api/listening/incognito`
+(`GET` returns `{"incognito": bool}`, CSRF-checked `POST` accepts exactly `{"incognito": bool}`)
+and the browser Activity/profile reads pass the signed-in member as viewer. Incognito visibility
+and the `hardlyIncognito` Subsonic extension are documented in
+[`player/social.md`](player/social.md).
+
 ## What v1 does not cover yet
 
 Deliberately, because the answering service function does not exist or the card did not ask:
@@ -83,6 +91,8 @@ Deliberately, because the answering service function does not exist or the card 
   The services have them; the version contract for them does not exist yet.
 * **Member profiles** (`social.service.profile`) and **search** (`search.find`) — the unversioned
   `/api/member/<id>`, `/api/search` and `/api/social/*` routes still own them.
+* **Personal listening settings** — `/api/listening/incognito` (account-wide incognito) and the
+  other `/api/listening/*` member rows stay unversioned.
 * **Acquisition** (`/api/add`, the queue, imports) — Repo's queue is not part of the player-facing
   v1 surface.
 * **Byte streaming** — `playback/stream/<id>` answers the URL; the bytes still come from

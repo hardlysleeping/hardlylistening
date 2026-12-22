@@ -72,6 +72,8 @@ export interface SocialEntry {
   detail: string;
   playlistId: number;
   track: SocialTrack | null;
+  /** Present on listen entries: the owner's play was made while incognito was on. */
+  incognito?: boolean;
 }
 
 export interface DayItem {
@@ -367,7 +369,15 @@ function toEntry(group: string, row: unknown): SocialEntry {
   const bag = isBag(row) ? row : {};
   if (group === "listen" || group === "add") {
     const track = toTrack(bag);
-    return { kind: group, ts: number(bag["ts"]), title: track.title, detail: "", playlistId: 0, track };
+    return {
+      kind: group,
+      ts: number(bag["ts"]),
+      title: track.title,
+      detail: "",
+      playlistId: 0,
+      track,
+      incognito: group === "listen" && bag["incognito"] === true,
+    };
   }
   if (group === "playlist") {
     return {

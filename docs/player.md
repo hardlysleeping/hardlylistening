@@ -722,10 +722,11 @@ that can be built is built inside the `huibuild` distrobox, which has those pack
   WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1`. Every surface in this
   document has been walked that way against a stub OpenSubsonic server, at 1200×860 and at
   390×844;
-* `cargo test --release` — 35 cases, several of them socket-level, including a stub that answers
-  `/rest/*` — and `rustfmt --check` accept the Rust tree;
-* the front end builds (`vite build`), type-checks (`svelte-check`) and passes 181 vitest cases;
-* the built tree is audited file by file by `tests/test_player_store_safe.py` (9 tests).
+* `cargo test --release` — 82 cases, several of them socket-level, including a stub that answers
+  `/rest/*` — accept the Rust tree (the library UI/tests live under `player/ui`);
+* the front end builds (`vite build`), type-checks (`svelte-check` 0 errors/0 warnings) and passes
+  425 vitest cases (30 files, 4 skipped) at the last run;
+* the built tree is audited file by file by `tests/test_player_store_safe.py` (10 tests).
 
 What no Linux build settles is the device: `gen/apple`/`gen/android` generation, a real WKWebView,
 the platform keychain, App Transport Security, and the platform audio engine — `native_audio.rs`
@@ -755,10 +756,13 @@ is in [player/compat.md](player/compat.md).
 
 ## Social, when the server has it
 
-The server advertises the `hardlyActivity` OpenSubsonic extension. The player uses its
-existing device credential to read the same community day cards, boosts and member
-profiles as the website. Other Subsonic servers use standard now-playing activity.
-See [player/social.md](player/social.md) for the extension contract and auth boundary.
+The server advertises the `hardlyActivity`, `hardlyMemberProfile`, `hardlyHistory` and
+`hardlyIncognito` OpenSubsonic extensions. The player uses its existing device credential to read
+the same community day cards, boosts and member profiles as the website, to apply shuffle-history
+rules, and to show the account-wide incognito toggle in Activity. Other Subsonic servers use
+standard now-playing activity and have no incognito control; an older HardlyListening server
+shows the update message. See [player/social.md](player/social.md) for the extension contracts,
+visibility table and auth boundary.
 
 ## Not here yet
 
@@ -777,7 +781,13 @@ package is `httpd`, not `http`, because a top-level `http/` shadows the standard
 
 Offline copies are back, in a different shape and at his request. PLAYER-005's downloader was
 deleted in P4 because nothing called it and the store-safe contract forbids acquisition; what ships
-now is **kept copies** of what the signed-in server already streams — five commands, no `/download`,
-no address from the page, played from a loopback listener. `docs/player/kept-copies.md` states the
-four decisions and what is still unverified (no IPA has been built with it, and the native engine is
-still absent, so a kept copy plays through the WebView).
+now is **kept copies** of what the signed-in server already streams — seven commands
+(`keep_add`, `keep_list`, `keep_remove`, `keep_clear`, `keep_source`, `keep_storage_get`,
+`keep_storage_choose`), no `/download`, no address from the page, played from a loopback listener.
+iPhone can keep songs inside the app or in a folder chosen through the system Files picker (iCloud
+Drive or On My iPhone), where readable `Artist - Title [id].ext` files and a hidden
+`.hardlylistening-kept.json` manifest survive app deletion; deletion uses an in-app confirmation
+and removes only manifest-listed files. `docs/player/kept-copies.md` records the decisions,
+bookmark/reconcile/migration rules and what is still unverified: the iOS picker, bookmark and
+iCloud-placeholder paths await one Codemagic release build and device verification, and the native
+engine is still absent, so a kept copy plays through the WebView.

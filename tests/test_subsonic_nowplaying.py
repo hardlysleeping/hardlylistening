@@ -97,6 +97,39 @@ class SubsonicNowPlaying(unittest.TestCase):
         self.assertIn(b'minutesAgo="0"', raw)
         self.assertIn(b'<entry', raw)
 
+    def test_a_private_playback_state_is_owned_and_marked(self):
+        import nowplaying
+        from security import Denied
+        self.save('track', self.ids[0])
+        self.assertEqual(self.api('incognito', {'incognito': True})[1],
+                         {'incognito': True})
+        body = self.play(self.ids[0])
+        self.assertTrue(body['state']['incognito'])
+        self.assertTrue(self.api('now')[1]['state']['incognito'])
+        # Another member and an anonymous reader get nothing for a private saved state.
+        self.assertIsNone(nowplaying.get(self.store, 'u1', viewer='u2'))
+        self.assertIsNone(nowplaying.get(self.store, 'u1'))
+        own = nowplaying.get(self.store, 'u1', viewer='u1')
+        self.assertEqual(own['id'], self.ids[0])
+        self.assertTrue(own['incognito'])
+        # The device-side Now Playing entry carries the owner-only flag.
+        self.assertTrue(self.entries()[0]['incognito'])
+
+        # The server-side setting decides, not any incognito flag in the client payload.
+        self.api('incognito', {'incognito': False})
+        code, body = self.api('now', {'id': self.ids[0], 'queue': [self.ids[0]],
+                                      'time': 21.0, 'incognito': True})
+        self.assertEqual(code, 200)
+        self.assertFalse(body['state']['incognito'])
+        self.assertFalse(self.entries()[0]['incognito'])
+        # A public state is readable by others and anonymous readers, without the flag.
+        for other in (nowplaying.get(self.store, 'u1', viewer='u2'),
+                      nowplaying.get(self.store, 'u1')):
+            self.assertEqual(other['id'], self.ids[0])
+            self.assertNotIn('incognito', other)
+        with self.assertRaises(Denied):
+            nowplaying.put(self.store, 'u1', {'queue': 'not-a-list'})
+
     def test_the_empty_state_is_an_empty_now_playing_not_an_error(self):
         query = urlencode(dict(u=self.device['username'], p=self.device['password'],
                                f='json', v='1.16.1', c='fixture'))
