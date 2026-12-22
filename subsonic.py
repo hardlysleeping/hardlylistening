@@ -792,6 +792,8 @@ def handle(endpoint, params, multi, ctx):
         # must not put a second dated row in the stats history.
         dated = str(params.get('submission', 'true')).lower() not in ('false', '0')
         import activity
+        import incognito
+        private = int(incognito.get(store, uid))
         for value in ids_of('id'):
             try:
                 track_id = int(value)
@@ -800,8 +802,10 @@ def handle(endpoint, params, multi, ctx):
             if not any(song['id'] == str(track_id) for song in songs):
                 continue
             service.record_play(store, uid, track_id, when=now)
-            if dated and activity.log_play(store, uid, track_id, 'subsonic', now):
-                activity.record(store, activity.KIND_LISTEN, member_id=uid, track_id=track_id)
+            if dated and activity.log_play(store, uid, track_id, 'subsonic', now,
+                                           incognito=private):
+                activity.record(store, activity.KIND_LISTEN, member_id=uid,
+                                track_id=track_id, incognito=private)
         return {}
     if endpoint == 'getTopSongs':
         artist = params.get('artist', '').casefold()

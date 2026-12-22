@@ -36,22 +36,26 @@ KIND_PLAYLIST_DELETE = "playlist_delete"
 
 
 def record(store, kind: str, member_id: str = "", track_id: int = 0,
-           playlist_id: int = 0, detail: str = "", commit: bool = True) -> None:
+           playlist_id: int = 0, detail: str = "", commit: bool = True,
+           incognito: int = 0) -> None:
     """Append one event. Silent: the feed must never break a write path."""
     try:
         now = time.time()
+        private = int(bool(incognito)) if kind == KIND_LISTEN else 0
         with store.lock:
             if kind == KIND_LISTEN and member_id and track_id:
                 last = store.conn.execute(
-                    "SELECT ts, track_id FROM activity WHERE kind='listen' "
+                    "SELECT ts, track_id, incognito FROM activity WHERE kind='listen' "
                     "AND member_id=? ORDER BY id DESC LIMIT 1", (member_id,)).fetchone()
-                if last and last["track_id"] == track_id and now - last["ts"] < LISTEN_REPEAT:
+                if (last and last["track_id"] == track_id
+                        and int(last["incognito"] or 0) == private
+                        and now - last["ts"] < LISTEN_REPEAT):
                     return
             store.conn.execute(
-                "INSERT INTO activity(ts,member_id,kind,track_id,playlist_id,detail)"
-                " VALUES(?,?,?,?,?,?)",
+                "INSERT INTO activity(ts,member_id,kind,track_id,playlist_id,detail,incognito)"
+                " VALUES(?,?,?,?,?,?,?)",
                 (now, member_id or "", kind, int(track_id or 0), int(playlist_id or 0),
-                 (detail or "")[:300]))
+                 (detail or "")[:300], private))
             store.conn.execute(
                 "DELETE FROM activity WHERE id < (SELECT MAX(id)-? FROM activity)", (KEEP,))
             if commit:
@@ -66,7 +70,7 @@ def record(store, kind: str, member_id: str = "", track_id: int = 0,
 
 
 def log_play(store, member_id: str, track_id: int, source: str = "web",
-             now: float | None = None) -> bool:
+             now: float | None = None, incognito: int = 0) -> bool:
     """Append one dated play to `listen_events`, the history the stats read.
 
     Separate from `record()`: that one is the Feed (folded, deduped by the ten-minute
@@ -78,16 +82,19 @@ def log_play(store, member_id: str, track_id: int, source: str = "web",
     if not member_id or not track_id:
         return False
     ts = time.time() if now is None else float(now)
+    private = int(bool(incognito))
     try:
         with store.lock:
             last = store.conn.execute(
-                "SELECT ts FROM listen_events WHERE member_id=? AND track_id=?"
+                "SELECT ts, incognito FROM listen_events WHERE member_id=? AND track_id=?"
                 " ORDER BY ts DESC LIMIT 1", (member_id, int(track_id))).fetchone()
-            if last and ts - last["ts"] < PLAY_DEDUPE:
+            if (last and int(last["incognito"] or 0) == private
+                    and ts - last["ts"] < PLAY_DEDUPE):
                 return False
             store.conn.execute(
-                "INSERT INTO listen_events(ts,member_id,track_id,source) VALUES(?,?,?,?)",
-                (ts, member_id, int(track_id), source))
+                "INSERT INTO listen_events(ts,member_id,track_id,source,incognito)"
+                " VALUES(?,?,?,?,?)",
+                (ts, member_id, int(track_id), source, private))
             store.conn.commit()
             return True
     except Exception:
@@ -179,6 +186,9 @@ def listen(store, member: dict | None, track_id: int) -> None:
     """A play, from the browser. Deduped; the stack happens at read time."""
     if not member or not track_id:
         return
-    record(store, KIND_LISTEN, member_id=member["id"], track_id=track_id)
+    import incognito
+    private = int(incognito.get(store, member["id"]))
+    record(store, KIND_LISTEN, member_id=member["id"], track_id=track_id,
+           incognito=private)
     # The feed's copy is folded and trimmed; the stats need their own dated row.
-    log_play(store, member["id"], track_id, "web")
+    log_play(store, member["id"], track_id, "web", incognito=private)
