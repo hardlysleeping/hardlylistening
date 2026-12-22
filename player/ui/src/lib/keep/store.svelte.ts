@@ -23,6 +23,79 @@ export interface KeptSong {
   keptAt: number;
 }
 
+/** Where kept songs live, in words only. The page never learns a filesystem path. */
+export interface StorageDescriptor {
+  mode: "app" | "folder";
+  /** "Inside the app" or the chosen folder's display name. */
+  label: string;
+  /** False when a remembered folder can no longer be opened. */
+  connected: boolean;
+  /** True only where the system folder picker exists (iPhone). */
+  canChoose: boolean;
+  /** A sentence to show when `connected` is false. */
+  reason: string;
+}
+
+export const APP_STORAGE: StorageDescriptor = {
+  mode: "app",
+  label: "Inside the app",
+  connected: true,
+  canChoose: false,
+  reason: "",
+};
+
+export type DeleteKind = "one" | "selected" | "all";
+
+/** The question in front of a delete, captured when it is asked. */
+export interface DeleteRequest {
+  kind: DeleteKind;
+  ids: string[];
+  mode: StorageDescriptor["mode"];
+  label: string;
+  message: string;
+  confirmLabel: "Delete" | "Remove";
+}
+
+/** The sentence a delete confirmation shows for a count and a storage location. */
+export function deleteMessage(
+  count: number,
+  storage: Pick<StorageDescriptor, "mode" | "label">,
+): string {
+  const songs = count === 1 ? "1 downloaded song" : `${count} downloaded songs`;
+  if (storage.mode === "folder") {
+    const files = count === 1 ? "file" : "files";
+    return `Delete ${songs} from 「${storage.label}」? This removes the ${files} from Files.`;
+  }
+  return `Remove ${songs} from this device?`;
+}
+
+/** "Inside the app", or the folder's name — the location Settings and the Downloads header name. */
+export function storageLocation(storage: Pick<StorageDescriptor, "mode" | "label">): string {
+  return storage.mode === "folder" ? `In “${storage.label}”` : "Inside the app";
+}
+
+/** One line about what happens to these songs if the app goes away. */
+export function storageNote(storage: Pick<StorageDescriptor, "mode">): string {
+  return storage.mode === "folder"
+    ? "Files and iCloud Drive keep these files"
+    : "Deleting the app deletes these songs";
+}
+
+function normalizeStorage(raw: unknown): StorageDescriptor | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as Record<string, unknown>;
+  if (value.mode !== "app" && value.mode !== "folder") return null;
+  return {
+    mode: value.mode,
+    label: typeof value.label === "string" && value.label
+      ? value.label
+      : value.mode === "folder" ? "Folder" : APP_STORAGE.label,
+    connected: value.connected !== false,
+    canChoose: value.canChoose === true,
+    reason: typeof value.reason === "string" ? value.reason : "",
+  };
+}
+
 /** How far one fetch has got. `total` is absent when the server did not say. */
 export interface KeepProgress {
   received: number;
@@ -41,38 +114,68 @@ export class KeepStore {
   /** Fetches in flight, by song id. A key present means "being kept right now". */
   progress = $state<Record<string, KeepProgress>>({});
   error = $state<string | null>(null);
+  /** Where kept songs live, as far as the page is allowed to know. */
+  storage = $state<StorageDescriptor>({ ...APP_STORAGE });
+  /** True while the where-to-save question for the first keep is open. */
+  storagePrompt = $state(false);
+  /** True while the system folder picker is up. */
+  storageBusy = $state(false);
+  storageError = $state<string | null>(null);
+  /** True when the last keep was abandoned at the where-to-save question. */
+  promptCancelled = $state(false);
+  /** The delete confirmation being asked, or null. */
+  pendingDelete = $state<DeleteRequest | null>(null);
 
   #invoke: Invoke | null = null;
   #attached = $state(false);
   #accountId = "";
   #subscribed = false;
   #generation = 0;
+  #storageGeneration = 0;
   #queue: Promise<void> = Promise.resolve();
   #pending = new Map<string, Promise<boolean>>();
+  #appChoiceForSession = $state(false);
+  #choiceWaiters: Array<(proceed: boolean) => void> = [];
 
   /** Bind to a signed-in account. Only the transport's `invoke` and the account id are needed. */
   attach(invoke: Invoke, accountId: string): void {
     if (this.#accountId !== accountId) {
       this.#generation++;
+      this.#storageGeneration++;
       this.#pending.clear();
       this.rows = [];
       this.progress = {};
+      this.storage = { ...APP_STORAGE };
+      this.pendingDelete = null;
+      this.storageError = null;
+      this.promptCancelled = false;
+      this.#appChoiceForSession = false;
+      this.#settleChoice(false);
     }
     this.#invoke = invoke;
     this.#attached = true;
     this.#accountId = accountId;
     this.#listen();
     void this.refresh();
+    void this.refreshStorage();
   }
 
   detach(): void {
     this.#generation++;
+    this.#storageGeneration++;
     this.#pending.clear();
+    this.#settleChoice(false);
     this.#invoke = null;
     this.#attached = false;
     this.#accountId = "";
     this.rows = [];
     this.progress = {};
+    this.storage = { ...APP_STORAGE };
+    this.pendingDelete = null;
+    this.storageBusy = false;
+    this.storageError = null;
+    this.promptCancelled = false;
+    this.#appChoiceForSession = false;
   }
 
   get ready(): boolean {
@@ -90,6 +193,168 @@ export class KeepStore {
   /** True while this song is being fetched, so the row can say so instead of offering it twice. */
   keeping(id: string): boolean {
     return this.progress[id] !== undefined;
+  }
+
+  /** True on iPhone while saves still land inside the app and nobody has chosen yet this session. */
+  get needsFirstKeepChoice(): boolean {
+    return this.storage.canChoose && this.storage.mode === "app" && !this.#appChoiceForSession;
+  }
+
+  /** Read the storage descriptor. Quiet on older shells: the picker simply does not exist. */
+  async refreshStorage(): Promise<void> {
+    const invoke = this.#invoke, generation = this.#storageGeneration;
+    if (!invoke) return;
+    try {
+      const raw = await invoke("keep_storage_get");
+      if (generation !== this.#storageGeneration) return;
+      const next = normalizeStorage(raw);
+      if (next) this.storage = next;
+      this.storageError = null;
+    } catch {
+      // Older shell, or a read that failed: keep whatever we knew (app storage by default).
+    }
+  }
+
+  /**
+   * Put the system folder picker up and switch storage if a folder was chosen.
+   *
+   * Resolves true only when the descriptor actually changed. Cancelling or a picker failure
+   * leaves the previous descriptor in place; a failure is reported in `storageError`.
+   */
+  async chooseStorage(): Promise<boolean> {
+    const invoke = this.#invoke, generation = this.#storageGeneration;
+    if (!invoke || !this.storage.canChoose || this.storageBusy) return false;
+    const previous = this.storage;
+    this.storageBusy = true;
+    this.storageError = null;
+    try {
+      const raw = await invoke("keep_storage_choose");
+      if (generation !== this.#storageGeneration) return false;
+      const next = normalizeStorage(raw);
+      if (!next) return false;
+      const changed = next.mode !== previous.mode || next.label !== previous.label
+        || next.connected !== previous.connected || next.canChoose !== previous.canChoose
+        || next.reason !== previous.reason;
+      if (!changed) {
+        this.storage = next;
+        return false;
+      }
+      this.storage = next;
+      this.pendingDelete = null;
+      void this.refresh();
+      return true;
+    } catch (error) {
+      if (generation === this.#storageGeneration)
+        this.storageError = error instanceof Error ? error.message : "The folder could not be chosen.";
+      return false;
+    } finally {
+      if (generation === this.#storageGeneration) this.storageBusy = false;
+    }
+  }
+
+  /** Answer the first-keep question with "keep inside the app for now" and let the keep run. */
+  keepInsideAppForNow(): void {
+    this.#appChoiceForSession = true;
+    this.storagePrompt = false;
+    this.promptCancelled = false;
+    this.#settleChoice(true);
+  }
+
+  /** Answer the first-keep question by picking a folder. True when the keep may proceed. */
+  async chooseForFirstKeep(): Promise<boolean> {
+    const changed = await this.chooseStorage();
+    if (!changed) return false; // Cancelled or failed: the question stays open so they can decide.
+    this.storagePrompt = false;
+    this.promptCancelled = false;
+    this.#appChoiceForSession = true;
+    this.#settleChoice(true);
+    return true;
+  }
+
+  /** Dismiss the first-keep question without choosing. The pending keep stops and asks next time. */
+  cancelStoragePrompt(): void {
+    if (!this.storagePrompt) return;
+    this.storagePrompt = false;
+    this.promptCancelled = true;
+    this.#settleChoice(false);
+  }
+
+  #settleChoice(proceed: boolean): void {
+    const waiters = this.#choiceWaiters;
+    this.#choiceWaiters = [];
+    for (const resolve of waiters) resolve(proceed);
+  }
+
+  #resolveFirstKeepChoice(): Promise<boolean> | null {
+    if (!this.needsFirstKeepChoice) return null;
+    this.storagePrompt = true;
+    this.promptCancelled = false;
+    return new Promise<boolean>((resolve) => this.#choiceWaiters.push(resolve));
+  }
+
+  /** Open the delete question for one, selected, or every kept song. Nothing is removed yet. */
+  requestDelete(kind: DeleteKind, ids: readonly string[]): void {
+    const wanted = new Set(ids);
+    const rows = kind === "all" ? this.rows : this.rows.filter((row) => wanted.has(row.id));
+    if (!rows.length) {
+      this.pendingDelete = null;
+      return;
+    }
+    const storage = { mode: this.storage.mode, label: this.storage.label };
+    this.pendingDelete = {
+      kind,
+      ids: rows.map((row) => row.id),
+      mode: storage.mode,
+      label: storage.label,
+      message: deleteMessage(rows.length, storage),
+      confirmLabel: storage.mode === "folder" ? "Delete" : "Remove",
+    };
+  }
+
+  cancelDelete(): void {
+    this.pendingDelete = null;
+  }
+
+  /** Carry out the delete that was asked. Resolves the rows that were removed. */
+  async confirmDelete(): Promise<KeptSong[]> {
+    const request = this.pendingDelete;
+    const invoke = this.#invoke;
+    if (!request || !invoke) return [];
+    const generation = this.#generation;
+    this.pendingDelete = null;
+    if (request.kind === "all") {
+      const removed = [...this.rows];
+      if (!removed.length) return [];
+      try {
+        await invoke("keep_clear");
+        if (generation !== this.#generation) return [];
+        const gone = new Set(removed.map((row) => row.id));
+        this.rows = this.rows.filter((row) => !gone.has(row.id));
+        this.error = null;
+        return removed;
+      } catch (error) {
+        if (generation === this.#generation)
+          this.error = error instanceof Error ? error.message : "The kept songs could not be removed";
+        return [];
+      }
+    }
+    const removed: KeptSong[] = [];
+    for (const id of request.ids) {
+      const row = this.rows.find((entry) => entry.id === id);
+      if (!row) continue;
+      try {
+        await invoke("keep_remove", { songId: id });
+        if (generation !== this.#generation) return removed;
+        this.rows = this.rows.filter((entry) => entry.id !== id);
+        removed.push(row);
+        this.error = null;
+      } catch (error) {
+        if (generation === this.#generation)
+          this.error = error instanceof Error ? error.message : "That song could not be removed";
+        break;
+      }
+    }
+    return removed;
   }
 
   /** Re-read the folder's index. Cheap: one file, no network. */
@@ -126,6 +391,11 @@ export class KeepStore {
     const request = this.#queue.then(async () => {
       if (generation !== this.#generation) return false;
       try {
+        const choice = this.#resolveFirstKeepChoice();
+        if (choice) {
+          if (!(await choice)) return false;
+          if (generation !== this.#generation) return false;
+        }
         this.error = null;
         await invoke("keep_add", { accountId, song: {
           id: song.id, title: song.title ?? "", artist: song.artist ?? "",

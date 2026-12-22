@@ -18,6 +18,7 @@
   import type { Library } from "../lib/library/store.svelte";
   import type { PlayerStore } from "../lib/player/store.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
+  import { storageLocation } from "../lib/keep/store.svelte";
   import type { Appearance } from "../lib/app/appearance.svelte";
   import Settings from "./Settings.svelte";
   import type { Album, Artist, ListeningActivity, Song } from "../lib/subsonic";
@@ -1213,6 +1214,8 @@
   let actionDialog = $state<HTMLElement | null>(null);
   let pickerDialog = $state<HTMLElement | null>(null);
   let shuffleDialog = $state<HTMLElement | null>(null);
+  let deleteDialog = $state<HTMLElement | null>(null);
+  let storageDialog = $state<HTMLElement | null>(null);
   let shuffleReturnFocus: HTMLElement | null = null;
   let shuffleAvailability = $state<HistoryAvailability>({ state: "available", reason: "" });
   let dialogReturnFocus: HTMLElement | null = null;
@@ -1233,7 +1236,9 @@
     const dialog = event.currentTarget as HTMLElement;
     if (event.key === "Escape") {
       event.preventDefault();
-      if (shuffleRulesOpen) shuffleRulesOpen = false;
+      if (keep.storagePrompt) keep.cancelStoragePrompt();
+      else if (keep.pendingDelete) keep.cancelDelete();
+      else if (shuffleRulesOpen) shuffleRulesOpen = false;
       else if (playlistPickerSongs) playlistPickerSongs = null;
       else actionSong = null;
       return;
@@ -1259,8 +1264,8 @@
   }
 
   $effect(() => {
-    const modalOpen = Boolean(actionSong || playlistPickerSongs || shuffleRulesOpen);
-    const dialog = shuffleRulesOpen ? shuffleDialog : playlistPickerSongs ? pickerDialog : actionSong ? actionDialog : null;
+    const modalOpen = Boolean(actionSong || playlistPickerSongs || shuffleRulesOpen || keep.pendingDelete || keep.storagePrompt);
+    const dialog = keep.storagePrompt ? storageDialog : keep.pendingDelete ? deleteDialog : shuffleRulesOpen ? shuffleDialog : playlistPickerSongs ? pickerDialog : actionSong ? actionDialog : null;
     if (!shellRoot) return;
     if (!modalOpen) {
       for (const [element, previous] of inertBeforeModal) element.inert = previous;
@@ -1375,19 +1380,24 @@
       () => restorePlaylistOrder(playlist.id, entries, removed));
   }
 
-  async function removeDownloads(list: Song[]): Promise<void> {
-    const removed: Song[] = [];
-    for (const song of list) if (await keep.forget(song.id)) removed.push(song);
+  /** Ask the delete question; nothing is removed until the person confirms in the dialog. */
+  function requestRemoveDownloads(kind: "one" | "selected", list: readonly Song[]): void {
+    const modalWasOpen = Boolean(actionSong || playlistPickerSongs || shuffleRulesOpen || keep.pendingDelete || keep.storagePrompt);
+    if (!modalWasOpen) dialogReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : dialogReturnFocus;
+    keep.requestDelete(kind, list.map((song) => song.id));
+  }
+
+  async function confirmRemoveDownloads(): Promise<void> {
+    const request = keep.pendingDelete;
+    if (!request) return;
+    const removed = await keep.confirmDelete();
     actionSong = null;
-    clearSelection();
+    if (request.kind === "selected" || request.kind === "all") clearSelection();
     if (!removed.length) {
       if (keep.error) say(keep.error);
       return;
     }
-    say(`Removed ${removed.length} download${removed.length === 1 ? "" : "s"}`, async () => {
-      for (const song of removed) await keep.keep(song);
-      say("Downloads restored");
-    });
+    say(`Removed ${removed.length} download${removed.length === 1 ? "" : "s"}`);
   }
 
   async function removeFromFavorites(list: Song[]): Promise<void> {
@@ -1404,7 +1414,10 @@
 
   async function removeFromCurrentList(list: Song[]): Promise<void> {
     if (library.playlist) return removeFromPlaylist(list);
-    if (tab === "kept") return removeDownloads(list);
+    if (tab === "kept") {
+      requestRemoveDownloads("selected", list);
+      return;
+    }
     if (tab === "favorites") return removeFromFavorites(list);
     say("This server does not allow removing songs from its library");
   }
@@ -1529,6 +1542,7 @@
     {name}
     {serverLabel}
     {released}
+    {keep}
     onclose={() => (settingsOpen = false)}
     onsignout={onsignout}
     {onrename}
@@ -1580,7 +1594,7 @@
         <button type="button" onclick={() => { if (actionSong) void toggleStars([actionSong]); }}> {actionSong && library.starredIds.has(actionSong.id) ? "Unlike" : "Like"}</button>
         {#if keep.ready}
           {#if actionSong && keep.has(actionSong.id)}
-            <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void removeDownloads([song]); }}>Delete download</button>
+            <button type="button" onclick={() => { const song = actionSong; if (song) requestRemoveDownloads("one", [song]); actionSong = null; }}>Delete download</button>
           {:else}
             <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void download(song); }}>Download for offline</button>
           {/if}
@@ -1595,7 +1609,7 @@
         {#if library.playlist}
           <button type="button" class="destructive" disabled={playlistMutationBusy} onclick={() => { const index = actionSongPosition; actionSong = null; if (index !== null) void removeAt(index); }}>Remove from this playlist</button>
         {:else if tab === "kept"}
-          <button type="button" class="destructive" onclick={() => { if (actionSong) void removeDownloads([actionSong]); }}>Remove download</button>
+          <button type="button" class="destructive" onclick={() => { const song = actionSong; if (song) requestRemoveDownloads("one", [song]); actionSong = null; }}>Remove download</button>
         {:else if tab === "favorites" || (actionSong && library.starredIds.has(actionSong.id))}
           <button type="button" class="destructive" onclick={() => { if (actionSong) void removeFromFavorites([actionSong]); }}>Remove from Liked</button>
         {/if}
@@ -1635,6 +1649,37 @@
         {#if shuffleAvailability.state !== "available"}
           <p class="shuffle-reason" role="status">{shuffleAvailability.reason}</p>
         {/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if keep.storagePrompt}
+    <div class="song-action-scrim">
+      <button type="button" class="song-action-backdrop" aria-label="Close where to save" onclick={() => keep.cancelStoragePrompt()}></button>
+      <div bind:this={storageDialog} class="song-action-sheet storage-prompt" role="dialog" aria-modal="true" aria-labelledby="storage-prompt-title" tabindex="-1" onkeydown={handleDialogKeydown}>
+        <div class="song-action-heading">
+          <div><b id="storage-prompt-title">Where should downloads be saved?</b><span>Choose a folder in Files, or keep songs inside the app for now</span></div>
+          <button type="button" aria-label="Close where to save" onclick={() => keep.cancelStoragePrompt()}>×</button>
+        </div>
+        <p class="hint">Songs kept inside the app are deleted with it. A folder in Files or iCloud Drive keeps them after the app is gone.</p>
+        <button type="button" disabled={keep.storageBusy} onclick={() => void keep.chooseForFirstKeep()}>{keep.storageBusy ? "Choosing…" : "Choose folder…"}</button>
+        <button type="button" onclick={() => keep.keepInsideAppForNow()}>Keep inside the app for now</button>
+        <button type="button" onclick={() => keep.cancelStoragePrompt()}>Cancel</button>
+        {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
+      </div>
+    </div>
+  {/if}
+
+  {#if keep.pendingDelete}
+    <div class="song-action-scrim">
+      <button type="button" class="song-action-backdrop" aria-label="Cancel delete" onclick={() => keep.cancelDelete()}></button>
+      <div bind:this={deleteDialog} class="song-action-sheet confirm-sheet" role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-message" aria-describedby="delete-confirm-detail" tabindex="-1" onkeydown={handleDialogKeydown}>
+        <p id="delete-confirm-message" class="confirm-message">{keep.pendingDelete.message}</p>
+        <p id="delete-confirm-detail" class="hint">Only downloaded songs are removed. This cannot be undone.</p>
+        <div class="confirm-actions">
+          <button type="button" onclick={() => keep.cancelDelete()}>Cancel</button>
+          <button type="button" class="destructive" onclick={() => void confirmRemoveDownloads()}>{keep.pendingDelete.confirmLabel}</button>
+        </div>
       </div>
     </div>
   {/if}
@@ -1796,7 +1841,7 @@
       {#if selectedSongs.length}
         <button type="button" onclick={() => void toggleStars(selectedSongs)}>{allSelectedStarred ? "Unlike" : "Like"}</button>
         {#if keep.ready}
-          <button type="button" onclick={() => allSelectedKept ? void removeDownloads(selectedSongs) : void keepSongs(selectedSongs)}>{allSelectedKept ? "Delete downloads" : "Download"}</button>
+          <button type="button" onclick={() => allSelectedKept ? requestRemoveDownloads("selected", selectedSongs) : void keepSongs(selectedSongs)}>{allSelectedKept ? "Delete downloads" : "Download"}</button>
         {/if}
         <button type="button" disabled={playlistMutationBusy} onclick={() => void openPlaylistPicker(selectedSongs)}>Add to playlist</button>
         {#if library.playlist || tab === "kept" || tab === "favorites"}
@@ -2140,10 +2185,20 @@
     {:else if keep.rows.length}
       <div class="kepthead">
         <p class="hint">
-          {keep.rows.length} song{keep.rows.length === 1 ? "" : "s"} · {size(keep.bytes)} on this device
+          {keep.rows.length} song{keep.rows.length === 1 ? "" : "s"} · {size(keep.bytes)} · {storageLocation(keep.storage)}
         </p>
-        <button type="button" class="chip small" onclick={() => void keep.clear()}>Remove all</button>
+        {#if keep.storage.canChoose}
+          <button type="button" class="chip small" disabled={keep.storageBusy} onclick={() => void keep.chooseStorage()}>
+            {keep.storage.mode === "folder" && keep.storage.connected ? "Change folder…" : "Choose folder…"}
+          </button>
+        {/if}
+        <button type="button" class="chip small" onclick={() => keep.requestDelete("all", [])}>Remove all</button>
       </div>
+      {#if keep.storage.canChoose && keep.storage.mode === "app"}
+        <p class="hint kept-storage-hint">Inside the app means deleting the app deletes these songs. Choose a folder in Files or iCloud Drive to keep them.</p>
+      {:else if keep.storage.canChoose && !keep.storage.connected}
+        <p class="hint kept-storage-hint">{keep.storage.reason || "Choose the folder again to reconnect."}</p>
+      {/if}
       <div class="detaillist tracklist">
         <SongTable
           songs={keptSongs}
@@ -2162,14 +2217,26 @@
           onplay={(index) => playRow(sortSongs(keptSongs, sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(keptSongs, sort, dir)[index]; if (song) queue(song);}}
           onstar={() => {}}
-          ondownload={(song) => void removeDownloads([song])}
+          ondownload={(song) => requestRemoveDownloads("one", [song])}
           onremove={(index) => {
             const song = sortSongs(keptSongs, sort, dir)[index];
-            if (song) void removeDownloads([song]);
+            if (song) requestRemoveDownloads("one", [song]);
           }}
         />
       </div>
     {:else}
+      {#if keep.storage.canChoose && (keep.storage.mode === "app" || !keep.storage.connected)}
+        <div class="kept-storage-prompt">
+          <p class="hint">
+            {#if keep.storage.mode === "folder" && !keep.storage.connected}
+              {keep.storage.reason || "Choose the folder again to reconnect."}
+            {:else}
+              Songs kept inside the app are deleted with it. Choose a folder in Files or iCloud Drive to keep them safe.
+            {/if}
+          </p>
+          <button type="button" class="chip small" disabled={keep.storageBusy} onclick={() => void keep.chooseStorage()}>Choose folder…</button>
+        </div>
+      {/if}
       <p class="hint">
         Nothing downloaded yet. Open an album, playlist, or song and choose “Download for offline”.
       </p>
@@ -2485,6 +2552,38 @@
   #btn-shuffle, #btn-shuffle-mobile { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; }
   .shuffle-reason { margin: 2px 3px 0; color: var(--dim); font-size: 12px; }
   .shuffle-rules > button:disabled { opacity: .45; }
+  .confirm-sheet { gap: 12px; }
+  .confirm-message { margin: 0; font-size: 14.5px; line-height: 1.45; font-weight: 600; }
+  .confirm-sheet .confirm-actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .confirm-sheet .confirm-actions button {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 8px 15px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--panel2);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+  }
+  .confirm-sheet .confirm-actions .destructive {
+    color: #ffb3b3;
+    border-color: color-mix(in srgb, #ff6f91 45%, var(--line));
+  }
+  .kept-storage-hint { margin: 0 0 8px; }
+  .kept-storage-prompt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel2);
+  }
+  .kept-storage-prompt .hint { margin: 0; flex: 1 1 12rem; }
 
   :global(.covergrid .covercell .coverart .acover) {
     width: 100%; height: 100%; aspect-ratio: auto; border-radius: inherit;
