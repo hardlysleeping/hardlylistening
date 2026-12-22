@@ -71,7 +71,7 @@ impl Index {
     /// lost names, not music.
     pub fn load(dir: &Path) -> Index {
         let path = dir.join(INDEX_FILE);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = crate::folders::read_to_string(&path) else {
             return Index::default();
         };
         serde_json::from_str(&text).unwrap_or_default()
@@ -83,12 +83,14 @@ impl Index {
         let body = serde_json::to_vec_pretty(self)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         let tmp = dir.join(INDEX_FILE.to_string() + ".tmp");
-        {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(&body)?;
-            file.sync_all()?;
+        crate::folders::write_bytes(&tmp, &body)?;
+        match crate::folders::rename_file(&tmp, &dir.join(INDEX_FILE)) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = crate::folders::remove_file(&tmp);
+                Err(error)
+            }
         }
-        std::fs::rename(&tmp, dir.join(INDEX_FILE))
     }
 
     pub fn get(&self, id: &str) -> Option<&Kept> {
@@ -182,12 +184,14 @@ impl FolderManifest {
         let body = serde_json::to_vec_pretty(self)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
         let tmp = dir.join(format!("{MANIFEST_FILE}.tmp"));
-        {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(&body)?;
-            file.sync_all()?;
+        crate::folders::write_bytes(&tmp, &body)?;
+        match crate::folders::rename_file(&tmp, &dir.join(MANIFEST_FILE)) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = crate::folders::remove_file(&tmp);
+                Err(error)
+            }
         }
-        std::fs::rename(&tmp, dir.join(MANIFEST_FILE))
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {
@@ -223,8 +227,8 @@ pub enum LoadedManifest {
 /// so the scan can rebuild it; neither is ever treated as permission to delete files.
 pub fn load_manifest(dir: &Path) -> LoadedManifest {
     let path = dir.join(MANIFEST_FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return if path.exists() {
+    let Ok(text) = crate::folders::read_to_string(&path) else {
+        return if crate::folders::exists(&path) {
             LoadedManifest::Corrupt
         } else {
             LoadedManifest::Missing
@@ -372,7 +376,7 @@ fn cleanup_parts(dir: &Path, files: &[(String, u64)]) -> bool {
         if parse_display_name(inner).is_none() {
             continue;
         }
-        if std::fs::remove_file(dir.join(name)).is_ok() {
+        if crate::folders::remove_file(&dir.join(name)).is_ok() {
             removed = true;
         }
     }
@@ -425,8 +429,11 @@ pub fn read_folder(dir: &Path) -> FolderManifest {
     }
 }
 
-/// Whether two files hold the same bytes (size first, then a chunked read-back).
-pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
+/// Whether two readable files hold the same bytes (size first, then a chunked read-back).
+/// Callers outside a coordination block use `files_match`, which materialises both first;
+/// `copy_verify` runs inside a coordinated write of the temporary file and must not nest a
+/// second coordinator on the same path, so it compares the already-materialised source plainly.
+fn compare_files(left: &Path, right: &Path) -> Result<bool, String> {
     let left_meta = std::fs::metadata(left).map_err(|error| format!("{left:?}: {error}"))?;
     let right_meta = std::fs::metadata(right).map_err(|error| format!("{right:?}: {error}"))?;
     if !left_meta.is_file() || !right_meta.is_file() || left_meta.len() != right_meta.len() {
@@ -451,6 +458,14 @@ pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
     }
 }
 
+/// Whether two files hold the same bytes, materialising iCloud placeholders first.
+pub fn files_match(left: &Path, right: &Path) -> Result<bool, String> {
+    if !crate::folders::materialize_file(left) || !crate::folders::materialize_file(right) {
+        return Err(format!("{left:?} or {right:?}: not a readable file"));
+    }
+    compare_files(left, right)
+}
+
 /// Copy one file through a hidden temporary sibling, read it back and verify every byte, and
 /// only then rename it into place. A mismatch leaves the original untouched and removes the
 /// temporary copy.
@@ -465,37 +480,46 @@ pub fn copy_verify(src: &Path, dst: &Path) -> Result<u64, String> {
     if !safe_file_name(name) {
         return Err("The destination name is not a plain file name".to_string());
     }
+    if !crate::folders::materialize_file(src) {
+        return Err("The kept song could not be read".to_string());
+    }
     let tmp = parent.join(part_name(name));
-    let result = (|| -> Result<u64, String> {
-        let mut input = std::fs::File::open(src).map_err(|error| format!("The kept song could not be read — {error}"))?;
-        let mut output = std::fs::File::create(&tmp).map_err(|error| format!("The copy could not be written — {error}"))?;
-        let mut buf = [0u8; 64 * 1024];
-        let mut total = 0u64;
-        loop {
-            let read = input.read(&mut buf).map_err(|error| error.to_string())?;
-            if read == 0 {
-                break;
+    let source = src.to_path_buf();
+    let writing = tmp.clone();
+    let result = crate::folders::coordinated_write(&writing, move |output_path| {
+        let built: Result<u64, String> = (|| -> Result<u64, String> {
+            let mut input = std::fs::File::open(&source).map_err(|error| format!("The kept song could not be read — {error}"))?;
+            let mut output = std::fs::File::create(output_path).map_err(|error| format!("The copy could not be written — {error}"))?;
+            let mut buf = [0u8; 64 * 1024];
+            let mut total = 0u64;
+            loop {
+                let read = input.read(&mut buf).map_err(|error| error.to_string())?;
+                if read == 0 {
+                    break;
+                }
+                output.write_all(&buf[..read]).map_err(|error| error.to_string())?;
+                total += read as u64;
             }
-            output.write_all(&buf[..read]).map_err(|error| error.to_string())?;
-            total += read as u64;
-        }
-        output.sync_all().map_err(|error| error.to_string())?;
-        drop(output);
-        if !files_match(src, &tmp)? {
-            return Err("The copied file did not match the original".to_string());
-        }
-        Ok(total)
-    })();
+            output.sync_all().map_err(|error| error.to_string())?;
+            drop(output);
+            if !compare_files(&source, output_path)? {
+                return Err("The copied file did not match the original".to_string());
+            }
+            Ok(total)
+        })();
+        Ok(built)
+    });
+    let result = result.map_err(|error| error.to_string()).and_then(|built| built);
     match result {
-        Ok(total) => match std::fs::rename(&tmp, dst) {
+        Ok(total) => match crate::folders::rename_file(&tmp, dst) {
             Ok(()) => Ok(total),
             Err(error) => {
-                let _ = std::fs::remove_file(&tmp);
+                let _ = crate::folders::remove_file(&tmp);
                 Err(format!("The copied song could not be finished — {error}"))
             }
         },
         Err(error) => {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = crate::folders::remove_file(&tmp);
             Err(error)
         }
     }
@@ -514,8 +538,11 @@ pub fn commit_folder_song(
     }
     let target = dir.join(&entry.file);
     if let Some(existing) = manifest.get(&entry.id).cloned() {
-        if existing.file == entry.file && target.is_file() && files_match(part, &target)? {
-            let _ = std::fs::remove_file(part);
+        if existing.file == entry.file
+            && crate::folders::materialize_file(&target)
+            && files_match(part, &target)?
+        {
+            let _ = crate::folders::remove_file(part);
             if let Ok(meta) = std::fs::metadata(&target) {
                 entry.bytes = meta.len();
             }
@@ -526,13 +553,13 @@ pub fn commit_folder_song(
             return Ok(());
         }
     }
-    if let Err(error) = std::fs::rename(part, &target) {
-        let _ = std::fs::remove_file(part);
+    if let Err(error) = crate::folders::rename_file(part, &target) {
+        let _ = crate::folders::remove_file(part);
         return Err(format!("The song could not be finished — {error}"));
     }
     if let Some(existing) = manifest.get(&entry.id).cloned() {
         if existing.file != entry.file && safe_file_name(&existing.file) {
-            let _ = std::fs::remove_file(dir.join(&existing.file));
+            let _ = crate::folders::remove_file(&dir.join(&existing.file));
         }
     }
     manifest.insert(entry);
@@ -542,80 +569,187 @@ pub fn commit_folder_song(
     Ok(())
 }
 
-/// Copy or merge kept songs into a destination folder, verifying every copy before the
-/// destination manifest is written. Returns the destination manifest; the caller decides
-/// when originals are safe to remove (only after this succeeded).
+/// A destination folder's manifest before a staged migration touched it, so a rollback can
+/// put that folder back the way it was.
+enum ManifestSnapshot {
+    Absent,
+    Bytes(Vec<u8>),
+    Unreadable,
+}
+
+fn snapshot_manifest(dir: &Path) -> ManifestSnapshot {
+    let path = dir.join(MANIFEST_FILE);
+    if !crate::folders::exists(&path) {
+        return ManifestSnapshot::Absent;
+    }
+    match crate::folders::read_to_string(&path) {
+        Ok(text) => ManifestSnapshot::Bytes(text.into_bytes()),
+        Err(_) => ManifestSnapshot::Unreadable,
+    }
+}
+
+fn restore_manifest(dir: &Path, snapshot: &ManifestSnapshot) {
+    let path = dir.join(MANIFEST_FILE);
+    match snapshot {
+        ManifestSnapshot::Absent => {
+            if crate::folders::exists(&path) {
+                let _ = crate::folders::remove_file(&path);
+            }
+        }
+        ManifestSnapshot::Bytes(bytes) => {
+            let _ = crate::folders::write_bytes(&path, bytes);
+        }
+        ManifestSnapshot::Unreadable => {}
+    }
+}
+
 struct SourceItem {
     entry: Entry,
     source: PathBuf,
 }
 
-fn migrate_items(items: &[SourceItem], dst_dir: &Path) -> Result<FolderManifest, String> {
-    std::fs::create_dir_all(dst_dir)
-        .map_err(|error| format!("The keep folder could not be opened — {error}"))?;
-    let mut manifest = sync_folder(dst_dir)?;
-    let mut created: Vec<PathBuf> = Vec::new();
-    let mut old_to_remove: Vec<PathBuf> = Vec::new();
-    let result = (|| -> Result<(), String> {
-        for item in items {
-            let source = &item.source;
-            if !source.is_file() {
-                continue;
-            }
-            let mut entry = item.entry.clone();
-            if let Ok(meta) = std::fs::metadata(source) {
-                entry.bytes = meta.len();
-            }
-            let existing = manifest.get(&entry.id).cloned();
-            if let Some(existing) = &existing {
-                if safe_file_name(&existing.file) {
-                    let target = dst_dir.join(&existing.file);
-                    if target.is_file() && files_match(source, &target)? {
-                        entry.file = existing.file.clone();
-                        manifest.insert(entry);
-                        continue;
-                    }
-                }
-            }
-            let target_name = display_name(&entry.id, &entry.title, &entry.artist, &entry.suffix);
-            entry.file = target_name.clone();
-            let target = dst_dir.join(&target_name);
-            let existed = target.exists();
-            copy_verify(source, &target)?;
-            if !existed {
-                created.push(target);
-            }
-            if let Some(existing) = &existing {
-                if existing.file != target_name && safe_file_name(&existing.file) {
-                    old_to_remove.push(dst_dir.join(&existing.file));
-                }
-            }
-            manifest.insert(entry);
-        }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        for path in created {
-            let _ = std::fs::remove_file(path);
-        }
-        return Err(error);
-    }
-    if let Err(error) = manifest.save(dst_dir) {
-        for path in created {
-            let _ = std::fs::remove_file(path);
-        }
-        return Err(format!("The keep manifest could not be written — {error}"));
-    }
-    for path in old_to_remove {
-        let _ = std::fs::remove_file(path);
-    }
-    Ok(manifest)
+/// Copy or merge kept songs into a destination folder, verifying every copy before the
+/// destination manifest is written. Returns the destination manifest, the destination files
+/// this run created, older destination files to remove only after commit, and the manifest
+/// snapshot for a rollback; originals are untouched until the caller commits.
+struct MigratedDestination {
+    manifest: FolderManifest,
+    created: Vec<PathBuf>,
+    old_to_remove: Vec<PathBuf>,
+    snapshot: ManifestSnapshot,
 }
 
-/// Move the app's inside-storage songs into a chosen folder. Originals (and the app index) are
-/// removed only after every copy has verified and the folder manifest is written; on any
-/// failure the app keeps its copies and still holds the collection.
-pub fn migrate_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<FolderManifest, String> {
+fn migrate_items(items: &[SourceItem], dst_dir: &Path) -> Result<MigratedDestination, String> {
+    std::fs::create_dir_all(dst_dir)
+        .map_err(|error| format!("The keep folder could not be opened — {error}"))?;
+    let snapshot = snapshot_manifest(dst_dir);
+    let mut created: Vec<PathBuf> = Vec::new();
+    match migrate_items_into(items, dst_dir, &mut created) {
+        Ok((manifest, old_to_remove)) => Ok(MigratedDestination {
+            manifest,
+            created,
+            old_to_remove,
+            snapshot,
+        }),
+        Err(error) => {
+            // Nothing this migration wrote should stay listed or on disk in the destination.
+            for path in &created {
+                let _ = crate::folders::remove_file(path);
+            }
+            restore_manifest(dst_dir, &snapshot);
+            Err(error)
+        }
+    }
+}
+
+fn migrate_items_into(
+    items: &[SourceItem],
+    dst_dir: &Path,
+    created: &mut Vec<PathBuf>,
+) -> Result<(FolderManifest, Vec<PathBuf>), String> {
+    let mut manifest = sync_folder(dst_dir)?;
+    let mut old_to_remove: Vec<PathBuf> = Vec::new();
+    for item in items {
+        let source = &item.source;
+        if !crate::folders::materialize_file(source) {
+            continue;
+        }
+        let mut entry = item.entry.clone();
+        if let Ok(meta) = std::fs::metadata(source) {
+            entry.bytes = meta.len();
+        }
+        let existing = manifest.get(&entry.id).cloned();
+        if let Some(existing) = &existing {
+            if safe_file_name(&existing.file) {
+                let target = dst_dir.join(&existing.file);
+                if crate::folders::materialize_file(&target)
+                    && files_match(source, &target)?
+                {
+                    entry.file = existing.file.clone();
+                    manifest.insert(entry);
+                    continue;
+                }
+            }
+        }
+        let target_name = display_name(&entry.id, &entry.title, &entry.artist, &entry.suffix);
+        entry.file = target_name.clone();
+        let target = dst_dir.join(&target_name);
+        let existed = crate::folders::exists(&target);
+        copy_verify(source, &target)?;
+        if !existed {
+            created.push(target);
+        }
+        if let Some(existing) = &existing {
+            if existing.file != target_name && safe_file_name(&existing.file) {
+                old_to_remove.push(dst_dir.join(&existing.file));
+            }
+        }
+        manifest.insert(entry);
+    }
+    manifest
+        .save(dst_dir)
+        .map_err(|error| format!("The keep manifest could not be written — {error}"))?;
+    Ok((manifest, old_to_remove))
+}
+
+/// A migration whose destination copies have verified and whose destination manifest is
+/// written, but whose originals are still untouched. The caller commits its own state (the
+/// bookmark record and active storage) and only then calls `finish_*`; `rollback` removes the
+/// copies this migration created, restores the destination manifest and leaves old storage
+/// whole.
+struct StagedMigration {
+    manifest: FolderManifest,
+    items: Vec<SourceItem>,
+    dst_dir: PathBuf,
+    created: Vec<PathBuf>,
+    old_to_remove: Vec<PathBuf>,
+    snapshot: ManifestSnapshot,
+    old_manifest: Option<FolderManifest>,
+}
+
+impl StagedMigration {
+    fn rollback(&self) {
+        for path in &self.created {
+            let _ = crate::folders::remove_file(path);
+        }
+        restore_manifest(&self.dst_dir, &self.snapshot);
+    }
+
+    fn finish_app(self, app_dir: &Path) -> Result<FolderManifest, String> {
+        let manifest = self.manifest;
+        let ids: Vec<String> = self.items.iter().map(|item| item.entry.id.clone()).collect();
+        for item in &self.items {
+            let _ = crate::folders::remove_file(&item.source);
+        }
+        let mut index = Index::load(app_dir);
+        index.entries.retain(|row| !ids.iter().any(|id| id == &row.id));
+        index
+            .save(app_dir)
+            .map_err(|error| format!("The keep index could not be written — {error}"))?;
+        for path in &self.old_to_remove {
+            let _ = crate::folders::remove_file(path);
+        }
+        Ok(manifest)
+    }
+
+    fn finish_folder(self, old_dir: &Path) -> Result<FolderManifest, String> {
+        let manifest = self.manifest;
+        let ids: Vec<String> = self.items.iter().map(|item| item.entry.id.clone()).collect();
+        for item in &self.items {
+            let _ = crate::folders::remove_file(&item.source);
+        }
+        let mut old = self.old_manifest.unwrap_or_default();
+        old.entries.retain(|entry| !ids.iter().any(|id| id == &entry.id));
+        old.save(old_dir)
+            .map_err(|error| format!("The keep manifest could not be written — {error}"))?;
+        for path in &self.old_to_remove {
+            let _ = crate::folders::remove_file(path);
+        }
+        Ok(manifest)
+    }
+}
+
+fn stage_app_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<StagedMigration, String> {
     let index = Index::load(app_dir);
     let items: Vec<SourceItem> = index
         .entries
@@ -626,22 +760,23 @@ pub fn migrate_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<FolderMani
             let entry = Entry::from_kept(row.clone(), file_name(&row.id, &row.suffix));
             SourceItem { entry, source }
         })
-        .filter(|item| item.source.is_file())
+        .filter(|item| crate::folders::materialize_file(&item.source))
         .collect();
-    let manifest = migrate_items(&items, folder_dir)?;
-    for item in &items {
-        std::fs::remove_file(&item.source).ok();
-    }
-    Index::default()
-        .save(app_dir)
-        .map_err(|error| format!("The keep index could not be written — {error}"))?;
-    Ok(manifest)
+    let outcome = migrate_items(&items, folder_dir)?;
+    Ok(StagedMigration {
+        manifest: outcome.manifest,
+        items,
+        dst_dir: folder_dir.to_path_buf(),
+        created: outcome.created,
+        old_to_remove: outcome.old_to_remove,
+        snapshot: outcome.snapshot,
+        old_manifest: None,
+    })
 }
 
-/// Move kept songs from one chosen folder to another. Only manifest-listed files are removed
-/// from the old folder; unrelated files stay.
-pub fn migrate_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<FolderManifest, String> {
+fn stage_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<StagedMigration, String> {
     let old = sync_folder(old_dir)?;
+    let old_manifest = old.clone();
     let items: Vec<SourceItem> = old
         .entries
         .into_iter()
@@ -650,16 +785,33 @@ pub fn migrate_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<Folder
             let source = old_dir.join(&entry.file);
             SourceItem { entry, source }
         })
-        .filter(|item| item.source.is_file())
+        .filter(|item| crate::folders::materialize_file(&item.source))
         .collect();
-    let manifest = migrate_items(&items, new_dir)?;
-    for item in &items {
-        std::fs::remove_file(&item.source).ok();
-    }
-    FolderManifest::default()
-        .save(old_dir)
-        .map_err(|error| format!("The keep manifest could not be written — {error}"))?;
-    Ok(manifest)
+    let outcome = migrate_items(&items, new_dir)?;
+    Ok(StagedMigration {
+        manifest: outcome.manifest,
+        items,
+        dst_dir: new_dir.to_path_buf(),
+        created: outcome.created,
+        old_to_remove: outcome.old_to_remove,
+        snapshot: outcome.snapshot,
+        old_manifest: Some(old_manifest),
+    })
+}
+
+/// Move the app's inside-storage songs into a chosen folder. Originals (and the app index) are
+/// removed only after every copy has verified and the folder manifest is written; on any
+/// failure the app keeps its copies and still holds the collection.
+pub fn migrate_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<FolderManifest, String> {
+    let staged = stage_app_to_folder(app_dir, folder_dir)?;
+    staged.finish_app(app_dir)
+}
+
+/// Move kept songs from one chosen folder to another. Only manifest-listed files are removed
+/// from the old folder; unrelated files stay.
+pub fn migrate_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<FolderManifest, String> {
+    let staged = stage_folder_to_folder(old_dir, new_dir)?;
+    staged.finish_folder(old_dir)
 }
 
 /// Which storage kind a kept-song folder is.
@@ -742,6 +894,13 @@ struct StorageInner {
     data_dir: PathBuf,
     app_dir: PathBuf,
     can_choose: bool,
+    bookmarks: crate::folders::BookmarkStore,
+}
+
+impl Drop for StorageInner {
+    fn drop(&mut self) {
+        self.bookmarks.release_platform();
+    }
 }
 
 /// The active storage, shared between the commands and the loopback listener. Cloning is cheap:
@@ -758,24 +917,35 @@ impl SharedStorage {
             std::env::temp_dir().join(format!("hardlylistening-player-{}", std::process::id()))
         });
         let app_dir = keep_dir(&data_dir);
+        let bookmarks = crate::folders::BookmarkStore::new(&data_dir);
         let active = match restored {
-            Some(restored) if restored.connected => ActiveStorage::Folder {
-                dir: restored.dir,
-                label: restored.label,
-                bookmark: restored.bookmark,
-                connected: true,
-                reason: String::new(),
-            },
-            Some(restored) => ActiveStorage::Folder {
-                dir: None,
-                label: restored.label,
-                bookmark: restored.bookmark,
-                connected: false,
-                reason: restored.reason,
-            },
+            Some(restored) => {
+                let connected = restored.connected && restored.dir.is_some();
+                ActiveStorage::Folder {
+                    dir: restored.dir,
+                    label: restored.label,
+                    bookmark: restored.bookmark,
+                    connected,
+                    reason: if connected {
+                        String::new()
+                    } else {
+                        restored.reason
+                    },
+                }
+            }
             None => ActiveStorage::App { dir: app_dir.clone() },
         };
-        Self::with(data_dir, app_dir, active, crate::folders::can_choose())
+        if let ActiveStorage::Folder {
+            dir: Some(dir),
+            connected: true,
+            ..
+        } = &active
+        {
+            // `restore_folder` already opened the security scope on the platform side; the
+            // store starts holding that same directory so it can stop it exactly once later.
+            bookmarks.seed_held(dir.clone());
+        }
+        Self::with(data_dir, app_dir, active, crate::folders::can_choose(), bookmarks)
     }
 
     /// A storage whose active folder is a specific directory (tests and simple hosts).
@@ -784,11 +954,13 @@ impl SharedStorage {
             .parent()
             .map(|parent| parent.to_path_buf())
             .unwrap_or_else(|| app_dir.clone());
+        let bookmarks = crate::folders::BookmarkStore::new(&data_dir);
         Self::with(
             data_dir,
             app_dir.clone(),
             ActiveStorage::App { dir: app_dir },
             false,
+            bookmarks,
         )
     }
 
@@ -797,6 +969,7 @@ impl SharedStorage {
         app_dir: PathBuf,
         active: ActiveStorage,
         can_choose: bool,
+        bookmarks: crate::folders::BookmarkStore,
     ) -> SharedStorage {
         SharedStorage {
             inner: Arc::new(StorageInner {
@@ -804,6 +977,7 @@ impl SharedStorage {
                 data_dir,
                 app_dir,
                 can_choose,
+                bookmarks,
             }),
         }
     }
@@ -1215,6 +1389,11 @@ pub fn answer(
     let Some((file, suffix)) = located else {
         return reply(stream, 404, "Not Found", &[], b"", None);
     };
+    // On iOS a chosen folder may hold an iCloud placeholder: ask for its download and only
+    // serve it once its bytes are readable here.
+    if !crate::folders::materialize_file(&file) {
+        return reply(stream, 404, "Not Found", &[], b"", None);
+    }
     let Ok(meta) = std::fs::metadata(&file) else {
         return reply(stream, 404, "Not Found", &[], b"", None);
     };
@@ -1526,7 +1705,7 @@ async fn fetch_into(
             .map_err(|error| Failure::config(format!("The song could not be saved — {error}")))?;
     }
     if written == 0 {
-        let _ = std::fs::remove_file(&part);
+        let _ = crate::folders::remove_file(&part);
         return Err(Failure::transport("The server sent no audio for that song"));
     }
 
@@ -1543,14 +1722,14 @@ async fn fetch_into(
     match mode {
         StorageMode::App => {
             let fin = dir.join(&final_name);
-            std::fs::rename(&part, &fin)
+            crate::folders::rename_file(&part, &fin)
                 .map_err(|error| Failure::config(format!("The song could not be finished — {error}")))?;
             let mut index = Index::load(&dir);
             // A re-keep can change the extension (a server that now serves flac), and the old
             // file would then be an orphan beside the new one.
             if let Some(old) = index.get(&row.id).cloned() {
                 if old.suffix != row.suffix {
-                    let _ = std::fs::remove_file(dir.join(file_name(&old.id, &old.suffix)));
+                    let _ = crate::folders::remove_file(&dir.join(file_name(&old.id, &old.suffix)));
                 }
             }
             index.insert(row.clone());
@@ -1587,6 +1766,20 @@ pub fn keep_list(_app: AppHandle, storage: State<'_, SharedStorage>) -> Vec<Kept
     }
 }
 
+/// Delete one file this app holds, tolerating one that is already gone. A refusal is reported
+/// rather than hidden so the list is never silently cleared around a file still on disk.
+fn remove_kept_file(path: &Path) -> std::io::Result<()> {
+    // A plain existence check does not ask iCloud to download a placeholder just to delete it.
+    if !path.exists() {
+        return Ok(());
+    }
+    match crate::folders::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Forget a song and free its bytes.
 #[tauri::command(rename_all = "camelCase")]
 pub fn keep_remove(
@@ -1598,27 +1791,33 @@ pub fn keep_remove(
     match mode {
         StorageMode::App => {
             let mut index = Index::load(&dir);
-            let Some(row) = index.remove(&song_id) else {
+            let Some(row) = index.get(&song_id).cloned() else {
                 return Ok(());
             };
             if safe_id(&row.id) {
-                let _ = std::fs::remove_file(dir.join(file_name(&row.id, &row.suffix)));
+                remove_kept_file(&dir.join(file_name(&row.id, &row.suffix))).map_err(|error| {
+                    Failure::config(format!("The kept song could not be deleted — {error}"))
+                })?;
             }
+            index.remove(&song_id);
             index
                 .save(&dir)
                 .map_err(|error| Failure::config(format!("The keep index could not be written — {error}")))?;
         }
         StorageMode::Folder => {
             let mut manifest = sync_folder(&dir).map_err(Failure::config)?;
-            let Some(row) = manifest.remove(&song_id) else {
+            let Some(row) = manifest.get(&song_id).cloned() else {
                 return Ok(());
             };
+            if safe_file_name(&row.file) {
+                remove_kept_file(&dir.join(&row.file)).map_err(|error| {
+                    Failure::config(format!("The kept song could not be deleted — {error}"))
+                })?;
+            }
+            manifest.remove(&song_id);
             manifest.save(&dir).map_err(|error| {
                 Failure::config(format!("The keep manifest could not be written — {error}"))
             })?;
-            if safe_file_name(&row.file) {
-                let _ = std::fs::remove_file(dir.join(&row.file));
-            }
         }
     }
     Ok(())
@@ -1636,7 +1835,9 @@ pub fn keep_clear(
             let index = Index::load(&dir);
             for row in &index.entries {
                 if safe_id(&row.id) {
-                    let _ = std::fs::remove_file(dir.join(file_name(&row.id, &row.suffix)));
+                    remove_kept_file(&dir.join(file_name(&row.id, &row.suffix))).map_err(|error| {
+                        Failure::config(format!("The kept song could not be deleted — {error}"))
+                    })?;
                 }
             }
             Index::default()
@@ -1647,7 +1848,9 @@ pub fn keep_clear(
             let manifest = sync_folder(&dir).map_err(Failure::config)?;
             for row in &manifest.entries {
                 if safe_file_name(&row.file) {
-                    let _ = std::fs::remove_file(dir.join(&row.file));
+                    remove_kept_file(&dir.join(&row.file)).map_err(|error| {
+                        Failure::config(format!("The kept song could not be deleted — {error}"))
+                    })?;
                 }
             }
             FolderManifest::default().save(&dir).map_err(|error| {
@@ -1675,7 +1878,9 @@ pub fn keep_source(
             index
                 .get(&song_id)
                 .filter(|row| safe_id(&row.id))
-                .map(|row| dir.join(file_name(&row.id, &row.suffix)).is_file())
+                .map(|row| {
+                    crate::folders::materialize_file(&dir.join(file_name(&row.id, &row.suffix)))
+                })
                 .unwrap_or(false)
         }
         ActiveStorage::Folder {
@@ -1687,7 +1892,7 @@ pub fn keep_source(
             manifest
                 .get(&song_id)
                 .filter(|row| safe_id(&row.id) && safe_file_name(&row.file))
-                .map(|row| dir.join(&row.file).is_file())
+                .map(|row| crate::folders::materialize_file(&dir.join(&row.file)))
                 .unwrap_or(false)
         }
         _ => false,
@@ -1732,35 +1937,76 @@ fn same_dir(left: &Path, right: &Path) -> bool {
     }
 }
 
+enum SwitchPlan {
+    App(StagedMigration),
+    FolderMove { old: PathBuf, staged: StagedMigration },
+    Same,
+    Fresh,
+}
+
 fn switch_to_folder(storage: &SharedStorage, choice: crate::folders::FolderChoice) -> Result<(), Failure> {
     let active = storage.active();
-    match active {
-        ActiveStorage::App { .. } => {
-            migrate_to_folder(&storage.app_dir(), &choice.dir).map_err(Failure::config)?;
-        }
+    let planned: Result<SwitchPlan, String> = match &active {
+        ActiveStorage::App { .. } => stage_app_to_folder(&storage.app_dir(), &choice.dir)
+            .map(SwitchPlan::App),
         ActiveStorage::Folder {
             connected: true,
             dir: Some(old),
             ..
         } => {
-            if same_dir(&old, &choice.dir) {
-                sync_folder(&choice.dir).map_err(Failure::config)?;
+            if same_dir(old, &choice.dir) {
+                sync_folder(&choice.dir).map(|_| SwitchPlan::Same)
             } else {
-                migrate_folder_to_folder(&old, &choice.dir).map_err(Failure::config)?;
+                stage_folder_to_folder(old, &choice.dir).map(|staged| SwitchPlan::FolderMove {
+                    old: old.clone(),
+                    staged,
+                })
             }
         }
         ActiveStorage::Folder { .. } => {
             // A disconnected folder is not a source; the person re-picked a folder fresh.
-            sync_folder(&choice.dir).map_err(Failure::config)?;
+            sync_folder(&choice.dir).map(|_| SwitchPlan::Fresh)
         }
-    }
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(error) => {
+            crate::folders::stop_scope(&choice.dir);
+            return Err(Failure::config(error));
+        }
+    };
+    // The bookmark record is the commit point: only once it is written (and the old scope's
+    // directory displaced, not yet stopped) may originals be removed.
+    let previous = match storage.inner.bookmarks.save_and_swap_platform(&choice) {
+        Ok(previous) => previous,
+        Err(error) => {
+            match &plan {
+                SwitchPlan::App(staged)
+                | SwitchPlan::FolderMove { staged, .. } => staged.rollback(),
+                SwitchPlan::Same | SwitchPlan::Fresh => {}
+            }
+            return Err(Failure::config(error));
+        }
+    };
     storage.set_active(ActiveStorage::Folder {
-        dir: Some(choice.dir),
-        label: choice.label,
-        bookmark: choice.bookmark,
+        dir: Some(choice.dir.clone()),
+        label: choice.label.clone(),
+        bookmark: choice.bookmark.clone(),
         connected: true,
         reason: String::new(),
     });
+    match plan {
+        SwitchPlan::App(staged) => {
+            let _ = staged.finish_app(&storage.app_dir());
+        }
+        SwitchPlan::FolderMove { old, staged } => {
+            let _ = staged.finish_folder(&old);
+        }
+        SwitchPlan::Same | SwitchPlan::Fresh => {}
+    }
+    if let Some(previous) = previous {
+        crate::folders::stop_scope(&previous);
+    }
     Ok(())
 }
 
