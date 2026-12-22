@@ -34,7 +34,7 @@ Every needle is read from a live source at test time; nothing below is a remembe
 | the absence is not vacuous | `/rest/`, `getAlbumList2`, `search3` present | an empty or non-client build passing the line above by having nothing in it |
 | no offline/download machinery | the ten `offline_*` command names, `downloadUrl`, `/download`, and the four deleted module paths | a kept copy of the removed feature, in the build or in `ui/src` / `src-tauri/src` |
 | no acquisition vocabulary | a phrase list (see below) | copy that offers a source page as a library download |
-| a kept copy is ids, not addresses | the five `keep_*` signatures in `src-tauri/src/keep.rs`, and the `subsonic::stream_url` call that resolves the origin | a `keep_*` command that takes a URL, an origin or a host — a page able to point the fetcher anywhere |
+| a kept copy is ids, not addresses | the seven `keep_*` signatures in `src-tauri/src/keep.rs`, and the `subsonic::stream_url` call that resolves the origin | a `keep_*` command that takes a URL, an origin or a host — a page able to point the fetcher anywhere |
 | the audit bites | a copy of the build with a private route, `offline_manifest` and "download album" planted in it | an audit that cannot fail — not evidence |
 
 The `/api/` rule is the load-bearing one and it is unusual enough to state plainly: it is not
@@ -73,14 +73,23 @@ Keeping a song is a fetch, so the honest question is what makes it not acquisiti
   title, artist, album, suffix. `keep.rs` calls `subsonic::stream_url`, which reads the bound
   account's origin and credential out of the registry and the keychain. No payload can name a
   host, so the page cannot ask Rust to fetch anything the account was not already allowed to
-  stream. The test reads the five signatures and fails on `url:`, `origin:`, `address:` or
-  `host:` in any of them.
+  stream. The test reads the seven signatures (`keep_add`, `keep_list`, `keep_remove`,
+  `keep_clear`, `keep_source`, `keep_storage_get`, `keep_storage_choose`) and fails on `url:`,
+  `origin:`, `address:` or `host:` in any of them.
 * **The bytes are the server's own.** The request is the plain `stream` endpoint with no
   `format`, so what is stored is what the server stores — not a re-encode and not a second copy
   fetched from somewhere else.
 * **The address handed back plays, it does not reach out.** `keep_source` answers
   `http://127.0.0.1:<port>/<id>`: this process's own listener, serving a file it already has.
   The page never learns a path and never gets a URL to a remote host.
+* **The page learns words, not paths.** Folder storage keeps the chosen location in Rust
+  (`folders.rs`): the bookmark record file `kept-folder.bookmark` (mode 0600, JSON label +
+  base64), the hidden folder manifest `.hardlylistening-kept.json` (inside-app `index.json`),
+  readable filenames `Artist - Title [id].ext`, staged `.part`/`.tmp` writes, and reconciliation
+  via `sync_folder`/`read_folder`/`scan_recover`. `keep_storage_get` and
+  `keep_storage_choose` return only `{mode, label, connected, canChoose, reason}`. No filesystem
+  path, bookmark or folder URL crosses to the page. Folder mode serves only manifest-listed
+  basenames over the loopback capability URL; unrelated files are never deleted or exposed.
 
 The banned list still does the work it did: `/download` is refused even though the server
 implements it, because a player that can ask for a whole file by route is a player that can be
@@ -89,8 +98,11 @@ feature itself — the index, the loopback listener, the player's kept-copy-firs
 still unverified — is [`kept-copies.md`](kept-copies.md).
 
 Measured on the kept-copies tree: `tests/test_player_store_safe.py` **10 tests, OK**. The build
-it audits is three files — `index.html`, one CSS asset, one JS asset. Five `keep_*` commands
-are in it, and no `/download`, `downloadUrl` or `offline_*` name is.
+it audits is three files — `index.html`, one CSS asset, one JS asset. The seven `keep_*` commands
+are in it (`keep_add`, `keep_clear`, `keep_list`, `keep_remove`, `keep_source`,
+`keep_storage_choose`, `keep_storage_get`), both allowed social reads are present
+(`/api/v1/capabilities` and `/api/v1/social/activity`), and no `/download`, `downloadUrl` or
+`offline_*` name is.
 
 ## How it runs
 
@@ -122,10 +134,12 @@ python3 -m unittest tests.test_player_store_safe -v      # 10 tests, OK
 cd player/ui && npm run build && cd ../..
 find player/ui/dist -type f | sort                       # index.html + one CSS + one JS
 grep -oI '/api/[A-Za-z0-9_./-]*' player/ui/dist/assets/*.js | sort -u
-#   /api/v1/capabilities        the probe, and nothing else
-grep -oI 'offline_[a-z]*\|downloadUrl' player/ui/dist/assets/*.js     # no output
-grep -oI 'keep_[a-z]*' player/ui/dist/assets/*.js | sort -u
+#   /api/v1/capabilities
+#   /api/v1/social/activity
+grep -oI 'offline_[a-z_]*\|downloadUrl' player/ui/dist/assets/*.js     # no output
+grep -oI 'keep_[a-z_]*' player/ui/dist/assets/*.js | sort -u
 #   keep_add keep_clear keep_list keep_remove keep_source
+#   keep_storage_choose keep_storage_get
 ```
 
 Anything under `/api/` other than the two social reads is the failure this document is about.
