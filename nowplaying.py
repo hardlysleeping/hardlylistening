@@ -22,7 +22,7 @@ def schema(store):
         store.conn.commit()
 
 
-def get(store, uid):
+def get(store, uid, viewer=None):
     schema(store)
     with store.lock:
         row = store.conn.execute('SELECT payload, updated FROM listening_now WHERE member_id=?',
@@ -34,6 +34,15 @@ def get(store, uid):
     except Exception:
         return None
     state['updated'] = row['updated']
+    private = bool(state.get('incognito'))
+    if viewer is None or viewer != uid:
+        # A state saved while incognito is on is not returned to anyone else, including an
+        # anonymous reader; a public state is returned without the owner-only flag.
+        if private:
+            return None
+        state.pop('incognito', None)
+        return state
+    state['incognito'] = private
     return state
 
 
@@ -55,8 +64,12 @@ def put(store, uid, state):
         position = max(0.0, min(float(state.get('time') or 0), 24 * 3600))
     except (TypeError, ValueError):
         position = 0.0
+    import incognito
+    # The visibility of a saved state is the server-side setting at write time; a client
+    # cannot mark its own bookmark private or public.
     clean = {'id': track, 'queue': ids, 'time': position,
-             'index': ids.index(track) if track in ids else -1}
+             'index': ids.index(track) if track in ids else -1,
+             'incognito': bool(incognito.get(store, uid))}
     now = time.time()
     schema(store)
     with store.lock:
@@ -72,7 +85,7 @@ def dispatch(handler, store, security):
     uid = member['id']
     if handler.command == 'GET':
         security.limit(uid, 'now', 120)
-        handler.json({'state': get(store, uid)})
+        handler.json({'state': get(store, uid, viewer=uid)})
         return
     if handler.command != 'POST':
         raise Denied(405, 'Method not allowed')

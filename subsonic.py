@@ -72,7 +72,8 @@ EXTENSIONS = [{'name': 'formPost', 'versions': [1]},
               {'name': 'songLyrics', 'versions': [1]},
               {'name': 'transcoding', 'versions': [1]},
               {'name': 'hardlyActivity', 'versions': [1]},
-              {'name': 'hardlyHistory', 'versions': [1]}]
+              {'name': 'hardlyHistory', 'versions': [1]},
+              {'name': 'hardlyIncognito', 'versions': [1]}]
 
 NOT_IMPLEMENTED = {
     'hls',
@@ -827,7 +828,7 @@ def handle(endpoint, params, multi, ctx):
         return {}
     if endpoint in ('getPlayQueue', 'getPlayQueueByIndex'):
         import nowplaying
-        state = nowplaying.get(store, uid) or {}
+        state = nowplaying.get(store, uid, viewer=uid) or {}
         entry = [s for track_id in state.get('queue') or [] for s in songs if s['id'] == str(track_id)]
         current = next((s for s in songs if s['id'] == str(state.get('id') or '')), None)
         return {'playQueue': {'current': current['id'] if current else '',
@@ -852,7 +853,8 @@ def handle(endpoint, params, multi, ctx):
             item.update({'username': ctx.get('username') or uid,
                          'minutesAgo': max(0, int((time.time() - updated) // 60)) if updated else 0,
                          'playerId': ctx.get('username') or uid,
-                         'playerName': ctx.get('device_label') or 'HardlyListening'})
+                         'playerName': ctx.get('device_label') or 'HardlyListening',
+                         'incognito': bool(state.get('incognito'))})
             entry.append(item)
         return {'nowPlaying': {'entry': entry}}
 

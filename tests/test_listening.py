@@ -283,3 +283,43 @@ class ListeningHTTP(unittest.TestCase):
         q = urlencode(dict(u=self.device['username'], p=self.device['password'], f='json'))
         code, _, raw = self.request('/rest/ping.view', 'POST', {'Content-Type': 'application/x-www-form-urlencoded'}, q)
         self.assertEqual(json.loads(raw)['subsonic-response']['status'], 'ok')
+
+    def second_member_headers(self, uid='u2'):
+        with self.store.lock:
+            self.store.conn.execute(
+                "INSERT OR REPLACE INTO members(id,email,role,display_name) VALUES(?,?,'member','Two')",
+                (uid, uid + '@example.com'))
+            self.store.conn.commit()
+        return {'Cookie': self.token(uid), 'Origin': 'https://music.example'}
+
+    def test_incognito_toggle_defaults_persists_and_is_member_scoped(self):
+        self.assertEqual(self.api('incognito'), (200, {'incognito': False}))
+        self.assertEqual(self.api('incognito', {'incognito': True}),
+                         (200, {'incognito': True}))
+        self.assertEqual(self.api('incognito'), (200, {'incognito': True}))
+        other = self.second_member_headers()
+        self.assertEqual(self.api('incognito', None, other), (200, {'incognito': False}))
+        self.assertEqual(self.api('incognito', {'incognito': True}, other),
+                         (200, {'incognito': True}))
+        # Turning it on for the second member does not change the first.
+        self.assertEqual(self.api('incognito'), (200, {'incognito': True}))
+        self.assertEqual(self.api('incognito', {'incognito': False}),
+                         (200, {'incognito': False}))
+        self.assertEqual(self.api('incognito', None, other), (200, {'incognito': True}))
+
+    def test_incognito_toggle_requires_auth_csrf_and_strict_bool(self):
+        self.assertEqual(self.api('incognito', headers={})[0], 401)
+        self.assertEqual(self.api('incognito', {'incognito': True}, headers={})[0], 401)
+        code, _ = self.api('incognito', {'incognito': True},
+                           {'Authorization': 'Bearer fixture', 'Origin': 'https://evil.example'})
+        self.assertEqual(code, 403)
+        code, _ = self.api('incognito', {'incognito': True},
+                           {'Authorization': 'Bearer fixture'})
+        self.assertEqual(code, 403)
+        for body in ({}, {'incognito': 1}, {'incognito': 'true'}, {'incognito': None},
+                     {'incognito': True, 'member': 'u2'}):
+            self.assertEqual(self.api('incognito', body)[0], 400, body)
+        self.assertEqual(self.api('incognito')[1], {'incognito': False})
+        # A member id in the query is refused; the setting always belongs to the caller.
+        for query in ('?member=u2', '?member_id=u2', '?id=u2', '?uid=u2', '?user=u2'):
+            self.assertEqual(self.api('incognito' + query)[0], 400, query)

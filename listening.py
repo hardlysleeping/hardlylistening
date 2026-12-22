@@ -81,9 +81,31 @@ def forget_track(store, track_id: int) -> None:
 def browser(handler, store, security):
     if handler.command == 'POST':
         handler.close_connection = True
-    if urlparse(handler.path).path == '/api/listening/now':
+    path_now = urlparse(handler.path).path
+    if path_now == '/api/listening/now':
         import nowplaying
         return nowplaying.dispatch(handler, store, security)
+    if path_now == '/api/listening/incognito':
+        import incognito
+        query = parse_qs(urlparse(handler.path).query)
+        if set(query) & {'member', 'member_id', 'id', 'uid', 'user'}:
+            raise Denied(400, 'Incognito is always the signed-in member')
+        member = security.authenticate(handler, store)
+        uid = member['id']
+        if handler.command == 'GET':
+            security.limit(uid, 'now', 120)
+            handler.json({'incognito': incognito.get(store, uid)})
+            return
+        if handler.command != 'POST':
+            raise Denied(405, 'Method not allowed')
+        security.csrf(handler)
+        security.limit(uid, 'now-write', 120)
+        body = handler.body()
+        if not isinstance(body, dict) or set(body) != {'incognito'} \
+                or type(body['incognito']) is not bool:
+            raise Denied(400, 'incognito must be true or false')
+        handler.json({'incognito': incognito.set(store, uid, body['incognito'])})
+        return
     if urlparse(handler.path).path.startswith('/api/listening/preferences') \
             or urlparse(handler.path).path in ('/api/listening/pin-order', '/api/listening/eq',
                                                '/api/listening/playback',
@@ -104,7 +126,7 @@ def browser(handler, store, security):
         if handler.command != 'GET':
             raise Denied(405, 'Method not allowed')
         import os
-        from urllib.parse import parse_qs, quote as _quote
+        from urllib.parse import quote as _quote
         import zip_export
         security.limit(uid, 'export-zip', 6)
         raw = (parse_qs(urlparse(handler.path).query).get('playlist') or [''])[0]
@@ -344,7 +366,8 @@ def rest(handler, store, security):
                 limit = int(params.get('limit', 80))
                 if not 1 <= limit <= 200:
                     raise Denied(400, 'Invalid activity limit')
-                envelope(handler, params, {'hardlyActivity': {'entry': social_service.feed(store, limit)}})
+                envelope(handler, params, {
+                    'hardlyActivity': {'entry': social_service.feed(store, limit, viewer=uid)}})
                 return
             if endpoint == 'getHardlyMemberProfile':
                 from social import service as social_service
@@ -355,11 +378,11 @@ def rest(handler, store, security):
                     raise Denied(404, 'Unknown member')
                 if period not in stats.PERIODS:
                     raise Denied(400, 'Invalid listening period')
-                profile = social_service.profile(store, target)
+                profile = social_service.profile(store, target, viewer=uid)
                 if profile is None:
                     raise Denied(404, 'Unknown member')
                 if period != 'week':
-                    profile['stats'] = stats.summary(store, target, period)
+                    profile['stats'] = stats.summary(store, target, period, viewer=uid)
                 if profile['stats'] is not None:
                     # The profile page shows a subset of the statistics response. In particular,
                     # the yearly playlist selector is outside the profile and years is a scalar
@@ -375,6 +398,23 @@ def rest(handler, store, security):
                 history = stats.own_history(store, uid)
                 envelope(handler, params, {'hardlyHistory': {'asOf': history['asOf'],
                                                              'entry': history['entries']}})
+                return
+            if endpoint == 'getHardlyIncognito':
+                import incognito
+                envelope(handler, params, {
+                    'hardlyIncognito': {'incognito': incognito.get(store, uid)}})
+                return
+            if endpoint == 'setHardlyIncognito':
+                import incognito
+                raw = str(params.get('incognito', '')).strip().lower()
+                if raw in ('true', '1'):
+                    wanted = True
+                elif raw in ('false', '0'):
+                    wanted = False
+                else:
+                    raise Denied(400, 'incognito must be true or false')
+                envelope(handler, params, {
+                    'hardlyIncognito': {'incognito': incognito.set(store, uid, wanted)}})
                 return
             import subsonic
             import nowplaying
@@ -507,7 +547,7 @@ def rest(handler, store, security):
             'favorites': favorites, 'playlists': playlists, 'links': links, 'art': artwork,
             'find': find, 'page': page, 'playlist': playlist,
             'device_label': device['label'],
-            'now': lambda: nowplaying.get(store, uid),
+            'now': lambda: nowplaying.get(store, uid, viewer=uid),
             'lyrics': lambda track_id: lyrics_for(store, track_id)})
         if payload is not None:
             envelope(handler, params, payload)
