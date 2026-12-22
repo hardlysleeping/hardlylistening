@@ -132,8 +132,6 @@ def profile(store, member_id: str, limit: int = 40, viewer: str | None = None) -
     try:
         import stats as stats_module
         listening_stats = stats_module.summary(store, member_id, "week", viewer=viewer)
-    except TypeError:
-        listening_stats = stats_module.summary(store, member_id, "week")
     except Exception:
         listening_stats = None
 

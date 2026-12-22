@@ -37,11 +37,12 @@ class Stats(unittest.TestCase):
             self.store.conn.commit()
             return cur.lastrowid
 
-    def play(self, track_id, when, member="m-ann", source="web"):
+    def play(self, track_id, when, member="m-ann", source="web", incognito=0):
         with self.store.lock:
             self.store.conn.execute(
-                "INSERT INTO listen_events(ts,member_id,track_id,source) VALUES(?,?,?,?)",
-                (when, member, track_id, source))
+                "INSERT INTO listen_events(ts,member_id,track_id,source,incognito)"
+                " VALUES(?,?,?,?,?)",
+                (when, member, track_id, source, int(incognito)))
             self.store.conn.commit()
 
     # -- windows ---------------------------------------------------------------
@@ -113,6 +114,116 @@ class Stats(unittest.TestCase):
         self.play(track, now - 60, member="m-bob")
         self.assertEqual(stats.totals(self.store, "m-ann", *stats.window("week", now))["plays"], 0)
         self.assertEqual(stats.totals(self.store, "m-bob", *stats.window("week", now))["plays"], 1)
+
+    # -- incognito visibility ---------------------------------------------------
+    def test_public_reads_exclude_incognito_and_owner_includes_it_with_marks(self):
+        now = time.mktime((time.localtime().tm_year, time.localtime().tm_mon,
+                           time.localtime().tm_mday, 12, 0, 0, 0, 0, -1))
+        day = 86400
+        public = self.track("public", artist="Public Artist", album="Public Album")
+        secret1 = self.track("secret one", artist="Secret Artist", album="Secret Album")
+        secret2 = self.track("secret two", artist="Secret Artist", album="Secret Album")
+        other_secret = self.track("bob secret", artist="Bob Artist", album="Bob Album")
+        self.play(public, now - 60)
+        self.play(secret1, now - day, incognito=1)
+        self.play(secret2, now - day + 100, incognito=1)
+        self.play(other_secret, now - 30, member="m-bob", incognito=1)
+        start, end = stats.window("week", now)
+
+        # Default helper calls (no include flag) never leak incognito.
+        self.assertEqual(stats.totals(self.store, "m-ann", start, end)["plays"], 1)
+        self.assertEqual([r["title"] for r in stats.top_tracks(self.store, "m-ann", start, end)],
+                         ["public"])
+        self.assertEqual(stats.streak(self.store, "m-ann", now)["current"], 1)
+        self.assertEqual([y for y in stats.years(self.store, "m-ann")], [time.localtime(now).tm_year])
+
+        for viewer in (None, "m-bob"):
+            result = stats.summary(self.store, "m-ann", "week", now=now, viewer=viewer)
+            self.assertEqual(result["totals"]["plays"], 1)
+            self.assertEqual([r["title"] for r in result["top_tracks"]], ["public"])
+            self.assertNotIn("incognito_plays", result["top_tracks"][0])
+            self.assertEqual([r["artist_name"] for r in result["top_artists"]],
+                             ["Public Artist"])
+            self.assertNotIn("incognito_plays", result["top_artists"][0])
+            self.assertEqual([r["album"] for r in result["top_albums"]], ["Public Album"])
+            self.assertNotIn("incognito_plays", result["top_albums"][0])
+            self.assertEqual(sum(b["plays"] for b in result["day_histogram"]), 1)
+            self.assertEqual(result["streak"]["current"], 1)
+            self.assertEqual([r["artist_name"] for r in result["new_artists"]],
+                             ["Public Artist"])
+            self.assertEqual(result["first_play"]["title"], "public")
+            self.assertEqual(result["busiest_day"]["plays"], 1)
+            self.assertEqual(result["years"], [time.localtime(now).tm_year])
+            self.assertEqual(result["empty"], False)
+
+        own = stats.summary(self.store, "m-ann", "week", now=now, viewer="m-ann")
+        self.assertEqual(own["totals"]["plays"], 3)
+        self.assertEqual(own["totals"]["tracks"], 3)
+        self.assertEqual(own["totals"]["artists"], 2)
+        self.assertEqual(own["totals"]["albums"], 2)
+        tracks = {r["title"]: r for r in own["top_tracks"]}
+        self.assertEqual(set(tracks), {"public", "secret one", "secret two"})
+        self.assertNotIn("incognito_plays", tracks["public"])
+        self.assertEqual(tracks["secret one"]["incognito_plays"], 1)
+        artists = {r["artist_name"]: r for r in own["top_artists"]}
+        self.assertEqual(artists["Secret Artist"]["plays"], 2)
+        self.assertEqual(artists["Secret Artist"]["incognito_plays"], 2)
+        self.assertNotIn("incognito_plays", artists["Public Artist"])
+        albums = {r["album"]: r for r in own["top_albums"]}
+        self.assertEqual(albums["Secret Album"]["incognito_plays"], 2)
+        self.assertNotIn("incognito_plays", albums["Public Album"])
+        self.assertEqual(sum(b["plays"] for b in own["day_histogram"]), 3)
+        self.assertEqual(own["streak"]["current"], 2)
+        self.assertEqual([r["artist_name"] for r in own["new_artists"]],
+                         ["Secret Artist", "Public Artist"])
+        self.assertEqual(own["first_play"]["title"], "secret one")
+        self.assertEqual(own["busiest_day"]["plays"], 2)
+        self.assertEqual(own["years"], [time.localtime(now).tm_year])
+
+    def test_popular_counts_only_public_plus_the_viewers_own_incognito(self):
+        now = time.time()
+        ann_public = self.track("ann public")
+        ann_secret = self.track("ann secret")
+        bob_secret = self.track("bob secret")
+        self.play(ann_public, now - 60)
+        self.play(ann_public, now - 50, member="m-bob")
+        self.play(ann_secret, now - 40, incognito=1)
+        self.play(bob_secret, now - 30, member="m-bob", incognito=1)
+        start, end = now - 3600, now
+
+        anon = stats.popular_tracks(self.store, start, end)
+        self.assertEqual([r["title"] for r in anon], ["ann public"])
+        self.assertEqual(anon[0]["plays"], 2)
+        self.assertEqual(anon[0]["listeners"], 2)
+        self.assertNotIn("incognito_plays", anon[0])
+
+        ann = {r["title"]: r for r in stats.popular_tracks(self.store, start, end, viewer="m-ann")}
+        self.assertEqual(set(ann), {"ann public", "ann secret"})
+        self.assertEqual(ann["ann secret"]["plays"], 1)
+        self.assertEqual(ann["ann secret"]["incognito_plays"], 1)
+        self.assertNotIn("incognito_plays", ann["ann public"])
+
+        bob = {r["title"]: r for r in stats.popular_tracks(self.store, start, end, viewer="m-bob")}
+        self.assertEqual(set(bob), {"ann public", "bob secret"})
+        self.assertEqual(bob["bob secret"]["incognito_plays"], 1)
+        self.assertNotIn("ann secret", bob)
+
+    def test_year_cache_separates_public_and_owner_lists(self):
+        now = time.localtime().tm_year
+        year = time.localtime().tm_year
+        start, _end = stats.year_window(year)
+        public = self.track("year public")
+        secret = self.track("year secret")
+        self.play(public, start + 100)
+        self.play(secret, start + 200, incognito=1)
+        stats.clear_year_cache()
+        public_ids = stats.year_tracks(self.store, "m-ann", year, include_incognito=False)
+        self.assertEqual(public_ids, [public])
+        owner_ids = stats.year_tracks(self.store, "m-ann", year, include_incognito=True)
+        self.assertEqual(set(owner_ids), {public, secret})
+        self.assertEqual(stats.year_cards(self.store, "m-ann")[0]["plays"], 1)
+        own_cards = stats.year_cards(self.store, "m-ann", include_incognito=True)
+        self.assertEqual(own_cards[0]["plays"], 2)
 
     # -- streak and histogram --------------------------------------------------
     def test_streak_survives_today_but_not_a_missed_day(self):
