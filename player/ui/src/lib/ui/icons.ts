@@ -7,6 +7,7 @@
  */
 
 export const SVG = {
+  incognito: (label = "Incognito play", title = "") => incognitoIcon(label, title),
   play: (s: number) =>
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.5-6.86a1 1 0 0 0 0-1.7L9.53 4.29A1 1 0 0 0 8 5.14Z"/></svg>`,
   pause: (s: number) =>
@@ -34,3 +35,18 @@ export const SVG = {
   plus: (s: number) =>
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
 } as const;
+
+/** The hat-and-glasses incognito glyph, matching `web/js/social-feed.js`'s helper. */
+export function incognitoIcon(label = "Incognito play", title = ""): string {
+  const name = escapeAttribute(label);
+  const tip = title ? ` title="${escapeAttribute(title)}"` : "";
+  return `<svg class="incognito-icon" role="img" aria-label="${name}"${tip} viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 11h18"/><path d="M6 11l1.5-4h9L18 11"/><circle cx="7.5" cy="14.5" r="2.5"/><circle cx="16.5" cy="14.5" r="2.5"/><path d="M10 14.5h4"/></svg>`;
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}

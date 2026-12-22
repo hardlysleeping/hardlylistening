@@ -13,6 +13,7 @@ import {
   SocialDenied,
   SocialError,
   SocialUnavailable,
+  normalizeActivity,
   probeSocial,
   readActivity,
 } from "./social";
@@ -212,6 +213,28 @@ describe("reading the feed", () => {
     expect(day.groups["listen"]?.[0]?.track).toEqual({ id: 3, title: "A Song", artist: "Someone" });
     expect(day.groups["playlist"]?.[0]?.title).toBe("A Playlist");
     expect(day.groups["other"]?.[0]?.detail).toBe("joined");
+  });
+
+  it("keeps an incognito listen and defaults the flag to false when it is absent", () => {
+    const items = normalizeActivity([
+      {
+        kind: "day",
+        member_id: "m1",
+        member: "Alex",
+        day: "2026-12-19",
+        counts: { listen: 2 },
+        groups: {
+          listen: [
+            { id: 1, title: "Secret", artist_name: "Aiko", incognito: true },
+            { id: 2, title: "Public", artist_name: "Aiko" },
+          ],
+        },
+      },
+    ]);
+    const day = items[0];
+    if (day?.kind !== "day") throw new Error("the row is a day card");
+    expect(day.groups["listen"]?.[0]?.incognito).toBe(true);
+    expect(day.groups["listen"]?.[1]?.incognito).toBe(false);
   });
 
   it("names an unknown kind instead of silently dropping the row", async () => {

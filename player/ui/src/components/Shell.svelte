@@ -24,6 +24,7 @@
   import { matches, sortAlbums, sortSongs, type SongSortKey, type SortDir } from "../lib/library/sort";
   import { SVG } from "../lib/ui/icons";
   import ActivityFeed from "./ActivityFeed.svelte";
+  import IncognitoToggle from "./IncognitoToggle.svelte";
   import type { SocialItem } from "../lib/hardly/social";
   import type { HistoryAvailability, PlayHistory } from "../lib/hardly/history";
   import {
@@ -97,6 +98,7 @@
     activityOpen = true;
     searchInput = "";
     window.scrollTo(0, 0);
+    void library.loadIncognito();
     void loadActivity();
   }
 
@@ -1644,6 +1646,7 @@
 
   {#if !settingsOpen}
   {#if activityOpen}
+    <IncognitoToggle state={library.incognito} ontoggle={() => library.setIncognito(!library.incognito.enabled)} />
     <div class="activity-list">
       {#if activityError}<p class="hint" role="status">{activityError}</p>{/if}
       {#if activityLoading && !activityLoaded}<p class="hint" role="status">Loading listening activity…</p>

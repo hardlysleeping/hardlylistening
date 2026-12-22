@@ -3,6 +3,7 @@
   import type { MemberProfile, ProfilePeriod, ProfileTrack } from "../lib/hardly/member";
   import type { Library } from "../lib/library/store.svelte";
   import type { Playlist, Song } from "../lib/subsonic";
+  import { incognitoIcon } from "../lib/ui/icons";
   import Cover from "./Cover.svelte";
 
   interface Props {
@@ -106,7 +107,7 @@
 {#snippet songRow(song: ProfileTrack, meta: string)}
   <button type="button" class="mprow" aria-label={`Play ${song.title} by ${song.artist}`} onclick={() => void play(song.id)}>
     <span class="mpart"><Cover {library} coverArt={art(song.id)} label={song.title} /></span>
-    <span class="mptext"><b>{song.title}</b><small>{song.artist}</small></span>
+    <span class="mptext"><b>{song.title}{#if (song.incognitoPlays ?? 0) > 0}{' '}{@html incognitoIcon("Incognito play", "Includes your incognito plays")}{/if}</b><small>{song.artist}</small></span>
     <span class="mpmeta">{meta}</span>
   </button>
 {/snippet}
@@ -163,7 +164,7 @@
           <div class="strows">
             {#each stats.topTracks.slice(0, shown) as song, i (song.id)}
               <button type="button" class="strow stsong" onclick={() => void play(song.id)} aria-label={`Play ${song.title} by ${song.artist}`}>
-                <b class="strank">{i + 1}</b><span class="stname"><b>{song.title}</b><small>{song.artist}</small></span><em>{song.plays}×</em>
+                <b class="strank">{i + 1}</b><span class="stname"><b>{song.title}{#if (song.incognitoPlays ?? 0) > 0}{' '}{@html incognitoIcon("Incognito play", "Includes your incognito plays")}{/if}</b><small>{song.artist}</small></span><em>{song.plays}×</em>
               </button>
             {/each}
           </div>

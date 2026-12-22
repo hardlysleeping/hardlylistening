@@ -2,6 +2,7 @@
   import type { DayItem, SocialEntry, SocialItem, SocialMember } from "../lib/hardly/social";
   import type { Library } from "../lib/library/store.svelte";
   import type { Song, Playlist } from "../lib/subsonic";
+  import { incognitoIcon } from "../lib/ui/icons";
   import MemberProfile from "./MemberProfile.svelte";
 
   let { items, query = "", library, onplay, onplaylist }: {
@@ -115,7 +116,7 @@
               <ul class="actitems">
                 {#each group.rows.slice(0, revealed[groupKey] ? undefined : 5) as row, index (index)}
                   <li>
-                    {#if row.track}<b>{row.track.title || "Untitled"}</b>{row.track.artist ? " — " + row.track.artist : ""}
+                    {#if row.track}{#if row.kind === "listen" && row.incognito}{@html incognitoIcon()} {/if}<b>{row.track.title || "Untitled"}</b>{row.track.artist ? " — " + row.track.artist : ""}
                     {:else if row.kind === "join"}joined the library
                     {:else if row.kind === "name"}is now known as <b>{row.detail || "…"}</b>
                     {:else}{row.kind === "playlist_new" ? "made" : row.kind === "playlist_delete" ? "deleted" : "edited"} <b>{row.title || "a playlist"}</b>

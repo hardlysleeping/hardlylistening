@@ -8,6 +8,8 @@ export interface ProfileTrack {
   artist: string;
   plays: number;
   ts: number;
+  /** The viewer's own incognito plays that contributed to this row, when the owner sees it. */
+  incognitoPlays?: number;
 }
 
 interface ProfileRank {
@@ -44,10 +46,17 @@ const bag = (value: unknown): Record<string, unknown> => isBag(value) ? value : 
 const rows = (value: unknown) => list<unknown>(value).filter(isBag);
 const count = (value: unknown): number => num(value) ?? 0;
 
+function incognitoCount(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return undefined;
+  return value;
+}
+
 function track(row: Record<string, unknown>): ProfileTrack {
+  const incognitoPlays = incognitoCount(row.incognito_plays);
   return {
     id: String(row.id ?? ""), title: text(row.title, "Untitled"),
     artist: text(row.artist ?? row.artist_name, "—"), plays: count(row.plays), ts: count(row.ts),
+    ...(incognitoPlays !== undefined ? { incognitoPlays } : {}),
   };
 }
 
