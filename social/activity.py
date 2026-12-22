@@ -129,7 +129,8 @@ def day_key(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
-def feed(store, limit: int = 80, now: float | None = None) -> list[dict]:
+def feed(store, limit: int = 80, now: float | None = None,
+         viewer: str | None = None) -> list[dict]:
     """Active boosts first, then one card per member per day.
 
     A day card bundles everything that member did between midnight and midnight —
@@ -138,6 +139,10 @@ def feed(store, limit: int = 80, now: float | None = None) -> list[dict]:
     single line in the feed instead of an entry per sitting; the UI collapses the
     detail and reveals it five at a time. Cards are ordered by their newest event,
     so any new action lifts that member's card to the top.
+
+    Incognito listens are visible only to their own member: `viewer` is the signed-in
+    member id (or `None` for an anonymous reader), and the SQL filter runs before the
+    row limit so day counts and ordering match what the viewer can see.
     """
     boosts = active_boosts(store, limit, now)
     with store.lock:
@@ -146,7 +151,9 @@ def feed(store, limit: int = 80, now: float | None = None) -> list[dict]:
             " p.title AS playlist_title"
             " FROM activity a LEFT JOIN members m ON m.id=a.member_id"
             " LEFT JOIN playlists p ON p.id=a.playlist_id"
-            " ORDER BY a.ts DESC, a.id DESC LIMIT ?", (int(limit) * 12,)).fetchall()]
+            " WHERE a.incognito=0 OR (a.member_id=? AND a.incognito=1)"
+            " ORDER BY a.ts DESC, a.id DESC LIMIT ?",
+            (viewer or "", int(limit) * 12)).fetchall()]
         buckets: dict[tuple, dict] = {}
         order: list[tuple] = []
         for row in rows:
@@ -171,6 +178,8 @@ def feed(store, limit: int = 80, now: float | None = None) -> list[dict]:
                 if not track:
                     continue
                 entry = dict(track, ts=ts)
+                if group == "listen" and row.get("incognito"):
+                    entry["incognito"] = True
             elif group == "playlist":
                 entry = {"ts": ts, "kind": row["kind"], "id": row["playlist_id"],
                          "title": row["playlist_title"] or row["detail"] or ""}

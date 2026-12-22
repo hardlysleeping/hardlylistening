@@ -34,7 +34,9 @@ def _names(store, ids: list[str]) -> dict[str, dict]:
                       "icon": r["profile_icon"] or "music", "role": r["role"]} for r in rows}
 
 
-def profile(store, member_id: str, limit: int = 40) -> dict | None:
+def profile(store, member_id: str, limit: int = 40, viewer: str | None = None) -> dict | None:
+    owner = viewer is not None and viewer == member_id
+    listen_filter = "" if owner else " AND incognito=0"
     with store.lock:
         member = store.conn.execute(
             "SELECT id, display_name, profile_icon, role FROM members WHERE id=?",
@@ -52,14 +54,18 @@ def profile(store, member_id: str, limit: int = 40) -> dict | None:
         # The dated log, not the feed's trimmed window: the same table every number on
         # this page is computed from.
         rows = store.conn.execute(
-            "SELECT track_id, COUNT(*) AS plays, MAX(ts) AS last FROM listen_events"
-            " WHERE member_id=? GROUP BY track_id"
+            "SELECT track_id, COUNT(*) AS plays, SUM(incognito) AS incognito_plays,"
+            " MAX(ts) AS last FROM listen_events"
+            " WHERE member_id=?" + listen_filter + " GROUP BY track_id"
             " ORDER BY last DESC LIMIT ?", (member_id, limit)).fetchall()
         listens = []
         for row in rows:
             track = _track(store, row["track_id"])
             if track:
-                listens.append({**track, "plays": row["plays"], "last": row["last"]})
+                entry = {**track, "plays": row["plays"], "last": row["last"]}
+                if owner:
+                    entry["incognito_plays"] = int(row["incognito_plays"] or 0)
+                listens.append(entry)
 
         # -- additions: every completed download / import they own --------------
         rows = store.conn.execute(
@@ -114,10 +120,10 @@ def profile(store, member_id: str, limit: int = 40) -> dict | None:
             party = []   # no party has ever run on this database
 
         counts = store.conn.execute(
-            "SELECT (SELECT COUNT(*) FROM listen_events WHERE member_id=?) AS listens,"
+            "SELECT (SELECT COUNT(*) FROM listen_events WHERE member_id=?" + listen_filter + ") AS listens,"
             " (SELECT COUNT(*) FROM activity WHERE member_id=? AND kind='add') AS adds,"
             " (SELECT COUNT(*) FROM social_votes WHERE member_id=?) AS votes,"
-            " (SELECT COUNT(DISTINCT track_id) FROM listen_events WHERE member_id=?) AS distinct_tracks",
+            " (SELECT COUNT(DISTINCT track_id) FROM listen_events WHERE member_id=?" + listen_filter + ") AS distinct_tracks",
             (member_id, member_id, member_id, member_id)).fetchone()
 
     # The Listening section's first paint rides with the profile, so opening a name
@@ -125,6 +131,8 @@ def profile(store, member_id: str, limit: int = 40) -> dict | None:
     # `/api/stats/<id>` for the rest.
     try:
         import stats as stats_module
+        listening_stats = stats_module.summary(store, member_id, "week", viewer=viewer)
+    except TypeError:
         listening_stats = stats_module.summary(store, member_id, "week")
     except Exception:
         listening_stats = None
@@ -135,12 +143,18 @@ def profile(store, member_id: str, limit: int = 40) -> dict | None:
             "counts": {k: counts[k] for k in counts.keys()}}
 
 
-def recent(store, limit: int = 20) -> list[dict]:
-    """Newest faces, for the People panel's Activity tab header."""
+def recent(store, limit: int = 20, viewer: str | None = None) -> list[dict]:
+    """Newest faces, for the People panel's Activity tab header.
+
+    This is a public activity summary: incognito listens never raise event counts or
+    last-active times, even for their own member (the owner sees those plays in
+    Activity and on their profile instead).
+    """
     with store.lock:
         rows = store.conn.execute(
             "SELECT member_id, COUNT(*) AS events, MAX(ts) AS last FROM activity"
-            " GROUP BY member_id ORDER BY last DESC LIMIT ?", (limit,)).fetchall()
+            " WHERE incognito=0 GROUP BY member_id ORDER BY last DESC LIMIT ?",
+            (limit,)).fetchall()
     names = _names(store, [r["member_id"] for r in rows])
     return [{**names.get(r["member_id"], {"id": r["member_id"], "name": "Member",
                                            "icon": "music", "role": "member"}),
