@@ -300,7 +300,8 @@ class PlayerBuild(unittest.TestCase):
             r'#\[tauri::command[^\]]*\]\s*pub (?:async )?fn (keep_[a-z_]+)\(([^)]*)\)',
             source, re.S))
         self.assertEqual(sorted(signatures), ['keep_add', 'keep_clear', 'keep_list',
-                                              'keep_remove', 'keep_source'])
+                                              'keep_remove', 'keep_source',
+                                              'keep_storage_choose', 'keep_storage_get'])
         for name, arguments in signatures.items():
             for banned in ('url:', 'origin:', 'address:', 'host:'):
                 self.assertNotIn(banned, arguments,
