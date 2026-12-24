@@ -188,6 +188,17 @@
   let discSeekAt = -Infinity;
   let disc = $state<HTMLDivElement>();
   let artEl = $state<HTMLImageElement>();
+  let artFailedSrc = $state<string | null>(null);
+  const artUrl = $derived(player.cover && player.cover !== artFailedSrc ? player.cover : null);
+  function artError() {
+    if (player.cover) artFailedSrc = player.cover;
+  }
+  function artLoaded(event: Event) {
+    /* The server can answer a 1×1 placeholder with status 200; show the no-artwork surface
+       instead of a blank square or WebKit's broken-image glyph. */
+    const img = event.currentTarget as HTMLImageElement;
+    if (img.naturalWidth <= 1 || img.naturalHeight <= 1) artFailedSrc = player.cover ?? "";
+  }
   let artmode = $state(false);
   let coverDown: { pointer: number; x: number; y: number; at: number } | null = null;
   // Each open starts on the record, as on the site.
@@ -645,7 +656,7 @@
 <div
   id="player-full"
   class:on={open}
-  class:has-art={!!player.cover}
+  class:has-art={!!artUrl}
   class:artmode={artmode}
   class:queue-open={landed && queueOpen}
   class:eq-open={eqLanded && eqOpen}
@@ -690,8 +701,10 @@
               id="pfart"
               bind:this={artEl}
               alt="Album art on the record label"
-              src={player.cover ?? ""}
-              style:visibility={player.cover ? "visible" : "hidden"}
+              src={artUrl ?? ""}
+              style:visibility={artUrl ? "visible" : "hidden"}
+              onerror={artError}
+              onload={artLoaded}
             />
             <span class="pf-spindle" aria-hidden="true"></span>
           </div>

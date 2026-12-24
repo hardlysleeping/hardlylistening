@@ -1837,12 +1837,13 @@ function fillSettings(st){
 // Both players paint their background from the current artwork: a dispersed glass wash
 // with a couple of glow highlights, done in CSS so it costs nothing per frame.
 function applyPlayerArtwork(){
-  const url = ($("#plart") && $("#plart").getAttribute("src")) || "";
-  const css = url ? `url("${url}")` : "none";
-  document.documentElement.style.setProperty("--player-art", css);
+  const shown = img => Boolean(img && img.getAttribute("src") && img.style.visibility !== "hidden");
+  const bar = $("#plart"), disc = $("#pfart");
+  const url = shown(bar) ? bar.getAttribute("src") : shown(disc) ? disc.getAttribute("src") : "";
+  document.documentElement.style.setProperty("--player-art", url ? `url("${url}")` : "none");
   const player = $("#player"), full = $("#player-full");
-  if (player) player.classList.toggle("has-art", !!url);
-  if (full) full.classList.toggle("has-art", !!url);
+  if (player) player.classList.toggle("has-art", shown(bar));
+  if (full) full.classList.toggle("has-art", shown(disc));
 }
 // The Albums / Artists / Songs / Playlists switch is a row of drawn icons. Each button keeps
 // its label as the accessible name and the tooltip, so nothing is lost.
@@ -3060,6 +3061,11 @@ function coverArt(row){
 // Ask the server once per row for its cover: that request extracts the picture if it has never
 // been extracted and answers with the digest it registered (`X-Art-Hash`). Without this a row
 // that was never drawn has no `art_hash`, and the car would keep the provider URL.
+// The compact bar and the fullscreen disc both draw a row's cover by the same rule: the copy
+// the server stores, named by its digest, and the provider URL only until that digest is known
+// or when the stored copy fails. A row whose picture has never been extracted asks the server
+// once and is repainted when the digest lands. Any failure — including a 1x1 placeholder
+// answered with status 200 — hides the image instead of painting a broken-image glyph.
 const artAsked = new Set();
 function ensureArt(row){
   if (!row || !row.id || row.art_hash || artAsked.has(row.id)) return null;
@@ -3074,34 +3080,40 @@ function ensureArt(row){
     })
     .catch(() => null);
 }
-// The player bar draws the cover the media session publishes, by the same rule: the copy the
-// server stores, named by its digest, and the provider URL only until that digest is known.
-// The bar used to point at the provider CDN directly, so the picture on screen — and the
-// `--player-art` tint built from it — depended on SoundCloud or Apple answering. A row whose
-// picture has never been extracted asks the server once and is repainted when the digest lands.
-function paintPlayerCover(row){
-  const art = $("#plart");
-  if (!art) return;
-  const url = coverArt(row);
-  art.onerror = () => {
-    art.onerror = null;
+function paintPlayerArt(img, row, repaint){
+  if (!img) return;
+  const hide = () => {
+    // Keep the last attempted address in `src` for inspection, but hide the element so neither
+    // Safari's question-mark glyph nor a blank placeholder paints over the bar or the disc.
+    img.onerror = null;
+    img.onload = null;
+    img.style.visibility = "hidden";
+    applyPlayerArtwork();
+  };
+  img.onerror = () => {
     // A digest with nothing behind it is the one case the stored copy cannot answer: fall back
     // to the provider, and hide rather than draw a broken image when that fails too.
     const fallback = row && row.artwork ? artHQ(row.artwork) : "";
-    if (fallback && art.getAttribute("src") !== fallback){ art.src = fallback; return; }
-    art.removeAttribute("src");
-    art.style.visibility = "hidden";
-    applyPlayerArtwork();
+    const current = img.getAttribute("src") || "";
+    if (fallback && current !== fallback){ img.src = fallback; return; }
+    hide();
   };
-  if (url) art.src = url; else art.removeAttribute("src");
-  art.style.visibility = url ? "visible" : "hidden";
+  img.onload = () => {
+    if (img.naturalWidth <= 1 || img.naturalHeight <= 1) img.onerror();
+  };
+  const url = coverArt(row);
+  if (url) img.src = url; else img.removeAttribute("src");
+  img.style.visibility = url ? "visible" : "hidden";
   applyPlayerArtwork();
   if (row && !row.art_hash){
     const asked = ensureArt(row);
     if (asked && typeof asked.then === "function"){
-      asked.then(() => { if (playingId === row.id) paintPlayerCover(row); }, () => {});
+      asked.then(() => { if (playingId === row.id) repaint(); }, () => {});
     }
   }
+}
+function paintPlayerCover(row){
+  paintPlayerArt($("#plart"), row, () => paintPlayerCover(row));
 }
 function artImg(url, cls, lazy, key){
   const hq = artHQ(url);
@@ -3941,10 +3953,9 @@ function paintFullPlayer(){
   const row = libQueue.find(t => t.id === playingId) || libAll.find(t => t.id === playingId) || currentRows.find(t => t.id === playingId);
   if (!row) return;
   const art = $("#pfart");
-  // The disc label is the biggest artwork on screen, so it asks for the large render too.
-  art.onerror = () => { art.onerror = null; art.src = row.artwork || ""; };
-  art.src = row.artwork ? artHQ(row.artwork) : "";
-  art.style.visibility = row.artwork ? "visible" : "hidden";
+  // The disc label is the biggest artwork on screen, and it follows the same stored-copy-first
+  // rule as the bar: a dead provider URL must never leave a question mark on the record.
+  paintPlayerArt(art, row, () => { if (document.body.classList.contains("fullplayer")) paintFullPlayer(); });
   paintPfTitle(row.title || "Untitled");
   paintPlayerSub(row, true);
   // The guard keeps a repaint from re-fetching the same track's cues.

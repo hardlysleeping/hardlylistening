@@ -38,6 +38,38 @@ BLANK_PNG = base64.b64decode(
 LOCAL_ART_PREFIX = '/api/artist/art/'
 
 
+def embedded_cover(store, tracks, identity, direct=None):
+    """The bytes of a cover kept in the store (`tracks.art_hash`), as a last resort.
+
+    `getCoverArt` is asked by track id and by an album's id (`song.coverArt`). A row whose
+    provider URL is missing or dead still has its picture in the files themselves, and the
+    album answers with the first song whose cover has already been extracted. Rows already
+    checked with no digest are skipped rather than re-probed.
+    """
+    if store is None:
+        return None
+    if direct is not None and str(direct.get('id')) == identity:
+        candidates = [direct]
+    else:
+        candidates = [t for t in tracks if str(t.get('albumId') or '') == identity]
+        candidates.sort(key=lambda t: 0 if t.get('art_hash') else 1)
+    for track in candidates:
+        if not track.get('art_hash') and track.get('art_checked'):
+            continue
+        value = str(track.get('id', ''))
+        if not value.isdigit():
+            continue
+        try:
+            from library import artwork
+            image = artwork.for_track(store, int(value))
+            if image is None or not image.is_file():
+                continue
+            return image.read_bytes()
+        except (OSError, ValueError):
+            continue
+    return None
+
+
 def local_art(url):
     """The bytes of a picture this server stores itself, or `None` for anything else.
 
@@ -653,14 +685,24 @@ def handle(endpoint, params, multi, ctx):
     # ---- artwork ----------------------------------------------------------
     if endpoint == 'getCoverArt':
         art = ctx['art'].get(identity)
-        if not art:
-            track = next((t for t in tracks if str(t.get('id')) == identity), None)
-            if track is not None:
-                art = track.get('artwork')
-            else:
-                found = next((s for s in songs if s['id'] == identity), None)
-                if found is not None:
-                    art = ctx['art'].get(found['albumId'])
+        track = next((t for t in tracks if str(t.get('id')) == identity), None)
+        if not art and track is not None:
+            art = track.get('artwork')
+        elif not art:
+            found = next((s for s in songs if s['id'] == identity), None)
+            if found is not None:
+                art = ctx['art'].get(found['albumId'])
+        # Covers extracted from the files themselves (`tracks.art_hash`) are served by this
+        # server, so a row whose provider URL is missing or dead still answers real bytes —
+        # and an album's id (`coverArt`) finds its first stored cover. Prefer the stored
+        # copy when one exists; only probe the file when there is no provider URL to redirect.
+        stored_track = next((t for t in tracks if str(t.get('albumId') or '') == identity
+                             and t.get('art_hash')), None)
+        prefer_embedded = bool(track and track.get('art_hash')) or stored_track is not None or not art
+        embedded = embedded_cover(ctx.get('store'), tracks, identity, track) if prefer_embedded else None
+        if embedded is not None:
+            handler._send(200, embedded, 'image/jpeg')
+            return None
         if art:
             stored = local_art(art)
             if stored is not None:
