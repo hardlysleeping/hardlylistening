@@ -2562,15 +2562,23 @@ async function socialToggle(summary){
 }
 async function socialLoad(box, after=0){
   const host = box.querySelector('.social-body');
+  const shareId = box.dataset.shareId || '';
+  const shareThread = !!shareId;
   try {
     const response = await fetch(box.dataset.social + (after ? '?after=' + after : ''));
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    box.querySelector('summary').textContent = `Discuss (${data.comments}) · score ${data.score} · your vote ${data.vote}`;
+    if (shareThread) {
+      box.querySelector('summary').textContent = `Comments (${data.comments})`;
+      const card = typeof box.closest === 'function' ? box.closest('.actshare') : null;
+      if (card && typeof paintShareCard === 'function') paintShareCard(card, data);
+    } else {
+      box.querySelector('summary').textContent = `Discuss (${data.comments}) · score ${data.score} · your vote ${data.vote}`;
+    }
     if (!after) {
       host.replaceChildren();
       const note = document.createElement('small');
-      note.textContent = 'Shared with every approved member. Plain text only.';
+      note.textContent = shareThread ? 'Plain text only.' : 'Shared with every approved member. Plain text only.';
       host.append(note);
       const action = (label, run) => {
         const button = document.createElement('button'); button.type='button'; button.textContent=label;
@@ -2579,27 +2587,39 @@ async function socialLoad(box, after=0){
         return button;
       };
       const showError = err => { const msg=document.createElement('p');msg.textContent=err.message;host.append(msg); };
-      const mutate = async (suffix, payload) => { await api(box.dataset.social + suffix, payload); await socialLoad(box); };
-      for (const [value,label] of [[1,'▲'],[-1,'▼'],[0,'Reset vote']]) {
-        const button = action(`${label} (${value===1 ? data.up : value===-1 ? data.down : data.vote})`, () => mutate('/vote',{value}));
-        button.setAttribute('aria-pressed', String(data.vote===value));host.append(button);
-      }
-      // Votes are never anonymous: the voters are listed by name and icon, and
-      // each one opens that member's profile.
-      if ((data.voters || []).length) {
-        const strip = document.createElement('div'); strip.className = 'voters';
-        const label = document.createElement('small'); label.textContent = 'Voted:';
-        strip.append(label);
-        for (const voter of data.voters) {
-          const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'voter';
-          chip.textContent = `${profileSymbol(voter.icon)} ${voter.name} ${voter.value > 0 ? '▲' : '▼'}`;
-          chip.title = `Open ${voter.name}'s profile`;
-          chip.onclick = e => { e.preventDefault(); e.stopPropagation(); openMember(voter.id); };
-          strip.append(chip);
+      const mutate = async (suffix, payload) => {
+        await api(box.dataset.social + suffix, payload);
+        if (shareThread && suffix === '/comments' && payload && typeof payload.body === 'string' && !('delete' in payload)) shareDrafts.delete(shareId);
+        await socialLoad(box);
+      };
+      if (!shareThread) {
+        for (const [value,label] of [[1,'▲'],[-1,'▼'],[0,'Reset vote']]) {
+          const button = action(`${label} (${value===1 ? data.up : value===-1 ? data.down : data.vote})`, () => mutate('/vote',{value}));
+          button.setAttribute('aria-pressed', String(data.vote===value));host.append(button);
         }
-        host.append(strip);
+        // Votes are never anonymous: the voters are listed by name and icon, and
+        // each one opens that member's profile.
+        if ((data.voters || []).length) {
+          const strip = document.createElement('div'); strip.className = 'voters';
+          const label = document.createElement('small'); label.textContent = 'Voted:';
+          strip.append(label);
+          for (const voter of data.voters) {
+            const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'voter';
+            chip.textContent = `${profileSymbol(voter.icon)} ${voter.name} ${voter.value > 0 ? '▲' : '▼'}`;
+            chip.title = `Open ${voter.name}'s profile`;
+            chip.onclick = e => { e.preventDefault(); e.stopPropagation(); openMember(voter.id); };
+            strip.append(chip);
+          }
+          host.append(strip);
+        }
       }
       const input = document.createElement('textarea');input.maxLength=2000;input.setAttribute('aria-label','New comment');
+      if (shareThread) {
+        input.value = shareDrafts.get(shareId) || '';
+        input.addEventListener('input', () => {
+          if (input.value) shareDrafts.set(shareId, input.value); else shareDrafts.delete(shareId);
+        });
+      }
       host.append(input, action('Post comment', () => mutate('/comments',{body:input.value})));
       box.socialAction = action; box.socialMutate = mutate;
     }
@@ -6851,7 +6871,7 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
       entry("Play next", () => queueSong(id, true), !playable);
       entry("Add to queue", () => queueSong(id), !playable);
       entry("Add to playlist…", () => openPlaylistEditor(id));
-      entry("Boost to top of Feed (24h)", () => boostTrack(id));
+      entry("Share to Activity", () => shareTrack(id));
       entry(saved ? "Remove from library" : "Add to library", () => toggleListeningSave("track", id), !listeningSaves);
       // A wrong file is fixed where the file is used: Repository/Library rows, cover tiles
       // and the queue all reach the same dialog. Local imports have no download job, so
