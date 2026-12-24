@@ -550,7 +550,9 @@
   }
 
   function slotTransitionEnd(event: TransitionEvent): void {
-    if (event.target !== slot || event.propertyName !== "transform") return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.id !== "playback-panel") return;
+    if (event.propertyName !== "transform") return;
     if (queueOpen || !slotShown) return;
     finishQueue();
   }

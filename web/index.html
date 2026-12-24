@@ -4669,6 +4669,7 @@ function placeSheet(el){
 
 // The queue is the same element, physically moved into the fullscreen column, so it can
 // never behave like an overlay: the page itself rearranges around it.
+let pfQueueCloseCancel = null;
 function showFullQueue(open){
   const full = document.getElementById("player-full");
   const panel = document.getElementById("playback-panel");
@@ -4686,6 +4687,7 @@ function showFullQueue(open){
   // representable) makes each difference exact and the tie resolves the same way every time.
   const snap = v => Math.round(v * 64) / 64;
   const finish = () => {
+    if (pfQueueCloseCancel){ pfQueueCloseCancel(); pfQueueCloseCancel = null; }
     slot.style.bottom = "";
     // Out of the layout again: a parked slot would extend the player's scroll area.
     slot.style.display = "none";
@@ -4696,11 +4698,13 @@ function showFullQueue(open){
     togglePlaybackPanel(false, true);
   };
   if (open){
+    if (pfQueueCloseCancel){ pfQueueCloseCancel(); pfQueueCloseCancel = null; }
     if (!panel._home) panel._home = {parent: panel.parentElement, next: panel.nextElementSibling};
     panel.classList.add("in-full");
     slot.appendChild(panel);
     slot.style.display = "flex";
     togglePlaybackPanel(true);
+    full.classList.remove("queue-open");
     if (typeof paintPlaybackQueue === "function") paintPlaybackQueue();
     // How far the stack travels = the record's height. It can measure 0 while artwork is
     // still loading, so fall back to the record's layout width (aspect-ratio 1) or the
@@ -4711,7 +4715,7 @@ function showFullQueue(open){
     // the top separately, so neither depends on the other's size.
     placeSheet(slot);
     // Establish the start values, then move both in the same frame.
-    void getComputedStyle(slot).transform;
+    void getComputedStyle(panel).transform;
     requestAnimationFrame(() => {
       full.classList.add("queue-open");
       // Deterministic scroll box: the list is capped to the space left under the
@@ -4734,17 +4738,23 @@ function showFullQueue(open){
   // equalizer took the column in the same gesture — then the title stays where it is.
   const text = document.querySelector("#player-full .pf-text");
   if (text && !full.classList.contains("eq-open")) text.style.transform = "";
+  let guard = 0;
+  const cleanup = () => {
+    panel.removeEventListener("transitionend", done);
+    clearTimeout(guard);
+    if (pfQueueCloseCancel === cleanup) pfQueueCloseCancel = null;
+  };
   const done = event => {
     // The slot rides two transitions, and opacity finishes in 200 ms against the move's
     // 440 ms. Unmounting on the first one cut the sheet off two thirds of the way down and
     // dropped it out of sight mid-travel; only the transform ends the close.
-    if (event && (event.target !== slot || event.propertyName !== "transform")) return;
-    slot.removeEventListener("transitionend", done);
-    clearTimeout(guard);
+    if (event && (event.target !== panel || event.propertyName !== "transform")) return;
+    cleanup();
     finish();
   };
-  const guard = setTimeout(done, 700);
-  slot.addEventListener("transitionend", done);
+  guard = setTimeout(done, 760);
+  pfQueueCloseCancel = cleanup;
+  panel.addEventListener("transitionend", done);
 }
 $("#pfclose").onclick = closeFullPlayer;
 $("#pfplay").onclick = playerToggle;

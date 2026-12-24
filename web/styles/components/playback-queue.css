@@ -726,6 +726,12 @@ body.fullplayer #player-full #playback-items, body.fullplayer #player-full #hist
   animation:hlPanelIn .16s ease both
 }
 
+/* Inside the fullscreen column the panel's own slide is the transition: the drawer's entry
+   animation pins transform/opacity with fill-mode both, which blocked the slot's move. */
+#player-full .pf-queue-slot #playback-panel.in-full.open{
+  animation:none
+}
+
 #playback-panel.closing{
   animation:hlPanelOut .16s ease both;
   display:block!important
