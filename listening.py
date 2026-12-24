@@ -287,7 +287,7 @@ def rest(handler, store, security):
         handler.end_headers()
         return
     try:
-        if len(handler.path) > 16384:
+        if len(handler.path) > 32768:
             raise Denied(400, 'Request too long')
         query = parse_qs(urlparse(handler.path).query, keep_blank_values=True, max_num_fields=60)
         endpoint = urlparse(handler.path).path.removeprefix('/rest/').removesuffix('.view')
@@ -380,7 +380,72 @@ def rest(handler, store, security):
                 if not 1 <= limit <= 200:
                     raise Denied(400, 'Invalid activity limit')
                 envelope(handler, params, {
-                    'hardlyActivity': {'entry': social_service.feed(store, limit, viewer=uid)}})
+                    'hardlyActivity': {'entry': social_service.feed(
+                        store, limit, viewer=uid,
+                        include_shares=params.get('version') == '2')}})
+                return
+            if endpoint in ('createHardlyShare', 'getHardlyShare', 'voteHardlyShare',
+                            'commentHardlyShare', 'likeHardlyShareComment'):
+                from social import service as social_service
+                member = {'id': uid, 'role': device['role']}
+
+                def whole(name, message):
+                    try:
+                        return int(params.get(name))
+                    except (TypeError, ValueError):
+                        raise Denied(400, message)
+
+                def share_answer(payload):
+                    envelope(handler, params, {'hardlyShare': payload})
+
+                if endpoint == 'createHardlyShare':
+                    security.limit(device['id'], 'device-social', 30)
+                    share = social_service.share(
+                        store, uid, whole('id', 'Positive track_id required'))
+                    summary = social_service.summary(store, 'share', str(share['id']), member)
+                    share_answer({'id': share['id'], 'ts': share['ts'],
+                                  'pinned_until': share['pinned_until'],
+                                  'track': share['track'], 'summary': summary})
+                    return
+                share_id = whole('id', 'Invalid share identifier')
+                if endpoint == 'getHardlyShare':
+                    after = params.get('after')
+                    after = 0 if after in (None, '') else whole(
+                        'after', 'Invalid pagination cursor')
+                    if after < 0:
+                        raise Denied(400, 'Invalid pagination cursor')
+                    page = social_service.comments(store, 'share', str(share_id), member,
+                                                   after)
+                    summary = {key: page[key] for key in ('score', 'up', 'down', 'vote',
+                                                          'comments', 'voters')}
+                    share_answer({'id': share_id, 'summary': summary, 'items': page['items'],
+                                  'next_after': page['next_after']})
+                    return
+                if endpoint == 'voteHardlyShare':
+                    security.limit(device['id'], 'device-social', 30)
+                    try:
+                        value = int(params.get('value'))
+                    except (TypeError, ValueError):
+                        raise Denied(400, 'Vote must be -1, 0 or 1')
+                    summary = social_service.vote(store, 'share', str(share_id), member, value)
+                    share_answer({'id': share_id, 'summary': summary})
+                    return
+                if endpoint == 'commentHardlyShare':
+                    security.limit(device['id'], 'device-social', 30)
+                    comment_id = params.get('commentId')
+                    comment_id = None if comment_id in (None, '') else whole(
+                        'commentId', 'Invalid comment identifier')
+                    delete = str(params.get('delete', '')).lower() in ('true', '1')
+                    summary = social_service.comment(store, 'share', str(share_id), member,
+                                                     body=params.get('body'),
+                                                     comment_id=comment_id, delete=delete)
+                    share_answer({'id': share_id, 'summary': summary})
+                    return
+                security.limit(device['id'], 'device-social', 30)
+                comment_id = whole('commentId', 'Comment id required')
+                summary = social_service.like(store, 'share', str(share_id), member,
+                                              comment_id)
+                share_answer({'id': share_id, 'summary': summary})
                 return
             if endpoint == 'getHardlyMemberProfile':
                 from social import service as social_service

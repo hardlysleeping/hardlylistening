@@ -45,6 +45,7 @@ def share(store, member_id: str, track_id: int, now: float | None = None) -> dic
     pinned_until = ts + TTL
     with store.lock:
         schema(store)
+        importlib.import_module('social.comments').schema(store)
         track = store.conn.execute(
             'SELECT id, title, artist_name FROM tracks WHERE id=? AND deleted=0',
             (track_id,)).fetchone()
