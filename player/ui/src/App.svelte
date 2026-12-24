@@ -139,6 +139,15 @@
     };
   });
 
+  // Coming back online is the reconnect point for writes saved while the server was unreachable.
+  $effect(() => {
+    const online = (): void => {
+      if (library.ready) void library.flushPending();
+    };
+    window.addEventListener("online", online);
+    return () => window.removeEventListener("online", online);
+  });
+
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
   let compactQueueOpen = $state(false);
@@ -439,7 +448,7 @@
       released={`v${APP_VERSION}`}
       {serverLabel}
       offline={session.standalone ? false : session.offline}
-      ononline={() => { session.offline = false; }}
+      ononline={() => { session.offline = false; if (library.ready) void library.flushPending(); }}
       onconnect={leaveStandalone}
       onsignout={() => void session.signOut()}
       onrename={(name) => session.rename(name)}

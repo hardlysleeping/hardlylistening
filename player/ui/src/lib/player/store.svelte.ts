@@ -151,14 +151,16 @@ export class PlayerStore {
         this.position = position;
         this.duration = duration;
         if (position > 0 && this.playing && this.track && !isLocalId(this.track.id) &&
-            this.#server?.scrobble &&
             this.#startedPresentation === this.#presentationSeq &&
             this.#reportedPresentation !== this.#presentationSeq) {
           // Like the website, report one play for each track that actually starts.
           // A resume, seek or buffering event cannot send another report for the same play.
           this.#reportedPresentation = this.#presentationSeq;
           const songId = this.track.id;
-          void this.#server.scrobble(songId).then(() => this.#scrobbleHandler?.(songId)).catch(() => {});
+          // The device's own play history is true whether or not the server can answer, so
+          // shuffle rules stay accurate offline; the server report is attempted alongside it.
+          this.#scrobbleHandler?.(songId);
+          if (this.#server?.scrobble) void this.#server.scrobble(songId).catch(() => {});
         }
       },
       ended: () => void this.advance(),

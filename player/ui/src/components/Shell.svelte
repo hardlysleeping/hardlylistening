@@ -1782,6 +1782,9 @@
   {#if offline}
     <p class="hint" role="status">No connection. Showing what this device has — downloads still play.</p>
   {/if}
+  {#if library.pendingCount > 0}
+    <p class="hint" role="status">{library.pendingCount} change{library.pendingCount === 1 ? "" : "s"} saved on this device and waiting to sync.</p>
+  {/if}
   {#if keep.error}<p class="hint" role="status">{keep.error}</p>{/if}
 
   {#if !settingsOpen}

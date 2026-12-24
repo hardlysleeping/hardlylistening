@@ -62,6 +62,30 @@ describe("readSnapshot", () => {
     });
     expect(readSnapshot(raw)?.starredIds).toEqual(["s"]);
   });
+
+  it("keeps persisted history and queued writes, dropping malformed entries", () => {
+    const raw = JSON.stringify({
+      version: 1,
+      albums: [],
+      history: { asOf: 100, fetchedAt: 1_000_000, lastPlayed: { s1: 90, bad: "x" } },
+      pending: [
+        { type: "star", target: "song", id: "s1", on: true },
+        { type: "star", target: "nope", id: "s1", on: true },
+        { type: "playlist-create", localId: "p-local", name: "Road" },
+        { type: "playlist-update", playlistId: "p1", change: { add: "s2" } },
+        { type: "playlist-update", playlistId: "p1", change: { removeIndex: -1 } },
+      ],
+    });
+    const snapshot = readSnapshot(raw);
+    expect(snapshot?.history).toEqual({ asOf: 100, fetchedAt: 1_000_000, lastPlayed: { s1: 90 } });
+    expect(snapshot?.pending).toEqual([
+      { type: "star", target: "song", id: "s1", on: true },
+      { type: "playlist-create", localId: "p-local", name: "Road" },
+      { type: "playlist-update", playlistId: "p1", change: { add: "s2" } },
+    ]);
+    expect(readSnapshot(JSON.stringify({ version: 1, albums: [], history: { asOf: "bad" }, pending: "no" }))?.history).toBeUndefined();
+    expect(readSnapshot(JSON.stringify({ version: 1, albums: [], history: { asOf: "bad" }, pending: "no" }))?.pending).toBeUndefined();
+  });
 });
 
 describe("applyAlbumPages", () => {

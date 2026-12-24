@@ -1,5 +1,11 @@
 # Player Shuffle Rules Implementation Plan
 
+> **Superseded in part (2026-12-24):** play history and queued favourites/playlist writes now
+> persist in the per-account device snapshot (revision 1 optional `history` and `pending`
+> fields), and a started non-local play is recorded locally whether or not the server scrobble
+> succeeds. The current contract is in `docs/player.md` under "Play history and waiting writes
+> live in the device snapshot"; the plan below is the record of the original shuffle-rules work.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add long-press / context-menu shuffle rules to the HardlyListening iPhone player, backed by the signed-in member’s own play history and a reusable server read.
