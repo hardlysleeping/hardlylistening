@@ -70,6 +70,24 @@
 
 .actshare-thread .social-body{padding:4px 0 0}
 
+.actshare-track{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+
+.actshare-track:hover b{text-decoration:underline}
+
+.actshare-thread-toggle{padding:5px 0;border:0;background:none;color:var(--dim);font:inherit;font-size:12px;cursor:pointer}
+
+.actshare-thread-toggle:hover{color:var(--text)}
+
+.actcomment{margin-top:8px;padding-top:8px;border-top:1px solid #22232b}
+
+.actcomment-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+
+.actcomment-head small{color:var(--dim);font-size:11.5px}
+
+.actcomment-body{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:var(--text)}
+
+.actcomment-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
+
 .actline{font-size:14px;line-height:1.45;color:var(--text)}
 
 .actline b{font-weight:600}

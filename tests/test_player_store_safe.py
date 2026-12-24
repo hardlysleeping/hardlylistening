@@ -73,13 +73,14 @@ API_PATH = re.compile(r'/api/[A-Za-z0-9_./%${}+=&?-]*')
 REST_PATH = re.compile(r'/rest/([A-Za-z0-9]+)')
 #: The Subsonic endpoints the player may name. `uploadHardlyImport` is the one Rust-only route.
 EXPECTED_REST_ENDPOINTS = (
-    'createPlaylist', 'getAlbum', 'getAlbumList2', 'getArtist', 'getArtists',
-    'getCoverArt', 'getHardlyActivity', 'getHardlyHistory', 'getHardlyIncognito',
-    'getHardlyMemberProfile', 'getLyricsBySongId', 'getNowPlaying',
+    'commentHardlyShare', 'createHardlyShare', 'createPlaylist', 'getAlbum',
+    'getAlbumList2', 'getArtist', 'getArtists', 'getCoverArt',
+    'getHardlyActivity', 'getHardlyHistory', 'getHardlyIncognito',
+    'getHardlyMemberProfile', 'getHardlyShare', 'getLyricsBySongId', 'getNowPlaying',
     'getOpenSubsonicExtensions', 'getPlayQueue', 'getPlaylist', 'getPlaylists',
-    'getRandomSongs', 'getSong', 'getStarred2', 'ping', 'savePlayQueue',
-    'scrobble', 'search3', 'setHardlyIncognito', 'star', 'stream', 'unstar',
-    'updatePlaylist', 'uploadHardlyImport',
+    'getRandomSongs', 'getSong', 'getStarred2', 'likeHardlyShareComment', 'ping',
+    'savePlayQueue', 'scrobble', 'search3', 'setHardlyIncognito', 'star', 'stream',
+    'unstar', 'updatePlaylist', 'uploadHardlyImport', 'voteHardlyShare',
 )
 #: What the local-library commands may take beyond Tauri handles.
 EXPECTED_LOCAL_COMMANDS = {

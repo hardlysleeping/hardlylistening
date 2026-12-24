@@ -27,6 +27,7 @@
   import ActivityFeed from "./ActivityFeed.svelte";
   import IncognitoToggle from "./IncognitoToggle.svelte";
   import type { SocialItem } from "../lib/hardly/social";
+  import { shareSongToActivity } from "../lib/hardly/shareUi";
   import type { HistoryAvailability, PlayHistory } from "../lib/hardly/history";
   import {
     filterUnheard,
@@ -1457,6 +1458,14 @@
     say(shouldUnstar ? "Removed from Liked" : "Added to Liked");
   }
 
+  async function shareToActivity(song: Song): Promise<void> {
+    try {
+      say(await shareSongToActivity((id) => library.shareSong(id), song.id));
+    } catch (error) {
+      say(error instanceof Error ? error.message : "Could not share this song to Activity.");
+    }
+  }
+
   function menuFor(song: Song, sourceIndex: number, opener?: HTMLElement): void {
     dialogReturnFocus = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     dialogReturnFocus?.focus({ preventScroll: true });
@@ -1636,6 +1645,9 @@
         </div>
         <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void player.playSong(song); }}>Play now</button>
         <button type="button" onclick={() => { if (actionSong) queue(actionSong); actionSong = null; }}>Play next</button>
+        {#if library.shareSupport() === "available"}
+          <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void shareToActivity(song); }}>Share to Activity</button>
+        {/if}
         <button type="button" onclick={() => { if (actionSong) void toggleStars([actionSong]); }}> {actionSong && library.starredIds.has(actionSong.id) ? "Unlike" : "Like"}</button>
         {#if keep.ready}
           {#if actionSong && keep.has(actionSong.id)}
