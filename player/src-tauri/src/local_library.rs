@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -22,11 +23,15 @@ use lofty::tag::{Accessor, ItemKey};
 use md5::{Digest, Md5};
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
+use tauri::{AppHandle, Manager, State};
+
+use crate::local_picker::{OpenedSource, PickedLocation, Picker, ScopeAccess};
+use crate::subsonic::Failure;
 
 /// Mirrors the server importer's accepted audio extensions (`library.import_files.AUDIO_EXTS`).
 pub const AUDIO_EXTS: &[&str] = &[
-    ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif", ".wma",
-    ".alac", ".webm",
+    ".mp3", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".wav", ".aiff", ".aif", ".wma", ".alac",
+    ".webm",
 ];
 
 pub const UNKNOWN_ARTIST: &str = "Unknown Artist";
@@ -233,6 +238,21 @@ pub struct LocalSourceInfo {
     pub ready_count: i64,
 }
 
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AddResult {
+    pub cancelled: bool,
+    pub added: usize,
+    pub skipped: usize,
+    pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LocalStatus {
+    pub available: bool,
+    pub platform: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct LocalListing {
     pub tracks: Vec<LocalTrack>,
@@ -332,6 +352,10 @@ fn is_audio_name(name: &str) -> bool {
     }
     let dotted = format!(".{suffix}");
     AUDIO_EXTS.contains(&dotted.as_str())
+}
+
+pub(crate) fn track_path(source: &SourceRecord, relative_path: &str) -> Result<PathBuf, String> {
+    full_path(source, relative_path)
 }
 
 fn full_path(source: &SourceRecord, relative_path: &str) -> Result<PathBuf, String> {
@@ -523,14 +547,16 @@ pub fn content_key(path: &Path) -> Result<String, String> {
     let head_len = size.min(KEY_BYTES as u64);
     if head_len > 0 {
         let mut head = vec![0u8; head_len as usize];
-        file.read_exact(&mut head).map_err(|error| error.to_string())?;
+        file.read_exact(&mut head)
+            .map_err(|error| error.to_string())?;
         hasher.update(&head);
     }
     if size > (KEY_BYTES as u64) * 2 {
         file.seek(SeekFrom::Start(size - KEY_BYTES as u64))
             .map_err(|error| error.to_string())?;
         let mut tail = vec![0u8; KEY_BYTES];
-        file.read_exact(&mut tail).map_err(|error| error.to_string())?;
+        file.read_exact(&mut tail)
+            .map_err(|error| error.to_string())?;
         hasher.update(&tail);
     }
     Ok(hex_of(&hasher.finalize()))
@@ -551,7 +577,12 @@ fn content_key_io(
         hasher.update(&head);
     }
     if size > (KEY_BYTES as u64) * 2 {
-        let tail = io.read_range(source, relative_path, size - KEY_BYTES as u64, KEY_BYTES as u64)?;
+        let tail = io.read_range(
+            source,
+            relative_path,
+            size - KEY_BYTES as u64,
+            KEY_BYTES as u64,
+        )?;
         hasher.update(&tail);
     }
     Ok(hex_of(&hasher.finalize()))
@@ -612,10 +643,7 @@ fn fallback_from_filename(name: &str) -> FallbackName {
         Some((head, rest)) => {
             let head = head.trim();
             let rest = rest.trim();
-            if !head.is_empty()
-                && !head.chars().all(|ch| ch.is_ascii_digit())
-                && !rest.is_empty()
-            {
+            if !head.is_empty() && !head.chars().all(|ch| ch.is_ascii_digit()) && !rest.is_empty() {
                 (Some(head.to_string()), rest.to_string())
             } else {
                 (None, remainder.trim().to_string())
@@ -725,14 +753,12 @@ fn probe_bytes(bytes: &[u8], _suffix: &str, file_name: &str) -> Probe {
                 .and_then(|head| head.parse::<i64>().ok())
         });
     let duration_ms = tagged.properties().duration().as_millis() as i64;
-    let picture = tag
-        .map(|tag| tag.pictures())
-        .and_then(|pictures| {
-            pictures
-                .iter()
-                .find(|picture| picture.pic_type() == PictureType::CoverFront)
-                .or_else(|| pictures.first())
-        });
+    let picture = tag.map(|tag| tag.pictures()).and_then(|pictures| {
+        pictures
+            .iter()
+            .find(|picture| picture.pic_type() == PictureType::CoverFront)
+            .or_else(|| pictures.first())
+    });
     let cover_bytes = picture
         .map(|picture| picture.data().to_vec())
         .filter(|data| !data.is_empty());
@@ -948,6 +974,43 @@ impl LocalStore {
             .ok()
     }
 
+    fn source_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Ok(mut statement) = self
+            .conn
+            .prepare("SELECT id FROM sources ORDER BY added_at, id")
+        {
+            if let Ok(rows) = statement.query_map([], |row| row.get::<_, String>(0)) {
+                for id in rows.flatten() {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    }
+
+    fn set_source_location(
+        &mut self,
+        source_id: &str,
+        path: Option<&str>,
+        bookmark: Option<&[u8]>,
+    ) {
+        match bookmark {
+            Some(bookmark) => {
+                let _ = self.conn.execute(
+                    "UPDATE sources SET path = ?2, bookmark = ?3 WHERE id = ?1",
+                    params![source_id, path, bookmark],
+                );
+            }
+            None => {
+                let _ = self.conn.execute(
+                    "UPDATE sources SET path = ?2 WHERE id = ?1",
+                    params![source_id, path],
+                );
+            }
+        }
+    }
+
     pub fn refresh_source(&mut self, source_id: &str, io: &dyn FileIo) -> ReconcileReport {
         let mut report = ReconcileReport::default();
         let Some(source) = self.source(source_id) else {
@@ -1123,9 +1186,11 @@ impl LocalStore {
             };
             let probed = probe_bytes(&bytes, &suffix, file_name);
             let cover_hash = match &probed.cover_bytes {
-                Some(data) if !data.is_empty() => {
-                    cache_cover(&self.cache_dir, data, probed.cover_ext.as_deref().unwrap_or("img"))
-                }
+                Some(data) if !data.is_empty() => cache_cover(
+                    &self.cache_dir,
+                    data,
+                    probed.cover_ext.as_deref().unwrap_or("img"),
+                ),
                 _ => String::new(),
             };
             if let Some(row) = &existing_row {
@@ -1206,9 +1271,7 @@ impl LocalStore {
                 }
             }
         }
-        ids.iter()
-            .map(|id| self.refresh_source(id, io))
-            .collect()
+        ids.iter().map(|id| self.refresh_source(id, io)).collect()
     }
 
     /// Explicitly materialise a cloud placeholder for playback or upload, then re-probe it.
@@ -1256,9 +1319,11 @@ impl LocalStore {
             .unwrap_or(&row.relative_path);
         let probed = probe_bytes(&bytes, &row.suffix, file_name);
         let cover_hash = match &probed.cover_bytes {
-            Some(data) if !data.is_empty() => {
-                cache_cover(&self.cache_dir, data, probed.cover_ext.as_deref().unwrap_or("img"))
-            }
+            Some(data) if !data.is_empty() => cache_cover(
+                &self.cache_dir,
+                data,
+                probed.cover_ext.as_deref().unwrap_or("img"),
+            ),
             _ => String::new(),
         };
         self.update_track_probed(
@@ -1563,6 +1628,452 @@ impl LocalStore {
     }
 }
 
+/* ---- catalogue commands: picker-fed add, refresh and removal ----------------------- */
+
+pub fn local_available() -> bool {
+    crate::local_picker::available()
+}
+
+pub fn platform_name() -> &'static str {
+    crate::local_picker::platform_name()
+}
+
+/// The command layer's handle on the SQLite catalogue. The store is opened lazily on the first
+/// command that needs it, under the app's data folder; no picker work happens here.
+pub struct LocalState {
+    store: Mutex<Option<LocalStore>>,
+    fresh: Mutex<bool>,
+    /// Source id to the path whose security scope this process has open. Reusing a scope
+    /// across commands keeps iOS from resolving and starting the same bookmark on every call.
+    scopes: Mutex<HashMap<String, String>>,
+}
+
+impl LocalState {
+    pub fn new() -> LocalState {
+        LocalState {
+            store: Mutex::new(None),
+            fresh: Mutex::new(false),
+            scopes: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl Drop for LocalState {
+    fn drop(&mut self) {
+        if let Ok(mut held) = self.scopes.lock() {
+            for path in held.drain().map(|(_, path)| path) {
+                crate::folders::stop_scope(Path::new(&path));
+            }
+        }
+    }
+}
+
+/// Wraps the platform scopes with this process's opened-scope table. The tests drive
+/// [`LocalCatalog`] with their own [`ScopeAccess`], so this wrapper lives only in commands.
+struct StateScopes<'a> {
+    held: &'a Mutex<HashMap<String, String>>,
+    platform: Box<dyn ScopeAccess>,
+}
+
+impl ScopeAccess for StateScopes<'_> {
+    fn open(&self, source: &SourceRecord) -> Result<OpenedSource, String> {
+        let existing = self
+            .held
+            .lock()
+            .ok()
+            .and_then(|held| held.get(&source.id).cloned());
+        if let Some(path) = existing {
+            let candidate = PathBuf::from(&path);
+            let exists = match source.kind {
+                SourceKind::File => candidate.is_file(),
+                SourceKind::Folder => candidate.is_dir(),
+            };
+            if exists {
+                return Ok(OpenedSource {
+                    path: candidate,
+                    bookmark: None,
+                });
+            }
+            if let Ok(mut held) = self.held.lock() {
+                held.remove(&source.id);
+            }
+            crate::folders::stop_scope(&candidate);
+        }
+        let opened = self.platform.open(source)?;
+        if let Ok(mut held) = self.held.lock() {
+            held.insert(
+                source.id.clone(),
+                opened.path.to_string_lossy().into_owned(),
+            );
+        }
+        Ok(opened)
+    }
+
+    fn release(&self, source: &SourceRecord) {
+        let path = self
+            .held
+            .lock()
+            .ok()
+            .and_then(|mut held| held.remove(&source.id));
+        if let Some(path) = path {
+            crate::folders::stop_scope(Path::new(&path));
+        } else {
+            self.platform.release(source);
+        }
+    }
+}
+
+/// The pure catalogue workflow: a picker hands in Rust-private locations, the workflow adds
+/// sources, opens security scopes, refreshes through [`FileIo`], and returns only counts and
+/// display metadata. Tests drive this with a fake picker, I/O and scope layer.
+pub struct LocalCatalog<'a> {
+    pub store: &'a mut LocalStore,
+    io: &'a dyn FileIo,
+    scopes: &'a dyn ScopeAccess,
+    opened: HashSet<String>,
+}
+
+impl<'a> LocalCatalog<'a> {
+    pub fn new(
+        store: &'a mut LocalStore,
+        io: &'a dyn FileIo,
+        scopes: &'a dyn ScopeAccess,
+    ) -> LocalCatalog<'a> {
+        LocalCatalog {
+            store,
+            io,
+            scopes,
+            opened: HashSet::new(),
+        }
+    }
+
+    fn open_scope(&mut self, source_id: &str) -> bool {
+        if self.opened.contains(source_id) {
+            return true;
+        }
+        let Some(source) = self.store.source(source_id) else {
+            return false;
+        };
+        match self.scopes.open(&source) {
+            Ok(OpenedSource { path, bookmark }) => {
+                let path_text = path.to_string_lossy().into_owned();
+                self.store
+                    .set_source_location(source_id, Some(&path_text), bookmark.as_deref());
+                self.opened.insert(source_id.to_string());
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    pub fn open_all(&mut self) {
+        for id in self.store.source_ids() {
+            let _ = self.open_scope(&id);
+        }
+    }
+
+    fn refresh_source_opened(&mut self, source_id: &str) -> ReconcileReport {
+        if self.store.source(source_id).is_none() {
+            return ReconcileReport::default();
+        }
+        let _ = self.open_scope(source_id);
+        self.store.refresh_source(source_id, self.io)
+    }
+
+    /// Add picked files (already returned by the picker) to the catalogue.
+    pub fn add_picked_files(
+        &mut self,
+        picked: Option<Vec<PickedLocation>>,
+    ) -> Result<AddResult, String> {
+        let Some(locations) = picked else {
+            return Ok(AddResult {
+                cancelled: true,
+                ..AddResult::default()
+            });
+        };
+        let mut result = AddResult::default();
+        for location in locations {
+            if !is_audio_name(&location.label) {
+                result.skipped += 1;
+                result
+                    .errors
+                    .push("Skipped an item that is not an audio file.".to_string());
+                continue;
+            }
+            let source = self.store.add_file_source(SourceDescriptor {
+                kind: SourceKind::File,
+                label: location.label,
+                path: location.path,
+                bookmark: location.bookmark,
+                identity: location.identity,
+            });
+            let report = self.refresh_source_opened(&source.source_id);
+            result.added += report.added;
+            if report.added == 0 {
+                result.skipped += 1;
+            }
+            if report.missing > 0 {
+                result.errors.push(SOURCE_MISSING_REASON.to_string());
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn add_files(&mut self, picker: &dyn Picker) -> Result<AddResult, String> {
+        let picked = picker.pick_files()?;
+        self.add_picked_files(picked)
+    }
+
+    /// Add one picked folder (already returned by the picker) and its nested tracks.
+    pub fn add_picked_folder(
+        &mut self,
+        picked: Option<PickedLocation>,
+    ) -> Result<AddResult, String> {
+        let Some(location) = picked else {
+            return Ok(AddResult {
+                cancelled: true,
+                ..AddResult::default()
+            });
+        };
+        let source = self.store.add_folder_source(SourceDescriptor {
+            kind: SourceKind::Folder,
+            label: location.label,
+            path: location.path,
+            bookmark: location.bookmark,
+            identity: location.identity,
+        });
+        let report = self.refresh_source_opened(&source.source_id);
+        let mut result = AddResult {
+            added: report.added,
+            ..AddResult::default()
+        };
+        if source.reused {
+            result.skipped += 1;
+        }
+        if report.missing > 0 {
+            result.errors.push(SOURCE_MISSING_REASON.to_string());
+        }
+        Ok(result)
+    }
+
+    pub fn add_folder(&mut self, picker: &dyn Picker) -> Result<AddResult, String> {
+        let picked = picker.pick_folder()?.map(Some).unwrap_or(None);
+        self.add_picked_folder(picked)
+    }
+
+    /// Open every source's scope and rescan it. Outside additions, deletions and changed files
+    /// are reflected in the returned listing.
+    pub fn refresh(&mut self) -> LocalListing {
+        for id in self.store.source_ids() {
+            let _ = self.refresh_source_opened(&id);
+        }
+        self.store.list()
+    }
+
+    /// Remove one track reference. The file on disk is never touched; a file source is
+    /// forgotten and its scope released, while a folder source keeps an exclusion.
+    pub fn remove_track(&mut self, track_id: &str) -> LocalListing {
+        if let Some(row) = self.store.track(track_id) {
+            let source = self.store.source(&row.source_id);
+            if self.store.remove_track(track_id) {
+                if let Some(source) = source {
+                    if source.kind == SourceKind::File {
+                        self.scopes.release(&source);
+                        self.opened.remove(&source.id);
+                    }
+                }
+            }
+        }
+        self.store.list()
+    }
+
+    /// Forget one source, its tracks, exclusions and reference; release its scope.
+    pub fn remove_source(&mut self, source_id: &str) -> LocalListing {
+        if let Some(source) = self.store.source(source_id) {
+            if self.store.remove_source(source_id) {
+                self.scopes.release(&source);
+                self.opened.remove(source_id);
+            }
+        }
+        self.store.list()
+    }
+}
+
+fn ensure_store<'a>(
+    state: &'a LocalState,
+    app: &AppHandle,
+) -> Result<std::sync::MutexGuard<'a, Option<LocalStore>>, Failure> {
+    let mut guard = state
+        .store
+        .lock()
+        .map_err(|_| Failure::config("The local library is busy."))?;
+    if guard.is_none() {
+        let data = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| Failure::config("The app has no data folder."))?;
+        let cache = app
+            .path()
+            .app_cache_dir()
+            .map_err(|_| Failure::config("The app has no cache folder."))?;
+        let store = LocalStore::open(
+            &data.join("local-library.sqlite"),
+            &cache.join("local-library"),
+        )
+        .map_err(Failure::config)?;
+        *guard = Some(store);
+    }
+    Ok(guard)
+}
+
+#[tauri::command]
+pub fn local_status() -> LocalStatus {
+    LocalStatus {
+        available: local_available(),
+        platform: platform_name().to_string(),
+    }
+}
+
+#[tauri::command]
+pub async fn local_list(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<LocalListing, Failure> {
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    let first = {
+        let mut fresh = state
+            .fresh
+            .lock()
+            .map_err(|_| Failure::config("The local library is busy."))?;
+        let first = !*fresh;
+        *fresh = true;
+        first
+    };
+    if first {
+        Ok(catalog.refresh())
+    } else {
+        catalog.open_all();
+        Ok(catalog.store.list())
+    }
+}
+
+#[tauri::command]
+pub async fn local_refresh(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<LocalListing, Failure> {
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    let listing = catalog.refresh();
+    if let Ok(mut fresh) = state.fresh.lock() {
+        *fresh = true;
+    }
+    Ok(listing)
+}
+
+#[tauri::command]
+pub async fn local_add_files(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<AddResult, Failure> {
+    let picker = crate::local_picker::platform_picker(&app)
+        .map_err(|_| Failure::config(crate::local_picker::PICKER_UNAVAILABLE))?;
+    let picked = tauri::async_runtime::spawn_blocking(move || picker.pick_files())
+        .await
+        .map_err(|_| Failure::config("The picker stopped."))?
+        .map_err(Failure::config)?;
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    catalog.add_picked_files(picked).map_err(Failure::config)
+}
+
+#[tauri::command]
+pub async fn local_add_folder(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+) -> Result<AddResult, Failure> {
+    let picker = crate::local_picker::platform_picker(&app)
+        .map_err(|_| Failure::config(crate::local_picker::PICKER_UNAVAILABLE))?;
+    let picked = tauri::async_runtime::spawn_blocking(move || picker.pick_folder())
+        .await
+        .map_err(|_| Failure::config("The picker stopped."))?
+        .map_err(Failure::config)?;
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    catalog.add_picked_folder(picked).map_err(Failure::config)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn local_remove(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    track_id: String,
+) -> Result<LocalListing, Failure> {
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    Ok(catalog.remove_track(&track_id))
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn local_remove_source(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    source_id: String,
+) -> Result<LocalListing, Failure> {
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    Ok(catalog.remove_source(&source_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1850,7 +2361,10 @@ mod tests {
         let before = store.list();
         assert_eq!(before.tracks.len(), 2);
         assert_eq!(before.sources.len(), 1);
-        assert!(before.tracks.iter().all(|track| track.id.starts_with("ll:")));
+        assert!(before
+            .tracks
+            .iter()
+            .all(|track| track.id.starts_with("ll:")));
         let ids: Vec<String> = before.tracks.iter().map(|track| track.id.clone()).collect();
 
         // Pragmas and gathered schema details are visible while the store is open.
@@ -1926,7 +2440,11 @@ mod tests {
         assert!(by_source.contains(&one.source_id));
         assert!(by_source.contains(&two.source_id));
         assert_eq!(io.probe_count(), 2);
-        let ids: Vec<String> = listing.tracks.iter().map(|track| track.id.clone()).collect();
+        let ids: Vec<String> = listing
+            .tracks
+            .iter()
+            .map(|track| track.id.clone())
+            .collect();
         let again_report = store.refresh_source(&one.source_id, &io);
         assert_eq!(again_report.unchanged, 1, "{again_report:?}");
         assert_eq!(io.probe_count(), 2, "unchanged refresh must not re-probe");
@@ -1966,7 +2484,10 @@ mod tests {
             .map(|track| store.track(&track.id).expect("row").relative_path)
             .collect();
         relative.sort();
-        assert_eq!(relative, vec!["a.wav".to_string(), "nested/b.wav".to_string()]);
+        assert_eq!(
+            relative,
+            vec!["a.wav".to_string(), "nested/b.wav".to_string()]
+        );
         let b = store
             .list()
             .tracks
@@ -2207,7 +2728,11 @@ mod tests {
         let folder = store.add_folder_source(folder_desc(&music));
         let report = store.refresh_source(&folder.source_id, &io);
         assert_eq!(report.cloud, 2, "{report:?}");
-        assert_eq!(io.probe_count(), 0, "refresh must not read cloud placeholders");
+        assert_eq!(
+            io.probe_count(),
+            0,
+            "refresh must not read cloud placeholders"
+        );
         assert_eq!(io.range_count(), 0, "refresh must not read cloud ranges");
         let listing = store.list();
         assert_eq!(listing.tracks.len(), 2);
@@ -2260,8 +2785,16 @@ mod tests {
         let mut store = scratch.store();
         let folder = store.add_folder_source(folder_desc(&music));
         store.refresh_source(&folder.source_id, &io);
-        let rows: Vec<LocalTrackRow> = store.list().tracks.iter().map(|track| store.track(&track.id).expect("row")).collect();
-        let mp3 = rows.iter().find(|row| row.suffix == "mp3").expect("mp3 row");
+        let rows: Vec<LocalTrackRow> = store
+            .list()
+            .tracks
+            .iter()
+            .map(|track| store.track(&track.id).expect("row"))
+            .collect();
+        let mp3 = rows
+            .iter()
+            .find(|row| row.suffix == "mp3")
+            .expect("mp3 row");
         assert_eq!(mp3.title, "Fixture Title");
         assert_eq!(mp3.artist, "Fixture Artist");
         assert_eq!(mp3.album, "Fixture Album");
@@ -2303,7 +2836,10 @@ mod tests {
         assert!(!url.contains(scratch_text.as_ref()));
         assert!(!url.contains("covers"));
 
-        let plain_row = rows.iter().find(|row| row.suffix == "wav").expect("plain row");
+        let plain_row = rows
+            .iter()
+            .find(|row| row.suffix == "wav")
+            .expect("plain row");
         assert!(plain_row.cover_hash.is_empty());
         assert!(store.local_cover(&plain_row.id).is_none());
         assert!(store.local_cover("ll:missing").is_none());
@@ -2332,7 +2868,10 @@ mod tests {
         assert_eq!(probed.tags.track_number, None);
 
         let corrupt = scratch.dir.join("Corrupt.wav");
-        write(&corrupt, &[b'I', b'D', b'3', 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+        write(
+            &corrupt,
+            &[b'I', b'D', b'3', 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+        );
         let probed = probe(&corrupt, &io);
         assert_eq!(probed.status, "ready");
         assert_eq!(probed.tags.title, "Corrupt");
@@ -2395,5 +2934,313 @@ mod tests {
         assert!(!row.relative_path.is_empty());
         assert!(!row.identity_key.is_empty());
         assert_eq!(row.source_id, folder.source_id);
+    }
+
+    fn location(path: &Path) -> PickedLocation {
+        let canon = fs::canonicalize(path).expect("canonical");
+        let text = canon.to_string_lossy().into_owned();
+        PickedLocation {
+            label: canon
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned(),
+            path: Some(text.clone()),
+            bookmark: None,
+            identity: text,
+        }
+    }
+
+    struct FakePicker {
+        files: Result<Option<Vec<PickedLocation>>, String>,
+        folder: Result<Option<PickedLocation>, String>,
+    }
+
+    impl FakePicker {
+        fn cancelled() -> FakePicker {
+            FakePicker {
+                files: Ok(None),
+                folder: Ok(None),
+            }
+        }
+    }
+
+    impl Picker for FakePicker {
+        fn pick_files(&self) -> Result<Option<Vec<PickedLocation>>, String> {
+            self.files.clone()
+        }
+
+        fn pick_folder(&self) -> Result<Option<PickedLocation>, String> {
+            self.folder.clone()
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeScopes {
+        released: RefCell<Vec<String>>,
+        fail: RefCell<HashSet<String>>,
+    }
+
+    impl FakeScopes {
+        fn released(&self) -> Vec<String> {
+            self.released.borrow().clone()
+        }
+    }
+
+    impl ScopeAccess for FakeScopes {
+        fn open(&self, source: &SourceRecord) -> Result<OpenedSource, String> {
+            if self.fail.borrow().contains(&source.id) {
+                return Err(SOURCE_MISSING_REASON.to_string());
+            }
+            let path = source
+                .path
+                .as_deref()
+                .map(PathBuf::from)
+                .ok_or_else(|| SOURCE_MISSING_REASON.to_string())?;
+            let exists = match source.kind {
+                SourceKind::File => path.is_file(),
+                SourceKind::Folder => path.is_dir(),
+            };
+            if !exists {
+                return Err(SOURCE_MISSING_REASON.to_string());
+            }
+            Ok(OpenedSource {
+                path,
+                bookmark: None,
+            })
+        }
+
+        fn release(&self, source: &SourceRecord) {
+            self.released.borrow_mut().push(source.id.clone());
+        }
+    }
+
+    #[test]
+    fn local_add_files_cancel_picks_two_files_and_never_leaks_locations() {
+        let scratch = Scratch::new();
+        let first = scratch.dir.join("First.wav");
+        let second = scratch.dir.join("Second.wav");
+        write(&first, &tiny_audio(1, 1024));
+        write(&second, &tiny_audio(2, 1024));
+        let io = FakeIo::default();
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+
+        let mut catalog = LocalCatalog::new(&mut store, &io, &scopes);
+        let cancelled = catalog
+            .add_files(&FakePicker::cancelled())
+            .expect("cancel is not an error");
+        assert!(cancelled.cancelled);
+        assert_eq!(cancelled.added, 0);
+        assert!(catalog.store.list().tracks.is_empty());
+        assert!(catalog.store.list().sources.is_empty());
+
+        let picker = FakePicker {
+            files: Ok(Some(vec![
+                location(&first),
+                location(&second),
+                location(&first),
+            ])),
+            folder: Ok(None),
+        };
+        let picked = catalog.add_files(&picker).expect("add files");
+        assert!(!picked.cancelled);
+        assert_eq!(picked.added, 2, "{picked:?}");
+        assert!(picked.errors.is_empty(), "{picked:?}");
+        let listing = catalog.store.list();
+        assert_eq!(listing.sources.len(), 2);
+        assert_eq!(listing.tracks.len(), 2);
+        assert!(listing.sources.iter().all(|source| source.kind == "file"));
+        let text = serde_json::to_string(&listing).expect("json");
+        for forbidden in [
+            "path",
+            "relativePath",
+            "relative_path",
+            "bookmark",
+            "identity",
+            "identityKey",
+            "identity_key",
+            "sourceUrl",
+        ] {
+            assert!(!text.contains(forbidden), "{forbidden} leaked in {text}");
+        }
+        assert!(!text.contains(&scratch.dir.to_string_lossy().into_owned()));
+        let result_text = serde_json::to_string(&picked).expect("json");
+        assert!(!result_text.contains(&scratch.dir.to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn local_add_folder_is_recursive_and_refresh_follows_outside_changes() {
+        let scratch = Scratch::new();
+        let music = scratch.dir.join("Music");
+        write(&music.join("a.wav"), &tiny_audio(1, 2048));
+        write(&music.join("nested").join("b.wav"), &tiny_audio(2, 2048));
+        let io = FakeIo::default();
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+        let mut catalog = LocalCatalog::new(&mut store, &io, &scopes);
+
+        let folder = location(&music);
+        let picker = FakePicker {
+            files: Ok(None),
+            folder: Ok(Some(PickedLocation {
+                label: "Music".to_string(),
+                ..folder
+            })),
+        };
+        let added = catalog.add_folder(&picker).expect("add folder");
+        assert_eq!(added.added, 2, "{added:?}");
+        let listing = catalog.store.list();
+        assert_eq!(listing.tracks.len(), 2);
+        assert_eq!(listing.sources.len(), 1);
+        assert_eq!(listing.sources[0].kind, "folder");
+        let track_ids: Vec<String> = listing
+            .tracks
+            .iter()
+            .map(|track| track.id.clone())
+            .collect();
+
+        // An outside addition appears on refresh and does not change existing ids.
+        write(&music.join("later.wav"), &tiny_audio(3, 2048));
+        let refreshed = catalog.refresh();
+        assert_eq!(refreshed.tracks.len(), 3, "outside addition");
+        for id in &track_ids {
+            assert!(refreshed.tracks.iter().any(|track| &track.id == id));
+        }
+
+        // An outside deletion removes only that file's row.
+        fs::remove_file(music.join("nested").join("b.wav")).expect("delete outside");
+        let refreshed = catalog.refresh();
+        assert_eq!(refreshed.tracks.len(), 2, "outside deletion");
+        assert!(refreshed.tracks.iter().all(|track| track.title != "b"));
+
+        // Replacing a file outside keeps its id, updates bytes and re-probes it.
+        let a_id = refreshed
+            .tracks
+            .iter()
+            .find(|track| track.title == "a")
+            .expect("a track")
+            .id
+            .clone();
+        write(&music.join("a.wav"), &tiny_audio(9, 4096));
+        let refreshed = catalog.refresh();
+        let a_track = refreshed
+            .tracks
+            .iter()
+            .find(|track| track.id == a_id)
+            .expect("same id");
+        assert_eq!(a_track.bytes, 4096);
+        assert_eq!(catalog.store.track(&a_id).expect("row").bytes, 4096);
+        let text = serde_json::to_string(&refreshed).expect("json");
+        assert!(!text.contains(&scratch.dir.to_string_lossy().into_owned()));
+    }
+
+    #[test]
+    fn local_remove_forgets_references_and_remove_source_releases_the_scope() {
+        let scratch = Scratch::new();
+        let music = scratch.dir.join("Music");
+        let first = music.join("a.wav");
+        let second = music.join("b.wav");
+        write(&first, &tiny_audio(1, 2048));
+        write(&second, &tiny_audio(2, 2048));
+        let first_bytes = fs::read(&first).expect("first");
+        let io = FakeIo::default();
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+        let mut catalog = LocalCatalog::new(&mut store, &io, &scopes);
+
+        let picker = FakePicker {
+            files: Ok(None),
+            folder: Ok(Some(location(&music))),
+        };
+        assert_eq!(catalog.add_folder(&picker).expect("add").added, 2);
+        let source_id = catalog.store.list().sources[0].id.clone();
+        let a_id = catalog
+            .store
+            .list()
+            .tracks
+            .iter()
+            .find(|track| track.title == "a")
+            .expect("a")
+            .id
+            .clone();
+
+        let after_remove = catalog.remove_track(&a_id);
+        assert!(after_remove.tracks.iter().all(|track| track.id != a_id));
+        assert!(first.exists(), "removing a track never deletes the file");
+        assert_eq!(fs::read(&first).expect("still"), first_bytes);
+        let excluded: i64 = catalog
+            .store
+            .conn
+            .query_row(
+                "SELECT count(*) FROM excluded WHERE source_id=?1",
+                [&source_id],
+                |row| row.get(0),
+            )
+            .expect("excluded");
+        assert_eq!(excluded, 1);
+        let refreshed = catalog.refresh();
+        assert!(refreshed.tracks.iter().all(|track| track.id != a_id));
+        assert_eq!(refreshed.tracks.len(), 1);
+        assert_eq!(refreshed.sources.len(), 1);
+
+        let after_source = catalog.remove_source(&source_id);
+        assert!(after_source.tracks.is_empty());
+        assert!(after_source.sources.is_empty());
+        let excluded_left: i64 = catalog
+            .store
+            .conn
+            .query_row("SELECT count(*) FROM excluded", [], |row| row.get(0))
+            .expect("excluded left");
+        assert_eq!(excluded_left, 0);
+        assert!(first.exists() && second.exists());
+        assert_eq!(scopes.released(), vec![source_id]);
+    }
+
+    #[test]
+    fn local_remove_file_track_drops_its_source_and_releases_it() {
+        let scratch = Scratch::new();
+        let song = scratch.dir.join("Song.wav");
+        write(&song, &tiny_audio(1, 1024));
+        let before = fs::read(&song).expect("before");
+        let io = FakeIo::default();
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+        let mut catalog = LocalCatalog::new(&mut store, &io, &scopes);
+        let picker = FakePicker {
+            files: Ok(Some(vec![location(&song)])),
+            folder: Ok(None),
+        };
+        assert_eq!(catalog.add_files(&picker).expect("add").added, 1);
+        let listing = catalog.store.list();
+        let source_id = listing.sources[0].id.clone();
+        let track_id = listing.tracks[0].id.clone();
+        let after = catalog.remove_track(&track_id);
+        assert!(after.tracks.is_empty());
+        assert!(after.sources.is_empty());
+        assert!(song.exists());
+        assert_eq!(fs::read(&song).expect("after"), before);
+        assert_eq!(scopes.released(), vec![source_id]);
+    }
+
+    #[test]
+    fn local_status_and_add_result_serialize_without_locations() {
+        let status = LocalStatus {
+            available: local_available(),
+            platform: platform_name().to_string(),
+        };
+        let text = serde_json::to_value(&status).expect("status").to_string();
+        assert!(text.contains("available"));
+        assert!(text.contains("platform"));
+        let result = AddResult {
+            cancelled: true,
+            added: 0,
+            skipped: 0,
+            errors: vec!["Could not reach that location.".to_string()],
+        };
+        let result_text = serde_json::to_value(&result).expect("result").to_string();
+        assert!(result_text.contains("cancelled"));
+        assert!(result_text.contains("skipped"));
+        assert!(result_text.contains("errors"));
     }
 }

@@ -19,6 +19,7 @@ mod cache;
 mod folders;
 pub mod keep;
 mod local_library;
+mod local_picker;
 mod native_audio;
 pub mod native_queue;
 mod subsonic;
@@ -52,6 +53,8 @@ pub fn run() {
         // fetched. Everything under the app's own data directory.
         .manage(keep::KeepState::new())
         .manage(keep::Listener::new())
+        // The local library catalogue: opened lazily under the app's data folder.
+        .manage(local_library::LocalState::new())
         .invoke_handler(tauri::generate_handler![
             cache::cache_get,
             cache::cache_put,
@@ -66,6 +69,13 @@ pub fn run() {
             keep::keep_source,
             keep::keep_storage_get,
             keep::keep_storage_choose,
+            local_library::local_status,
+            local_library::local_list,
+            local_library::local_add_files,
+            local_library::local_add_folder,
+            local_library::local_refresh,
+            local_library::local_remove,
+            local_library::local_remove_source,
             accounts::accounts_mode,
             accounts::accounts_put,
             accounts::accounts_secret,

@@ -50,6 +50,11 @@ libc = "0.2"
 
 # The folder picker and security-scoped bookmarks exist on iPhone only. Keeping these here
 # leaves the desktop and Android builds exactly as they were.
+# Native desktop pickers open from Rust, never through the JS dialog plugin (which would hand
+# paths to the page). The XDG portal backend avoids a GTK development header requirement.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
