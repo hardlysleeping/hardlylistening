@@ -3701,11 +3701,6 @@ function toggleSongPlayback(id){
     }
   } else playTrackNow(id);
 }
-// The row's "…" opens the same item menu the cards use.
-function openRowMenu(button, id){
-  const rect = button.getBoundingClientRect();
-  window.openItemMenu('track', id, Math.max(8, rect.right - 220), rect.bottom + 6);
-}
 let songTouchPlayedAt = -Infinity;
 function activateSongRow(event){
   if (event.type === 'dblclick' && performance.now()-songTouchPlayedAt < 500) return;

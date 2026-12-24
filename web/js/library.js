@@ -876,7 +876,6 @@ function songRow(track, index, card = false, opts = {}){
         aria-label="Download ${esc(track.title)}" onclick="event.stopPropagation();grabMissing([${track.id}])">${DOWNLOAD_ICON}</button>` : ""}
       <button type="button" class="splay${track.playable ? "" : " off"}" ${track.playable ? "" : "disabled"} title="${track.playable ? (on && !playerAudio.paused ? "Pause" : "Play") : "Not downloaded yet"}" aria-label="${track.playable ? (on && !playerAudio.paused ? "Pause" : "Play") : "Not downloaded yet"}" onclick="event.stopPropagation();${track.playable ? `toggleSongPlayback(${track.id})` : ""}">${on && !playerAudio.paused && track.playable ? SVG.pause(13) : SVG.play(13)}</button>
     </span>
-    ${card ? "" : `<button type="button" class="rowmore" title="More options" aria-label="More options" onclick="event.stopPropagation();openRowMenu(this, ${track.id})">⋯</button>`}
   </div>`;
 }
 

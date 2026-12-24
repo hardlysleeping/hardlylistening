@@ -1234,6 +1234,8 @@
   let selectedIds = $state<Set<string>>(new Set());
   let actionSong = $state<Song | null>(null);
   let actionSongPosition = $state<number | null>(null);
+  let actionPoint = $state<{ x: number; y: number } | null>(null);
+  let actionMenuPos = $state<{ left: number; top: number } | null>(null);
   let playlistPickerSongs = $state<Song[] | null>(null);
   let shuffleRulesOpen = $state(false);
   let shellRoot = $state<HTMLElement | null>(null);
@@ -1466,13 +1468,39 @@
     }
   }
 
-  function menuFor(song: Song, sourceIndex: number, opener?: HTMLElement): void {
+  function menuFor(song: Song, sourceIndex: number, opener?: HTMLElement, point?: { x: number; y: number }): void {
     dialogReturnFocus = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     dialogReturnFocus?.focus({ preventScroll: true });
+    actionPoint = point ?? (() => {
+      const box = opener?.getBoundingClientRect();
+      return box ? { x: box.left + 16, y: box.top + 16 } : null;
+    })();
+    actionMenuPos = null;
     actionSong = song;
     actionSongPosition = library.playlist && sourceIndex >= 0 ? sourceIndex : null;
     clearSelection();
   }
+
+  $effect(() => {
+    if (!actionSong || !actionDialog) return;
+    const point = actionPoint;
+    void tick().then(() => {
+      if (!actionDialog || !actionSong) return;
+      const box = actionDialog.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      let left = (vw - box.width) / 2;
+      let top = (vh - box.height) / 2;
+      if (point) {
+        left = point.x + box.width + 8 > vw ? point.x - box.width : point.x;
+        top = point.y + box.height + 8 > vh ? point.y - box.height : point.y;
+      }
+      actionMenuPos = {
+        left: Math.max(8, Math.min(left, vw - box.width - 8)),
+        top: Math.max(8, Math.min(top, vh - box.height - 8)),
+      };
+    });
+  });
 
   function albumArt(album: Album): string { return library.covers[album.coverArt ?? ""] ?? ""; }
 
@@ -1636,19 +1664,29 @@
   {/if}
 
   {#if actionSong}
-    <div class="song-action-scrim">
+    <div class="song-action-scrim song-action-pop">
       <button type="button" class="song-action-backdrop" aria-label="Close song actions" onclick={() => (actionSong = null)}></button>
-      <div bind:this={actionDialog} class="song-action-sheet" role="dialog" aria-modal="true" aria-label={`Actions for ${actionSong.title}`} tabindex="-1" onkeydown={handleDialogKeydown}>
+      <div
+        bind:this={actionDialog}
+        class="song-action-sheet song-action-menu"
+        class:placing={!actionMenuPos}
+        style:left={actionMenuPos ? `${actionMenuPos.left}px` : undefined}
+        style:top={actionMenuPos ? `${actionMenuPos.top}px` : undefined}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Actions for ${actionSong.title}`}
+        tabindex="-1"
+        onkeydown={handleDialogKeydown}
+      >
         <div class="song-action-heading">
           <div><b>{actionSong.title}</b><span>{actionSong.artist ?? ""}</span></div>
           <button type="button" aria-label="Close actions" onclick={() => (actionSong = null)}>×</button>
         </div>
-        <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void player.playSong(song); }}>Play now</button>
         <button type="button" onclick={() => { if (actionSong) queue(actionSong); actionSong = null; }}>Play next</button>
         {#if library.shareSupport() === "available"}
           <button type="button" onclick={() => { const song = actionSong; actionSong = null; if (song) void shareToActivity(song); }}>Share to Activity</button>
         {/if}
-        <button type="button" onclick={() => { if (actionSong) void toggleStars([actionSong]); }}> {actionSong && library.starredIds.has(actionSong.id) ? "Unlike" : "Like"}</button>
+        <button type="button" onclick={() => { if (actionSong) void toggleStars([actionSong]); }}>{actionSong && library.starredIds.has(actionSong.id) ? "Unlike" : "Like"}</button>
         {#if keep.ready}
           {#if actionSong && keep.has(actionSong.id)}
             <button type="button" onclick={() => { const song = actionSong; if (song) requestRemoveDownloads("one", [song]); actionSong = null; }}>Delete download</button>
@@ -2088,7 +2126,7 @@
           selected={selectedIds}
           {selectionMode}
           onselect={toggleSelection}
-          onaction={(song, index, opener) => menuFor(song, (playlist.entry ?? []).indexOf(shown[index] ?? song), opener)}
+          onaction={(song, index, opener, point) => menuFor(song, (playlist.entry ?? []).indexOf(shown[index] ?? song), opener, point)}
           onsort={setSort}
           onplay={(index) => playRow(sortSongs(shown, sort, dir), index)}
           onqueue={(index) => {const song = sortSongs(shown, sort, dir)[index]; if (song) queue(song);}}
@@ -2143,7 +2181,7 @@
     {#if layout === "grid" && tab === "songs"}
       <div class="covergrid song-cover-grid" data-style={gridStyle} aria-label="Songs">
         {#each orderedSongs as song, index (song.id)}
-          <button type="button" class="covercell" class:playing={player.track?.id === song.id} data-id={song.id} title={`${song.title}${song.album ? ` — ${song.album}` : ""}`} aria-label={`${song.title} — ${song.albumId ? "open album" : "play song"}`} onclick={() => openSongAlbum(song, index)} oncontextmenu={(event) => { event.preventDefault(); menuFor(song, index, event.currentTarget); }}>
+          <button type="button" class="covercell" class:playing={player.track?.id === song.id} data-id={song.id} title={`${song.title}${song.album ? ` — ${song.album}` : ""}`} aria-label={`${song.title} — ${song.albumId ? "open album" : "play song"}`} onclick={() => openSongAlbum(song, index)} oncontextmenu={(event) => { event.preventDefault(); menuFor(song, index, event.currentTarget, { x: event.clientX, y: event.clientY }); }}>
             <span class="coverart"><Cover {library} coverArt={song.coverArt} label={song.album ?? song.title} /></span>
             {#if library.starredIds.has(song.id)}<span class="mark like" aria-hidden="true">♥</span>{/if}
             <span class="covername"><b>{song.title}</b></span>
@@ -2174,7 +2212,7 @@
             onqueue={() => queue(song)}
             onstar={() => void library.toggleStar("song", song.id)}
             ondownload={() => download(song)}
-            onaction={(opener) => menuFor(song, index, opener)}
+            onaction={(opener, point) => menuFor(song, index, opener, point)}
           />
         {/each}
       </div>
@@ -2607,6 +2645,38 @@
   .song-action-heading span { color: var(--dim); font-size: 12px; }
   .song-action-heading > button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--panel2); color: var(--text); font-size: 22px; }
   .song-action-sheet > button { width: 100%; text-align: left; }
+  .song-action-scrim.song-action-pop {
+    align-items: flex-start;
+    justify-content: flex-start;
+    padding: 0;
+    background: #0006;
+    backdrop-filter: none;
+  }
+  .song-action-sheet.song-action-menu {
+    position: fixed;
+    width: min(248px, calc(100vw - 16px));
+    max-height: min(70vh, 560px);
+    gap: 4px;
+    padding: 8px;
+    border-radius: 12px;
+    box-shadow: 0 12px 32px #0008;
+    overscroll-behavior: contain;
+  }
+  .song-action-menu.placing { opacity: 0; }
+  .song-action-sheet.song-action-menu > button {
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+  }
+  .song-action-sheet.song-action-menu > button:hover,
+  .song-action-sheet.song-action-menu > button:focus-visible {
+    background: var(--panel2);
+  }
+  .song-action-sheet.song-action-menu .song-action-heading {
+    padding: 2px 4px 8px;
+  }
   .song-action-sheet > button span { float: right; color: var(--dim); font-size: 12px; }
   .song-action-sheet > button:active,
   .bulkbar button:active { transform: scale(.98); }

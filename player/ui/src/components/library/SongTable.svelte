@@ -34,7 +34,7 @@
     selected?: ReadonlySet<string>;
     selectionMode?: boolean;
     onselect?: (song: Song) => void;
-    onaction?: (song: Song, sourceIndex: number, opener: HTMLElement) => void;
+    onaction?: (song: Song, sourceIndex: number, opener: HTMLElement, point?: { x: number; y: number }) => void;
     /** Present where a row can be dropped from the list it is shown in. */
     onremove?: (index: number) => void;
     empty?: string;
@@ -129,7 +129,7 @@
         ondownload={() => ondownload(song)}
         onremove={onremove ? () => onremove(index) : undefined}
         onselect={onselect ? () => onselect(song) : undefined}
-        onaction={onaction ? (opener) => onaction(song, orderedEntries[index]?.sourceIndex ?? -1, opener) : undefined}
+        onaction={onaction ? (opener, point) => onaction(song, orderedEntries[index]?.sourceIndex ?? -1, opener, point) : undefined}
       />
     {/each}
   {:else}
