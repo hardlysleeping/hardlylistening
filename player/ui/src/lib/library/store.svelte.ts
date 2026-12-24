@@ -27,6 +27,12 @@ import {
   type IncognitoState,
   type IncognitoSupport,
 } from "../hardly/incognito";
+import type {
+  ShareAnswer,
+  ShareReceipt,
+  ShareSupport,
+  ShareThread,
+} from "../hardly/social";
 import {
   applyAlbumPages,
   clearSnapshot,
@@ -1163,6 +1169,67 @@ export class Library {
       };
       return previous;
     }
+  }
+
+  shareSupport(): ShareSupport {
+    const server = this.#server;
+    if (!server) return "plain";
+    return server.shareSupport?.() ?? (server.shareSong ? "available" : "plain");
+  }
+
+  /** Share commands never let a previous account's answer through after a switch. */
+  async #share<T>(call: (server: MusicServer) => Promise<T | null>): Promise<T | null> {
+    const server = this.#server;
+    if (!server) return null;
+    const generation = this.#generation;
+    try {
+      const value = await call(server);
+      return generation === this.#generation ? value : null;
+    } catch (error) {
+      if (generation !== this.#generation) return null;
+      throw error;
+    }
+  }
+
+  async shareSong(songId: string | number): Promise<ShareReceipt | null> {
+    const server = this.#server;
+    if (!server?.shareSong) return null;
+    return this.#share(() => server.shareSong!(songId));
+  }
+
+  async share(id: number): Promise<ShareThread | null> {
+    const server = this.#server;
+    if (!server?.share) return null;
+    return this.#share(() => server.share!(id));
+  }
+
+  async reactToShare(id: number, value: -1 | 0 | 1): Promise<ShareAnswer | null> {
+    const server = this.#server;
+    if (!server?.reactToShare) return null;
+    return this.#share(() => server.reactToShare!(id, value));
+  }
+
+  async shareComments(id: number, after = 0): Promise<ShareThread | null> {
+    const server = this.#server;
+    if (!server?.shareComments) return null;
+    return this.#share(() => server.shareComments!(id, after));
+  }
+
+  async commentOnShare(
+    id: number,
+    body: string,
+    commentId?: number,
+    del = false,
+  ): Promise<ShareAnswer | null> {
+    const server = this.#server;
+    if (!server?.commentOnShare) return null;
+    return this.#share(() => server.commentOnShare!(id, body, commentId, del));
+  }
+
+  async likeShareComment(id: number, commentId: number): Promise<ShareAnswer | null> {
+    const server = this.#server;
+    if (!server?.likeShareComment) return null;
+    return this.#share(() => server.likeShareComment!(id, commentId));
   }
 
   async memberProfile(id: string, period: import("../hardly/member").ProfilePeriod) {

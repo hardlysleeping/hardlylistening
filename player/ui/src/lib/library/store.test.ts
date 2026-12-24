@@ -12,6 +12,7 @@ import type { Album, Artist, MusicServer, Playlist, SearchResults } from "../sub
 import { SubsonicError } from "../subsonic";
 import { HISTORY_REASONS, type PlayHistory } from "../hardly/history";
 import { INCOGNITO_UPDATE_MESSAGE } from "../hardly/incognito";
+import { SHARE_UPDATE_MESSAGE } from "../hardly/social";
 import { filterUnheard } from "../hardly/shuffleRules";
 
 function album(id: string): Album {
@@ -1019,5 +1020,103 @@ describe("incognito setting", () => {
     expect(library.incognito).toMatchObject({
       available: false, support: "plain", enabled: false, busy: false, error: "",
     });
+  });
+});
+
+describe("activity shares", () => {
+  const summary = { score: 2, up: 3, down: 1, vote: 1, comments: 4 };
+  const receipt = {
+    id: 5,
+    ts: 10,
+    pinnedUntil: 20,
+    track: { id: 9, title: "Song", artist: "Art" },
+    summary,
+  };
+  const thread = { id: 5, summary, items: [], nextAfter: null };
+  const answer = { id: 5, summary };
+  const capable = (overrides: Partial<MusicServer> = {}) =>
+    fake({
+      shareSupport: vi.fn(() => "available" as const),
+      shareSong: vi.fn(async () => receipt),
+      share: vi.fn(async () => thread),
+      reactToShare: vi.fn(async () => answer),
+      shareComments: vi.fn(async () => thread),
+      commentOnShare: vi.fn(async () => answer),
+      likeShareComment: vi.fn(async () => answer),
+      ...overrides,
+    });
+
+  it("forwards every share read and write to the server", async () => {
+    const server = capable();
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    expect(library.shareSupport()).toBe("available");
+
+    expect(await library.shareSong("abc")).toEqual(receipt);
+    expect(server.shareSong).toHaveBeenCalledWith("abc");
+    expect(await library.share(5)).toEqual(thread);
+    expect(server.share).toHaveBeenCalledWith(5);
+    expect(await library.reactToShare(5, -1)).toEqual(answer);
+    expect(server.reactToShare).toHaveBeenCalledWith(5, -1);
+    expect(await library.shareComments(5, 11)).toEqual(thread);
+    expect(server.shareComments).toHaveBeenCalledWith(5, 11);
+    expect(await library.commentOnShare(5, "hi", 11, true)).toEqual(answer);
+    expect(server.commentOnShare).toHaveBeenCalledWith(5, "hi", 11, true);
+    expect(await library.likeShareComment(5, 11)).toEqual(answer);
+    expect(server.likeShareComment).toHaveBeenCalledWith(5, 11);
+  });
+
+  it("drops a stale share answer after the account changed", async () => {
+    let resolveOld!: (value: typeof receipt) => void;
+    const old = capable({
+      shareSong: vi.fn(() => new Promise<typeof receipt>((done) => { resolveOld = done; })),
+    });
+    const fresh = capable();
+    const library = new Library();
+    library.attach(old, { refresh: false });
+    const pending = library.shareSong("1");
+
+    library.attach(fresh, { refresh: false });
+    resolveOld(receipt);
+    expect(await pending).toBeNull();
+    expect(await library.shareSong("1")).toEqual(receipt);
+    expect(fresh.shareSong).toHaveBeenCalledTimes(1);
+  });
+
+  it("swallows a stale failure after the account changed", async () => {
+    let rejectOld!: (error: Error) => void;
+    const old = capable({
+      share: vi.fn(() => new Promise<typeof thread>((_, fail) => { rejectOld = fail; })),
+    });
+    const library = new Library();
+    library.attach(old, { refresh: false });
+    const pending = library.share(5);
+
+    library.attach(capable(), { refresh: false });
+    rejectOld(new Error("late refusal"));
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it("hides share commands on servers without hardlyShare", async () => {
+    const plain = fake();
+    const library = new Library();
+    library.attach(plain, { refresh: false });
+    expect(library.shareSupport()).toBe("plain");
+    expect(await library.shareSong("1")).toBeNull();
+    expect(await library.share(5)).toBeNull();
+    expect(await library.reactToShare(5, 1)).toBeNull();
+    expect(await library.shareComments(5, 0)).toBeNull();
+    expect(await library.commentOnShare(5, "hi")).toBeNull();
+    expect(await library.likeShareComment(5, 11)).toBeNull();
+    library.detach();
+    expect(library.shareSupport()).toBe("plain");
+
+    const outdated = capable({
+      shareSupport: vi.fn(() => "outdated" as const),
+      shareSong: vi.fn(async () => { throw new Error(SHARE_UPDATE_MESSAGE); }),
+    });
+    library.attach(outdated, { refresh: false });
+    expect(library.shareSupport()).toBe("outdated");
+    await expect(library.shareSong("1")).rejects.toThrow(SHARE_UPDATE_MESSAGE);
   });
 });

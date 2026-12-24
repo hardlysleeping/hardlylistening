@@ -22,6 +22,7 @@ export const EXTENSIONS = {
   transcode: "transcodeOffset",
   hardlyHistory: "hardlyHistory",
   hardlyImport: "hardlyImport",
+  hardlyShare: "hardlyShare",
 } as const;
 
 /** How many albums one `getAlbumList2` page asks for. Servers cap this; it is a request, not a promise. */

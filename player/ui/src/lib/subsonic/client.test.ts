@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { SubsonicClient } from "./client";
 import { HISTORY_INVALID_MESSAGE, HISTORY_UPDATE_MESSAGE } from "../hardly/history";
 import { INCOGNITO_INVALID_MESSAGE, INCOGNITO_UPDATE_MESSAGE } from "../hardly/incognito";
+import { SHARE_UPDATE_MESSAGE } from "../hardly/social";
+import { EXTENSIONS } from "./capabilities";
 import { SubsonicError, NotSubsonicError } from "./errors";
 import type { SubsonicRequest, SubsonicTransport, StreamOptions } from "./transport";
 import type { PlayableSource } from "./types";
@@ -391,7 +393,54 @@ describe("community activity", () => {
     const client = new SubsonicClient({ transport });
     expect(await client.activity()).toMatchObject([{ kind: "day", member: { id: "m1", name: "Alex" },
       counts: { listen: 1 }, groups: { listen: [{ track: { id: 2, title: "A song", artist: "An artist" } }] } }]);
-    expect(transport.calls.at(-1)).toEqual({ endpoint: "getHardlyActivity", params: { limit: 80 } });
+    expect(transport.calls.at(-1)).toEqual({ endpoint: "getHardlyActivity", params: { limit: 80, version: 2 } });
+  });
+
+  it("normalizes share rows the versioned request asks for", async () => {
+    const transport = new FakeTransport({
+      ping: envelope({
+        type: "HardlyListening",
+        openSubsonic: true,
+        openSubsonicExtensions: [
+          { name: "hardlyActivity", versions: [1] },
+          { name: "hardlyShare", versions: [1] },
+        ],
+      }),
+      getHardlyActivity: envelope({
+        hardlyActivity: {
+          entry: [
+            {
+              kind: "share",
+              id: 7,
+              ts: 1794713000,
+              pinned: true,
+              pinned_until: 1794799400,
+              member_id: "m1",
+              member: "Alex",
+              member_icon: "star",
+              track: { id: 9, title: "Song", artist_name: "Art" },
+              summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+            },
+          ],
+        },
+      }),
+    });
+    const client = new SubsonicClient({ transport });
+    expect(await client.activity()).toMatchObject([
+      {
+        kind: "share",
+        id: 7,
+        pinned: true,
+        pinnedUntil: 1794799400,
+        member: { id: "m1", name: "Alex", icon: "star" },
+        track: { id: 9, title: "Song", artist: "Art" },
+        summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+      },
+    ]);
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "getHardlyActivity",
+      params: { limit: 80, version: 2 },
+    });
   });
 
   it("keeps ordinary Subsonic servers on standard now-playing", async () => {
@@ -535,5 +584,151 @@ describe("incognito listening", () => {
     expect(failure).toBeInstanceOf(SubsonicError);
     expect((failure as SubsonicError).code).toBe(10);
     expect((failure as SubsonicError).message).toContain("incognito must be true or false");
+  });
+});
+
+describe("activity shares", () => {
+  const hardly = (extensions: unknown[]) =>
+    envelope({ type: "HardlyListening", openSubsonic: true, openSubsonicExtensions: extensions });
+  const shareExtensions = [
+    { name: "hardlyActivity", versions: [1] },
+    { name: "hardlyShare", versions: [1] },
+  ];
+  const summary = { score: 2, up: 3, down: 1, vote: 1, comments: 4, voters: [] };
+  const comment = {
+    id: 11,
+    member_id: "m1",
+    name: "Alex",
+    icon: "star",
+    body: "hi",
+    created_at: "2026-01-01",
+    updated_at: "2026-01-02",
+    likes: 2,
+    liked: true,
+    can_edit: true,
+  };
+
+  it("maps the share envelope to its typed answer and every endpoint to its exact params", async () => {
+    expect(EXTENSIONS.hardlyShare).toBe("hardlyShare");
+    const transport = new FakeTransport({
+      ping: hardly(shareExtensions),
+      createHardlyShare: envelope({
+        hardlyShare: {
+          id: 5,
+          ts: 10,
+          pinned_until: 20,
+          track: { id: 9, title: "Song", artist_name: "Art" },
+          summary: { score: 0, up: 0, down: 0, vote: 0, comments: 0, voters: [] },
+        },
+      }),
+      getHardlyShare: envelope({
+        hardlyShare: { id: 5, summary, items: [comment], next_after: 11 },
+      }),
+      voteHardlyShare: envelope({ hardlyShare: { id: 5, summary } }),
+      commentHardlyShare: envelope({ hardlyShare: { id: 5, summary } }),
+      likeHardlyShareComment: envelope({ hardlyShare: { id: 5, summary } }),
+    });
+    const client = new SubsonicClient({ transport });
+    expect(client.shareSupport()).toBe("plain");
+    expect(await client.shareSong("9")).toEqual({
+      id: 5,
+      ts: 10,
+      pinnedUntil: 20,
+      track: { id: 9, title: "Song", artist: "Art" },
+      summary: { score: 0, up: 0, down: 0, vote: 0, comments: 0 },
+    });
+    expect(transport.calls.at(-1)).toEqual({ endpoint: "createHardlyShare", params: { id: "9" } });
+    expect(client.shareSupport()).toBe("available");
+
+    expect(await client.share(5)).toMatchObject({
+      id: 5,
+      summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+      items: [{ id: 11, member: { id: "m1", name: "Alex", icon: "star" }, body: "hi", canEdit: true }],
+      nextAfter: 11,
+    });
+    expect(transport.calls.at(-1)).toEqual({ endpoint: "getHardlyShare", params: { id: 5 } });
+
+    expect(await client.shareComments(5, 11)).toMatchObject({ id: 5, nextAfter: 11 });
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "getHardlyShare",
+      params: { id: 5, after: 11 },
+    });
+
+    expect(await client.reactToShare(5, -1)).toEqual({
+      id: 5,
+      summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+    });
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "voteHardlyShare",
+      params: { id: 5, value: -1 },
+    });
+
+    expect(await client.commentOnShare(5, "hello")).toEqual({
+      id: 5,
+      summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+    });
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "commentHardlyShare",
+      params: { id: 5, body: "hello" },
+    });
+
+    expect(await client.commentOnShare(5, "edited", 11)).toMatchObject({ id: 5 });
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "commentHardlyShare",
+      params: { id: 5, body: "edited", commentId: 11 },
+    });
+
+    expect(await client.commentOnShare(5, "", 11, true)).toMatchObject({ id: 5 });
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "commentHardlyShare",
+      params: { id: 5, commentId: 11, delete: "true" },
+    });
+
+    expect(await client.likeShareComment(5, 11)).toMatchObject({ id: 5 });
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "likeHardlyShareComment",
+      params: { id: 5, commentId: 11 },
+    });
+  });
+
+  it("keeps plain Subsonic servers without share commands", async () => {
+    const transport = new FakeTransport({ ping: envelope({ type: "navidrome" }) });
+    const client = new SubsonicClient({ transport });
+    expect(client.shareSupport()).toBe("plain");
+    expect(await client.shareSong("9")).toBeNull();
+    expect(await client.share(5)).toBeNull();
+    expect(await client.reactToShare(5, 1)).toBeNull();
+    expect(await client.shareComments(5, 0)).toBeNull();
+    expect(await client.commentOnShare(5, "hi")).toBeNull();
+    expect(await client.likeShareComment(5, 11)).toBeNull();
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+
+  it("tells an older HardlyListening server to update before any share wire call", async () => {
+    const transport = new FakeTransport({
+      ping: hardly([{ name: "hardlyActivity", versions: [1] }]),
+    });
+    const client = new SubsonicClient({ transport });
+    await client.ping();
+    expect(client.shareSupport()).toBe("outdated");
+    for (const call of [
+      () => client.shareSong("9"),
+      () => client.share(5),
+      () => client.reactToShare(5, 1),
+      () => client.shareComments(5, 0),
+      () => client.commentOnShare(5, "hi"),
+      () => client.likeShareComment(5, 11),
+    ]) {
+      await expect(call()).rejects.toThrow(SHARE_UPDATE_MESSAGE);
+    }
+    expect(transport.calls.map((call) => call.endpoint)).toEqual(["ping"]);
+  });
+
+  it("rejects a malformed share envelope", async () => {
+    const transport = new FakeTransport({
+      ping: hardly(shareExtensions),
+      voteHardlyShare: envelope({ hardlyShare: { id: 5 } }),
+    });
+    await expect(new SubsonicClient({ transport }).reactToShare(5, 1)).rejects.toThrow(/share/i);
   });
 });
