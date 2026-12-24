@@ -18,6 +18,7 @@ mod accounts;
 mod cache;
 mod folders;
 pub mod keep;
+mod local_library;
 mod native_audio;
 pub mod native_queue;
 mod subsonic;
