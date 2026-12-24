@@ -22,6 +22,7 @@ mod local_library;
 mod local_picker;
 mod local_upload;
 mod native_audio;
+mod native_source;
 pub mod native_queue;
 mod subsonic;
 mod subsonic_url;
@@ -43,6 +44,7 @@ pub fn run() {
             app.manage(accounts::Vault::open(data.clone()));
             let restored = data.as_deref().and_then(folders::restore_folder);
             app.manage(keep::SharedStorage::open(data, restored));
+            native_audio::attach(app.handle().clone());
             Ok(())
         })
         // The addresses this session has bound, by account id. Empty until a person signs in.

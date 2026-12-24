@@ -126,6 +126,20 @@ workflows:
           # transcript instead of from an archive error three steps later.
           echo "--- project.yml pre-build scripts:"
           grep -n -A 8 'preBuildScripts' src-tauri/gen/apple/project.yml || true
+      - name: Native audio bridge
+        script: |
+          set -euo pipefail
+          # This image exposes no log API: the only way to read a failed step is to make
+          # the build hand its own transcript over as an artifact (`build/build.log`).
+          mkdir -p "$CM_BUILD_DIR/build"
+          exec > >(tee -a "$CM_BUILD_DIR/build/build.log") 2>&1
+          # Copies the Swift AVFoundation/MediaPlayer bridge into the regenerated Xcode project
+          # and adds its frameworks before Xcode builds the app. The Rust bridge stays dormant
+          # behind PLATFORM_PLAYER_PRESENT = false until the build and iPhone checks pass.
+          cd "$CM_BUILD_DIR/player"
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          python3 src-tauri/ios/configure-project.py
+          grep -n 'HardlyListeningBridge' src-tauri/gen/apple/project.yml
       - name: Build unsigned .app
         script: |
           set -euo pipefail

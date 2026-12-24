@@ -339,7 +339,7 @@ pub fn validate_relative_path(value: &str) -> Option<String> {
 
 /// Whether a local track id can appear in a loopback URL. The catalog mints `ll:<hex>` ids;
 /// this refuses path separators and anything that could act as a route.
-fn safe_track_id(id: &str) -> bool {
+pub(crate) fn safe_track_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
         && id
@@ -2353,10 +2353,20 @@ pub async fn local_source(
     state: State<'_, LocalState>,
     track_id: String,
 ) -> Result<String, Failure> {
-    if !safe_track_id(&track_id) {
+    local_source_url(&app, &state, &track_id)
+}
+
+/// Resolve one local-library track to its loopback address, materialising cloud placeholders
+/// here. Shared by the page's `local_source` and native playback.
+pub(crate) fn local_source_url(
+    app: &AppHandle,
+    state: &LocalState,
+    track_id: &str,
+) -> Result<String, Failure> {
+    if !safe_track_id(track_id) {
         return Err(Failure::config(TRACK_MISSING_REASON));
     }
-    let mut guard = ensure_store(&state, &app)?;
+    let mut guard = ensure_store(state, app)?;
     let store = guard
         .as_mut()
         .ok_or_else(|| Failure::config("The local library is unavailable."))?;
@@ -2366,8 +2376,8 @@ pub async fn local_source(
         platform: crate::local_picker::platform_scopes(),
     };
     let mut catalog = LocalCatalog::new(store, &*io, &scopes);
-    catalog.resolve_track(&track_id).map_err(Failure::config)?;
-    crate::keep::local_url(&app, &format!("local/{track_id}"))
+    catalog.resolve_track(track_id).map_err(Failure::config)?;
+    crate::keep::local_url(app, &format!("local/{track_id}"))
         .ok_or_else(|| Failure::config("The local player is unavailable."))
 }
 

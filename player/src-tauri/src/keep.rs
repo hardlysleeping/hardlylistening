@@ -1904,12 +1904,23 @@ pub fn keep_source(
     storage: State<'_, SharedStorage>,
     song_id: String,
 ) -> Option<String> {
+    kept_source_url(&app, &storage, &song_id)
+}
+
+/// The loopback address of a kept song, or `None` when it is not held (missing file, not kept).
+/// Shared by the page's `keep_source` and native playback so both use the same kept-copy index
+/// and materialisation rules.
+pub fn kept_source_url(
+    app: &AppHandle,
+    storage: &SharedStorage,
+    song_id: &str,
+) -> Option<String> {
     let active = storage.active();
     let held = match &active {
         ActiveStorage::App { dir } => {
             let index = Index::load(dir);
             index
-                .get(&song_id)
+                .get(song_id)
                 .filter(|row| safe_id(&row.id))
                 .map(|row| {
                     crate::folders::materialize_file(&dir.join(file_name(&row.id, &row.suffix)))
@@ -1923,7 +1934,7 @@ pub fn keep_source(
         } => {
             let manifest = read_folder(dir);
             manifest
-                .get(&song_id)
+                .get(song_id)
                 .filter(|row| safe_id(&row.id) && safe_file_name(&row.file))
                 .map(|row| crate::folders::materialize_file(&dir.join(&row.file)))
                 .unwrap_or(false)
@@ -1933,7 +1944,7 @@ pub fn keep_source(
     if !held {
         return None;
     }
-    local_url(&app, &song_id)
+    local_url(app, song_id)
 }
 
 /// What storage the kept songs are using right now.

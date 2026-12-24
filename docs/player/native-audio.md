@@ -134,32 +134,72 @@ is not running cannot keep a tag in step with a native playhead.
 place, and every build plays exactly as it did before P3. The commands exist, check their
 arguments, and otherwise refuse with a `config` failure that says why.
 
-**Ruling (P3, this session): the Swift and Kotlin sources are not written yet.** They are postponed
-to the first build on a machine that can compile them, and the reason is mechanical: this host has
-no `swiftc`, no `xcodebuild`, no `kotlinc` and no Android Gradle plugin (`java` 17 and the SDK's
-`adb` are present, the build tools are not), so nothing written here could be compiled, run, or
-even type-checked. A file that has never been built is not a feature; it is a claim, and it would
-sit in the repository looking finished. What ships instead is the whole seam above — page, store,
-Rust state machine, command contract, event contract — plus this list of what the platform side
-must do.
+**iOS bridge source and CI wiring added; still unbuilt on this host.** `src-tauri/ios/NativeAudioBridge.swift`
+owns the `AVAudioSession` (`playback`, Bluetooth A2DP), a queue-owning `AVQueuePlayer` fed the
+bounded window (current + at most the next three items) from Rust, `MPNowPlayingInfoCenter`
+metadata, and `MPRemoteCommandCenter` forwarding for play, pause, toggle, next, previous and
+position, plus interruption and route-loss handling. `src-tauri/ios/configure-project.py` copies
+it into the generated Xcode project and adds `AVFoundation.framework` / `MediaPlayer.framework`;
+the `player-ios-unsigned` workflow runs that script after `tauri ios init`. `build.rs` adds
+`-Wl,-undefined,dynamic_lookup` on iOS so the Rust static library can call the Swift symbols.
 
-### What the platform side must implement, in full
+This host still has no `swiftc` or `xcodebuild`, so the Swift file has not been compiled and no
+iPhone has run it. The Android platform side is still not written (same reason: no Kotlin/AGP
+toolchain here). `PLATFORM_PLAYER_PRESENT` flips to `true` only after an Xcode build succeeds and
+the device checks below pass.
 
-1. **iOS (`gen/apple`, not committed):** `Info.plist` `UIBackgroundModes = [audio]` and an
-   `AVAudioSession` category of `playback`; one `AVQueuePlayer` (or `AVPlayer` + `AVPlayerItem`
-   chain for repeat-one, which `AVQueuePlayer` cannot express) fed from `native_audio_queue`; a
-   `Tauri` command impl per row of the table; `MPNowPlayingInfoCenter` and
-   `MPRemoteCommandCenter` handlers for play/pause/next/previous/seek; `ended` → `advance()` →
-   `track`/`ended` events on `hl:native-audio`.
+### What the platform side must implement
+
+1. **iOS (`gen/apple`, not committed):** now drafted under `src-tauri/ios/`; still needs an Xcode
+   compile and real-device checks.
 2. **Android (`gen/android`, not committed):** a `MediaSessionService` with `ExoPlayer`; a
    foreground service with `FOREGROUND_SERVICE_MEDIA_PLAYBACK`; a `MediaSession` with the queue as
    `MediaItem`s; `onMediaItemTransition` → `track`, `onPlaybackStateChanged(STATE_ENDED)` →
    `ended`; the same command table over JNI.
-3. **Both:** call `subsonic_source` logic (not the page) for each id, keep the addresses in the
-   player's memory only, and emit nothing but the five event shapes above.
+3. **Both:** resolve each id in Rust only (kept copy first, local library for `ll:…`, then
+   authenticated stream), keep addresses in the platform player's memory only, and emit nothing
+   but the five event shapes above.
 
-`PLATFORM_PLAYER_PRESENT` flips to `true` in the same change that makes those compile, and not
-before.
+### Resolver and preload window, proven as data
+
+`src-tauri/src/native_source.rs` resolves each id in Rust: kept copy via the existing kept-copy
+index and `materialize_file`, local-library track for `ll:…` ids (no stream fallback), otherwise
+the authenticated stream from `Registry::active()` + `Vault`. `Registry` remembers the most
+recently bound account and clears it on `forget`. URL/path-shaped ids are refused,
+`checked_queue` accepts ids only, internal stream errors are replaced with one fixed sentence,
+and `ResolvedSource`'s `Debug` redacts the address.
+
+`native_queue.rs` now also plans the preload window: `preload_targets` (at most the next three;
+none for repeat-one; wraps for repeat-all), `WindowPlanner` generation + `accepts` for stale
+in-flight results, `Queue::replace` keeping the current song when it survives an edit, and pure
+`now_playing` / `parse_remote_command` / `apply_remote` mapping. `resolve_window` resolves only
+the current item plus at most three upcoming items per refresh.
+
+Host evidence (standalone `rustc --test` because `cargo` stops at missing WebKitGTK packages):
+
+- `native_queue.rs`: **23 tests** (15 existing + 8 new), pass.
+- `native_source.rs`: **8 tests** — kept precedence, stream fallback, missing/malformed kept
+  fallback, local-only `ll:` resolution, sanitised stream errors, refused address-like ids,
+  redacted debug/JSON, bounded current+3 window — pass.
+- `subsonic_url.rs`: **14 tests** (13 existing + active-account tracking), pass.
+- `tests/test_player_store_safe.py`: **12 tests**, pass (no UI/dist changes in this pass).
+
+### Not verified, and not verifiable here
+
+- `native_audio.rs` (rewritten to wire the planner/resolver and bridge) has never been compiled:
+  `cargo check` stops at `glib-sys`, because Bazzite has no WebKitGTK/GTK development packages.
+- The Swift bridge has never been compiled or run; one Codemagic release build plus iPhone checks
+  are the gate. Not claimed: CarPlay dashboard support; only system-provided audio routing and
+  Now Playing transport controls are in scope.
+
+### What remains for the iPhone verification loop
+
+1. Build once through `player-ios-unsigned` (one release dispatch) and confirm the new Swift
+   bridge step compiles; fix only from that log rather than claiming the bridge works.
+2. Install the IPA and verify: lock-screen controls and metadata, background advancement across at
+   least the preloaded next three, kept playback in airplane mode, online stream fallback,
+   repeat-one/repeat-all/skip parity, and Bluetooth/car transport on disconnect/reconnect.
+3. Flip `PLATFORM_PLAYER_PRESENT` only after those pass.
 
 ## What is verified, and what is not
 
@@ -185,16 +225,14 @@ Verified on this machine:
   the fixture is 30 s of digital silence).
 - `svelte-check` 0/0, `vite build`, and the three-surface visual parity harness — the engine
   swap does not move a pixel.
-- `native_queue.rs`: 15 tests, compiled and run **standalone**; four rules mutation-checked
-  (repeat-all not wrapping, a skip reusing `advance`, an unresolved address ignored, the event tag
-  renamed) each broke a test.
-- `rustfmt --edition 2021 --check` clean on all seven `.rs` files.
+- `native_queue.rs`: 15 tests at P3; now 23 after the planning/preload/remote additions.
+- `rustfmt --edition 2021 --check` clean on the new/rewritten Rust modules in this pass.
 
 Not verified, and not verifiable here:
 
 - `native_audio.rs` has never been compiled: `cargo check` stops at `glib-sys`, because Bazzite
-  has no WebKitGTK/GTK development packages. It is twelve thin commands; the logic they call is
-  in `native_queue.rs`, which is compiled and tested.
+  has no WebKitGTK/GTK development packages. The logic it calls is in `native_queue.rs` /
+  `native_source.rs`, which are compiled and tested standalone.
 - Nothing has played on a phone. No lock screen, no background suspension, no Bluetooth, no
   Control Center. `PLATFORM_PLAYER_PRESENT = false` is the honest state of that.
 - Whether `reqwest`'s address resolution for a queue build behaves the same on iOS and Android
