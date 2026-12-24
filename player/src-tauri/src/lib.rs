@@ -20,6 +20,7 @@ mod folders;
 pub mod keep;
 mod local_library;
 mod local_picker;
+mod local_upload;
 mod native_audio;
 pub mod native_queue;
 mod subsonic;
@@ -78,6 +79,7 @@ pub fn run() {
             local_library::local_remove_source,
             local_library::local_source,
             local_library::local_cover,
+            local_library::local_upload,
             accounts::accounts_mode,
             accounts::accounts_put,
             accounts::accounts_secret,

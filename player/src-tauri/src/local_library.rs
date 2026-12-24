@@ -1921,6 +1921,54 @@ impl<'a> LocalCatalog<'a> {
         Ok(row)
     }
 
+    /// Read one track's original bytes for upload. Validation happens before the read so an
+    /// unsupported or oversized file never crosses the bridge; cloud placeholders are
+    /// materialised and re-probed by [`resolve_track`](Self::resolve_track).
+    pub fn upload_file(&mut self, track_id: &str) -> Result<(String, Vec<u8>), String> {
+        if !safe_track_id(track_id) {
+            return Err(TRACK_MISSING_REASON.to_string());
+        }
+        let row = self.resolve_track(track_id)?;
+        let name = Path::new(&row.relative_path)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or(&row.relative_path)
+            .to_string();
+        if !is_audio_name(&name) {
+            return Err("imports take one audio file at a time (aiff, aac, aif, alac, flac, m4a, mp3, ogg, opus, wav, webm, wma) up to 20 MB — not folders, zips or multiple files".to_string());
+        }
+        let Some(source) = self.store.source(&row.source_id) else {
+            return Err(SOURCE_MISSING_REASON.to_string());
+        };
+        let stat = self
+            .io
+            .stat(&source, &row.relative_path)
+            .map_err(|_| TRACK_MISSING_REASON.to_string())?;
+        if stat.bytes <= 0 {
+            return Err("that file is empty".to_string());
+        }
+        if stat.bytes as usize > crate::local_upload::MAX_IMPORT_BYTES {
+            return Err(format!(
+                "that file is {:.1} MB; imports are limited to 20 MB",
+                stat.bytes as f64 / (1024.0 * 1024.0)
+            ));
+        }
+        let bytes = self
+            .io
+            .read(&source, &row.relative_path)
+            .map_err(|_| TRACK_MISSING_REASON.to_string())?;
+        if bytes.is_empty() {
+            return Err("that file is empty".to_string());
+        }
+        if bytes.len() > crate::local_upload::MAX_IMPORT_BYTES {
+            return Err(format!(
+                "that file is {:.1} MB; imports are limited to 20 MB",
+                bytes.len() as f64 / (1024.0 * 1024.0)
+            ));
+        }
+        Ok((name, bytes))
+    }
+
     /// Open every source's scope and rescan it. Outside additions, deletions and changed files
     /// are reflected in the returned listing.
     pub fn refresh(&mut self) -> LocalListing {
@@ -2339,6 +2387,43 @@ pub async fn local_cover(
         .as_mut()
         .ok_or_else(|| Failure::config("The local library is unavailable."))?;
     Ok(store.local_cover(&track_id))
+}
+
+/// Upload one selected local file to the bound account through `uploadHardlyImport`. Only the
+/// account id and local track id arrive from the page; the origin and credential live in the
+/// binding and vault, and the reader never receives bytes from disk directly.
+#[tauri::command(rename_all = "camelCase")]
+pub async fn local_upload(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    registry: State<'_, crate::subsonic::Registry>,
+    vault: State<'_, crate::accounts::Vault>,
+    account_id: String,
+    track_id: String,
+) -> Result<crate::local_upload::ImportResult, Failure> {
+    if !safe_track_id(&track_id) {
+        return Err(Failure::config(TRACK_MISSING_REASON));
+    }
+    let bound = registry
+        .bound(&account_id)
+        .ok_or_else(|| Failure::config("That account is not connected"))?;
+    let secret = vault
+        .get(&account_id)
+        .ok_or_else(|| Failure::config("The keychain has no password for that account"))?;
+    let (name, bytes) = {
+        let mut guard = ensure_store(&state, &app)?;
+        let store = guard
+            .as_mut()
+            .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+        let io = crate::local_picker::platform_io();
+        let scopes = StateScopes {
+            held: &state.scopes,
+            platform: crate::local_picker::platform_scopes(),
+        };
+        let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+        catalog.upload_file(&track_id).map_err(Failure::config)?
+    };
+    crate::local_upload::upload_bytes(&bound, &secret, &name, &bytes).await
 }
 
 #[cfg(test)]
@@ -3605,6 +3690,88 @@ mod tests {
         }
         let refused_method = local_reply(&mut store, &io, &scopes, &track_id, "POST", None);
         assert_eq!(refused_method.status, 405);
+    }
+
+    #[test]
+    fn upload_file_preflights_suffix_size_and_cloud_materialise_failure() {
+        let scratch = Scratch::new();
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+        let io = FakeIo::default();
+
+        // Cloud placeholder whose download fails: refused with the materialise sentence.
+        let cloud_dir = scratch.dir.join("Cloudy");
+        let cloud_file = cloud_dir.join("Cloud.mp3");
+        write(&cloud_file, &tagged_mp3());
+        io.mark_cloud(&cloud_file);
+        io.fail_materialize(&cloud_file);
+        let folder = store.add_folder_source(folder_desc(&cloud_dir));
+        store.refresh_source(&folder.source_id, &io);
+        let cloud_id = only_track(&store).id;
+        let mut catalog = LocalCatalog::new(&mut store, &io, &scopes);
+        let refused_cloud = catalog.upload_file(&cloud_id).expect_err("materialise fails");
+        assert_eq!(refused_cloud, "That file could not be downloaded.");
+        assert_eq!(catalog.store.track(&cloud_id).expect("row").status, "cloud");
+
+        // Unsupported suffix: refuse before reading.
+        let notes_dir = scratch.dir.join("Notes");
+        let note = notes_dir.join("Song.wav");
+        write(&note, &tiny_audio(1, 32));
+        let source = catalog.store.add_file_source(file_desc(&note));
+        catalog.store.refresh_source(&source.source_id, &io);
+        let notes_id = catalog
+            .store
+            .list()
+            .tracks
+            .into_iter()
+            .find(|track| track.source_id == source.source_id)
+            .expect("notes track")
+            .id;
+        let zip = notes_dir.join("Notes.zip");
+        write(&zip, b"not audio at all but named like an archive");
+        catalog.store.conn.execute(
+            "UPDATE tracks SET relative_path = 'Notes.zip', suffix = 'zip' WHERE id = ?1",
+            params![&notes_id],
+        ).expect("patch row");
+        let refused_suffix = catalog.upload_file(&notes_id).expect_err("zip is refused");
+        assert!(refused_suffix.contains("one audio file"), "{refused_suffix}");
+
+        // Oversized file: refuse from stat before reading its bytes.
+        let big_dir = scratch.dir.join("Big");
+        let big = big_dir.join("Big.wav");
+        write(&big, &tiny_audio(2, 32));
+        let source = catalog.store.add_file_source(file_desc(&big));
+        catalog.store.refresh_source(&source.source_id, &io);
+        let big_id = catalog
+            .store
+            .list()
+            .tracks
+            .into_iter()
+            .find(|track| track.source_id == source.source_id)
+            .expect("big track")
+            .id;
+        let handle = fs::OpenOptions::new().write(true).open(&big).expect("open");
+        handle.set_len(20 * 1024 * 1024 + 1).expect("sparse");
+        let refused_big = catalog.upload_file(&big_id).expect_err("oversize refused");
+        assert!(refused_big.contains("limited to 20 MB"), "{refused_big}");
+
+        // Ready audio returns its basename and exact bytes.
+        let ready_dir = scratch.dir.join("Ready");
+        let ready_file = ready_dir.join("Ready.wav");
+        write(&ready_file, &tiny_audio(1, 32));
+        let file = catalog.store.add_file_source(file_desc(&ready_file));
+        catalog.store.refresh_source(&file.source_id, &io);
+        let ready_id = catalog
+            .store
+            .list()
+            .tracks
+            .into_iter()
+            .find(|track| track.source_id == file.source_id)
+            .expect("ready track")
+            .id;
+        let (name, bytes) = catalog.upload_file(&ready_id).expect("upload bytes");
+        assert_eq!(name, "Ready.wav");
+        assert_eq!(bytes, tiny_audio(1, 32));
     }
 
     #[test]

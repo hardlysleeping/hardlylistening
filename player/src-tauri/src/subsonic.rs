@@ -47,9 +47,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// "answered, but not Subsonic", and everything else is a transport failure.
 #[derive(Serialize, Debug)]
 pub struct Failure {
-    kind: &'static str,
-    status: Option<u16>,
-    message: String,
+    pub(crate) kind: &'static str,
+    pub(crate) status: Option<u16>,
+    pub(crate) message: String,
 }
 
 impl Failure {
