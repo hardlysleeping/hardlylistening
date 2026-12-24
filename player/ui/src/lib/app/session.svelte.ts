@@ -54,6 +54,8 @@ interface AccountDocument {
 }
 
 const STORAGE_KEY = "hl.player.accounts";
+const MODE_KEY = "hl:mode";
+const STANDALONE_MODE = "standalone";
 const RECORD_FIELDS = ["id", "server", "username", "label", "name", "form", "added"] as const;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -135,6 +137,13 @@ export class Session {
    * draws the app while this is set, and only a session that really failed lands on the form.
    */
   restoring = $state(false);
+  /**
+   * True when the person chose **On this device** and that choice was remembered.
+   *
+   * A saved account does not override it: Connect is explicit, so a launch in standalone mode
+   * stays on the local library until Connect is chosen.
+   */
+  standalone = $state(false);
 
   #client = $state<SubsonicClient | null>(null);
   #vault: Vault;
@@ -151,7 +160,20 @@ export class Session {
     this.#library = options.library ?? null;
     this.vaultMode = this.#vault.mode;
     this.#read();
+    this.standalone = this.#readMode() === STANDALONE_MODE;
     void this.#measureVault();
+  }
+
+  /** Open the player without a server and remember the choice for the next launch. */
+  enterStandalone(): void {
+    this.standalone = true;
+    this.#writeMode(STANDALONE_MODE);
+  }
+
+  /** Return to the Connect screen and clear the remembered standalone choice. */
+  leaveStandalone(): void {
+    this.standalone = false;
+    this.#clearMode();
   }
 
   /** One client, every subscriber: the player and the browsing store are bound together or not
@@ -184,6 +206,7 @@ export class Session {
   /* ---- connecting ----------------------------------------------------------------------- */
 
   async connect(input: { server: string; username: string; password: string }): Promise<boolean> {
+    this.leaveStandalone();
     const target = normaliseOrigin(input.server);
     if ("error" in target) {
       this.status = "error";
@@ -330,7 +353,7 @@ export class Session {
 
   /** Reload the page's saved account, if there is one. Called once at boot. */
   async restore(): Promise<void> {
-    if (!this.activeId) return;
+    if (this.standalone || !this.activeId) return;
     this.restoring = true;
     try {
       await this.activate(this.activeId);
@@ -508,6 +531,34 @@ export class Session {
     this.records = [...this.records.filter((entry) => entry.id !== id), record];
     this.activeId = id;
     this.#write();
+  }
+
+  #clearMode(): void {
+    try {
+      if (typeof localStorage.removeItem === "function") {
+        localStorage.removeItem(MODE_KEY);
+        return;
+      }
+      localStorage.setItem(MODE_KEY, "");
+    } catch {
+      /* Storage is the browser's to refuse; the session continues without persistence. */
+    }
+  }
+
+  #readMode(): string | null {
+    try {
+      return localStorage.getItem(MODE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  #writeMode(mode: string): void {
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      /* Storage is the browser's to refuse; the session continues without persistence. */
+    }
   }
 
   #read(): void {

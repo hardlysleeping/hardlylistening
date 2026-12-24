@@ -9,12 +9,13 @@
   import { Session } from "./lib/app/session.svelte";
   import { Library } from "./lib/library/store.svelte";
   import { KeepStore } from "./lib/keep/store.svelte";
+  import { LocalLibraryStore, isLocalId } from "./lib/local/store.svelte";
   import { Appearance } from "./lib/app/appearance.svelte";
   import { clearPlayerFrame, paintPlayerFrame, settlePlayer } from "./lib/ui/player-transition";
   import { lockPlayerScroll } from "./lib/ui/fullscreen";
   import { APP_VERSION } from "./lib/app/version";
   import { seedPreviewDetail, seedPreviewLibrary } from "./lib/app/preview-library";
-  import { nativeInvoke, type Song } from "./lib/subsonic";
+  import { nativeInvoke, EXTENSIONS, type Song } from "./lib/subsonic";
   import { nativeListen } from "./lib/player/native-engine";
   import { useNativeAudioIfPresent } from "./lib/player/select";
   import { NowPlaying } from "./lib/player/media";
@@ -52,6 +53,17 @@
      store the shell lists. In a browser there is no folder and no native command, so it stays
      detached and every song streams, exactly as before. */
   const keep = new KeepStore();
+  /* The on-device library is independent of any server account, so it is bound at app boot and
+     stays bound on the Connect screen too. A browser preview has no native side and stays
+     unavailable. */
+  const local = new LocalLibraryStore();
+  const native = nativeInvoke();
+  local.attach(native);
+  let localChecked = $state(!native);
+  if (native) {
+    void local.open().finally(() => { localChecked = true; });
+  }
+  player.useLocalSource((id) => isLocalId(id) ? local.sourceFor(id) : keep.sourceFor(id));
 
   /* This device's look. Applied once here, then by the settings sheet when it changes. */
   const appearance = new Appearance();
@@ -158,7 +170,21 @@
     compactQueueOpen = true;
   }
 
-  const ready = $derived(session.status === "ready");
+  const standaloneReady = $derived(session.standalone && local.available);
+  const ready = $derived(session.status === "ready" || standaloneReady);
+  const canUpload = $derived(Boolean(session.server?.extensions.includes(EXTENSIONS.hardlyImport)));
+  const who = $derived(session.standalone ? "You" : session.active?.name || session.active?.label || "You");
+  const name = $derived(session.standalone ? "" : session.active?.name ?? "");
+  const serverLabel = $derived(session.standalone ? "On this device" : session.active?.label ?? "Server");
+
+  function leaveStandalone(): void {
+    session.leaveStandalone();
+    player.detach();
+  }
+
+  function enterStandalone(): void {
+    if (!local.available) void local.open().finally(() => { localChecked = true; });
+  }
 
   if (isPreview) {
     // The parity harness renders one surface at a time with the same fixture the visual baselines
@@ -212,11 +238,42 @@
     const invoke = nativeInvoke();
     if (!invoke) return;
     keep.attach(invoke, account.id);
-    player.useLocalSource((id) => keep.sourceFor(id));
     return () => {
-      player.useLocalSource(null);
       keep.detach();
     };
+  });
+
+  /* Covers follow the same rule as playback: a local file's artwork comes from the local cache,
+     and every other id still goes through the connected server's cover cache. In standalone
+     mode there is no server cache at all. */
+  $effect(() => {
+    const client = session.client;
+    const standalone = session.standalone;
+    if (!client && !standalone) return;
+    if (!client) {
+      player.useCoverSource((id) => id && isLocalId(id) ? local.coverFor(id) : Promise.resolve(null));
+    } else {
+      player.useCoverSource((id, size) => {
+        if (id && isLocalId(id)) return local.coverFor(id);
+        return library.rememberCover(id, size);
+      });
+    }
+    return () => {
+      player.useCoverSource(null);
+    };
+  });
+
+  /* A remembered standalone launch runs the player without a server: the queue belongs to this
+     device and restores from its own origin. */
+  let standaloneAttached = false;
+  $effect(() => {
+    if (session.standalone && local.available) {
+      if (standaloneAttached) return;
+      standaloneAttached = true;
+      player.attachStandalone();
+    } else if (!session.standalone) {
+      standaloneAttached = false;
+    }
   });
 
   $effect(() => {
@@ -353,7 +410,7 @@
   {#if !fullscreen}
     <CompactQueue {player} open={compactQueueOpen} onclose={closeCompactQueue} />
   {/if}
-{:else if session.restoring && !ready}
+{:else if (session.restoring || (session.standalone && !localChecked)) && !ready}
   <!-- A launch that is re-connecting the saved account is not a sign-in. The window shows the
        app it is about to be, so a phone never opens on a login wall it is about to leave; only a
        session that actually failed falls through to the form below. -->
@@ -362,7 +419,7 @@
     <p class="boot-note">Opening your library…</p>
   </div>
 {:else if !ready}
-  <Connect {session} />
+  <Connect {session} localAvailable={local.available} onstandalone={enterStandalone} />
 {:else}
   <!-- The dialog covers this surface, so it also takes the keyboard out of it: `inert` is what
        makes `aria-modal` true rather than decorative. `display: contents` keeps the wrapper from
@@ -372,13 +429,18 @@
       {library}
       {player}
       {keep}
+      {local}
       {appearance}
-      who={session.active?.name || session.active?.label || "You"}
-      name={session.active?.name ?? ""}
+      standalone={session.standalone}
+      canUpload={canUpload}
+      accountId={session.activeId ?? ""}
+      {who}
+      {name}
       released={`v${APP_VERSION}`}
-      serverLabel={session.active?.label ?? "Server"}
-      offline={session.offline}
+      {serverLabel}
+      offline={session.standalone ? false : session.offline}
       ononline={() => { session.offline = false; }}
+      onconnect={leaveStandalone}
       onsignout={() => void session.signOut()}
       onrename={(name) => session.rename(name)}
       onclosequeue={closeCompactQueue}
@@ -411,7 +473,7 @@
     hideVolume={isNativePhone}
     onlyrics={toggleLyrics}
     {keep}
-    cueScope={session.activeId ?? ""}
+    cueScope={session.standalone ? "local" : session.activeId ?? ""}
     onartist={openArtist}
     onalbum={openAlbum}
   />

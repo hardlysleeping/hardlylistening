@@ -75,4 +75,33 @@ describe("Settings Downloads section", () => {
     expect(html).toContain("Choose the folder again to reconnect.");
     expect(html).toContain("Choose folder…");
   });
+
+  it("keeps only appearance controls in standalone mode", () => {
+    const keep = new KeepStore();
+    keep.storage = { ...APP, canChoose: true };
+    const html = render(Settings, {
+      props: {
+        appearance: new Appearance(),
+        open: true,
+        inline: true,
+        standalone: true,
+        who: "Baz",
+        name: "Baz",
+        serverLabel: "music.example",
+        released: "0.6.0",
+        onclose: () => {},
+        onsignout: () => {},
+        onrename: () => {},
+        keep,
+      },
+    }).body;
+    expect(html).toContain("Accent");
+    expect(html).toContain("Theme");
+    expect(html).toContain("Layout");
+    expect(html).not.toContain("Profile");
+    expect(html).not.toContain("Your name on this device");
+    expect(html).not.toContain("Downloads");
+    expect(html).not.toContain("Account");
+    expect(html).not.toContain("Sign out");
+  });
 });

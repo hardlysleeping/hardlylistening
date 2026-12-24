@@ -15,6 +15,8 @@
     appearance: Appearance;
     open: boolean;
     inline?: boolean;
+    /** Running without a server: appearance only, no account-bound sections. */
+    standalone?: boolean;
     who: string;
     /** The saved name exactly, or empty — what the field edits. `who` carries the fallback. */
     name: string;
@@ -26,7 +28,7 @@
     onrename: (name: string) => void;
   }
 
-  let { appearance, open, inline = false, who, name, serverLabel, released, keep, onclose, onsignout, onrename }: Props = $props();
+  let { appearance, open, inline = false, standalone = false, who, name, serverLabel, released, keep, onclose, onsignout, onrename }: Props = $props();
   let confirming = $state(false);
   /* The field commits on blur and on Enter, not per keystroke: a write to the account record on
      every character would put a dozen entries in the save's history for one name. */
@@ -66,6 +68,7 @@
     </header>
 
     <div class="sheet-body">
+      {#if !standalone}
       <h3>Profile</h3>
       <div class="signed-in">
         <div class="settings-identity">
@@ -100,6 +103,7 @@
           Shown in this app on this device. This name is not sent to your server.
         </p>
       </div>
+      {/if}
 
       <h3>Accent</h3>
       <div class="accents" role="radiogroup" aria-label="Accent colour">
@@ -160,7 +164,7 @@
         <input type="range" min="0" max="22" step="1" value={appearance.coverRadius} aria-label="Cover corner radius" oninput={(event) => round(Number(event.currentTarget.value))} />
       </label>
 
-      {#if keep.storage.canChoose}
+      {#if !standalone && keep.storage.canChoose}
         <h3>Downloads</h3>
         <div class="downloads-storage">
           <b>{storageLocation(keep.storage)}</b>
@@ -176,6 +180,7 @@
         </button>
       {/if}
 
+      {#if !standalone}
       <h3>Account</h3>
       {#if confirming}
         <div class="confirm">
@@ -187,6 +192,7 @@
         </div>
       {:else}
         <button type="button" class="ghost signout" onclick={() => (confirming = true)}>Sign out…</button>
+      {/if}
       {/if}
     </div>
   </div>

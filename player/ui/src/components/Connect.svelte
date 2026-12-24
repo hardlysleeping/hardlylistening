@@ -16,9 +16,17 @@
 
   interface Props {
     session: Session;
+    /** True when the native build has an on-device library to open without an account. */
+    localAvailable?: boolean;
+    onstandalone?: () => void;
   }
 
-  let { session }: Props = $props();
+  let { session, localAvailable = false, onstandalone }: Props = $props();
+
+  function openStandalone(): void {
+    onstandalone?.();
+    session.enterStandalone();
+  }
 
   /* A record outlives a sign-out: the address, the username and the keychain's secret are still
      there, so the screen offers them back rather than asking a person to retype their server.
@@ -142,6 +150,15 @@
   </form>
 
   <div id="connect-msg" class="msg {kind}" role="status" aria-live="polite">{message}</div>
+
+  {#if localAvailable}
+    <div class="local-entry">
+      <button type="button" id="connect-local" class="local-open" disabled={busy} onclick={openStandalone}>
+        On this device
+      </button>
+      <p class="local-copy">Listen to files on this device without connecting a server.</p>
+    </div>
+  {/if}
 
   <p class="fine">The server address and username are kept as a plain record.
     {#if session.vaultMode === "keychain"}
@@ -366,6 +383,39 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--dim);
+  }
+
+  .local-entry {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+
+  .local-open {
+    width: 100%;
+    min-height: 42px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .local-open:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .local-open:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .local-copy {
+    margin: 8px 0 0;
+    font-size: 12px;
+    text-align: center;
   }
 
   .fine {

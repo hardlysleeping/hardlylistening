@@ -37,6 +37,8 @@
     type ShuffleRule,
   } from "../lib/hardly/shuffleRules";
   import Cover from "./Cover.svelte";
+  import LocalLibrary from "./LocalLibrary.svelte";
+  import type { LocalLibraryStore } from "../lib/local/store.svelte";
   import AlbumCard from "./library/AlbumCard.svelte";
   import PlaylistCollection from "./library/PlaylistCollection.svelte";
   import SongTable from "./library/SongTable.svelte";
@@ -62,12 +64,25 @@
     offline?: boolean;
     /** Close the queue sheet when another destination is chosen. */
     onclosequeue?: () => void;
+    /** The on-device library; absent or unavailable hides its entry points. */
+    local?: LocalLibraryStore;
+    /** No server account: the local destination and appearance settings only. */
+    standalone?: boolean;
+    /** The connected server advertises `hardlyImport`, so local files may be uploaded. */
+    canUpload?: boolean;
+    /** The active account id, used to bind an upload. */
+    accountId?: string;
+    /** Standalone: return to the sign-in screen and clear the remembered mode. */
+    onconnect?: () => void;
   }
 
-  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, onclosequeue }: Props = $props();
+  let { library, player, keep, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, onclosequeue, local, standalone = false, canUpload = false, accountId = "", onconnect }: Props = $props();
 
   let settingsOpen = $state(false);
   let activityOpen = $state(false);
+  let localOpen = $state(false);
+  const hasLocal = $derived(Boolean(local?.available));
+  const viewLocal = $derived(Boolean(standalone) || localOpen);
   let activity = $state<ListeningActivity[]>([]);
   let communityActivity = $state<SocialItem[] | null>(null);
   let activityLoading = $state(false);
@@ -95,12 +110,21 @@
   function openActivity(): void {
     onclosequeue?.();
     settingsOpen = false;
+    localOpen = false;
     library.closeDetail();
     activityOpen = true;
     searchInput = "";
     window.scrollTo(0, 0);
     void library.loadIncognito();
     void loadActivity();
+  }
+
+  function openLocal(): void {
+    onclosequeue?.();
+    settingsOpen = false;
+    activityOpen = false;
+    localOpen = true;
+    window.scrollTo(0, 0);
   }
 
 
@@ -287,6 +311,7 @@
   function open(next: Tab): void {
     onclosequeue?.();
     activityOpen = false;
+    localOpen = false;
     settingsOpen = false;
     selectionMode = false;
     selectedIds = new Set();
@@ -1488,7 +1513,7 @@
 </script>
 
 <section id="view-library" class="player-shell" class:detail-open={Boolean(detail)} bind:this={shellRoot}>
-  {#if !settingsOpen}
+  {#if !settingsOpen && !viewLocal}
   <div class="library-header" class:detail-heading={Boolean(detail)}>
     <div class="library-heading">
       {#if (canGoBack || canGoForward) && !activityOpen}
@@ -1538,6 +1563,7 @@
     inline={true}
     {appearance}
     open={settingsOpen}
+    {standalone}
     {who}
     {name}
     {serverLabel}
@@ -1549,18 +1575,37 @@
   />
 
   <nav id="appnav" class="player-destinations" aria-label="Main navigation">
-    <button type="button" class:active={libraryDestination && !settingsOpen && !activityOpen} aria-current={libraryDestination && !settingsOpen && !activityOpen ? "page" : undefined} onclick={() => open("albums")}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m17 5 4 14"/></svg>Library
-    </button>
-    <button type="button" class:active={activityOpen && !settingsOpen} aria-current={activityOpen && !settingsOpen ? "page" : undefined} onclick={openActivity}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity
-    </button>
-    <button type="button" class:active={tab === "kept" && !detail && !settingsOpen && !activityOpen} aria-current={tab === "kept" && !detail && !settingsOpen && !activityOpen ? "page" : undefined} onclick={() => open("kept")}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg>Downloads
-    </button>
-    <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg>Settings
-    </button>
+    {#if standalone}
+      <button type="button" class:active={!settingsOpen} aria-current={!settingsOpen ? "page" : undefined} onclick={openLocal}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>On this device
+      </button>
+      <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg>Settings
+      </button>
+      {#if onconnect}
+        <button type="button" onclick={onconnect}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H4"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>Connect
+        </button>
+      {/if}
+    {:else}
+      <button type="button" class:active={!viewLocal && libraryDestination && !settingsOpen && !activityOpen} aria-current={!viewLocal && libraryDestination && !settingsOpen && !activityOpen ? "page" : undefined} onclick={() => open("albums")}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m17 5 4 14"/></svg>Library
+      </button>
+      {#if hasLocal}
+        <button type="button" class:active={viewLocal && !settingsOpen && !activityOpen} aria-current={viewLocal && !settingsOpen && !activityOpen ? "page" : undefined} onclick={openLocal}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>On this device
+        </button>
+      {/if}
+      <button type="button" class:active={activityOpen && !settingsOpen} aria-current={activityOpen && !settingsOpen ? "page" : undefined} onclick={openActivity}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity
+      </button>
+      <button type="button" class:active={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal} aria-current={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal ? "page" : undefined} onclick={() => open("kept")}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg>Downloads
+      </button>
+      <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg>Settings
+      </button>
+    {/if}
   </nav>
   {#if notice}
     <div id="toast" class="on" role="status" aria-live="polite">
@@ -1690,7 +1735,11 @@
   {#if keep.error}<p class="hint" role="status">{keep.error}</p>{/if}
 
   {#if !settingsOpen}
-  {#if activityOpen}
+  {#if viewLocal}
+    {#if local}
+      <LocalLibrary {local} {player} connected={!standalone} canUpload={!standalone && canUpload} {accountId} />
+    {/if}
+  {:else if activityOpen}
     <IncognitoToggle state={library.incognito} ontoggle={() => library.setIncognito(!library.incognito.enabled)} />
     <div class="activity-list">
       {#if activityError}<p class="hint" role="status">{activityError}</p>{/if}

@@ -289,6 +289,134 @@ describe("a session with native networking", () => {
   });
 });
 
+describe("standalone device mode", () => {
+  function memoryStorage(initial: Record<string, string> = {}) {
+    const cells = new Map(Object.entries(initial));
+    const storage = {
+      getItem: (key: string) => cells.get(key) ?? null,
+      setItem: (key: string, value: string) => void cells.set(key, String(value)),
+      removeItem: (key: string) => void cells.delete(key),
+    };
+    (globalThis as unknown as { localStorage: unknown }).localStorage = storage;
+    return { cells, storage };
+  }
+
+  function resetStorage(): void {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+    };
+  }
+
+  const SAVED = {
+    version: 1,
+    activeId: "acc-1",
+    accounts: [
+      {
+        id: "acc-1",
+        server: "https://music.example.com",
+        username: "alex",
+        label: "music.example.com",
+        form: "token",
+        added: "2026-11-01T00:00:00.000Z",
+      },
+    ],
+  };
+
+  it("remembers On this device and does not auto-open a saved account", async () => {
+    memoryStorage({ "hl:mode": "standalone" });
+    const { invoke, calls } = fakeInvoke(() => OK);
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke,
+    });
+
+    expect(session.standalone).toBe(true);
+    await session.restore();
+    expect(session.status).toBe("idle");
+    expect(session.server).toBeNull();
+    expect(calls).toEqual([]);
+    resetStorage();
+  });
+
+  it("hides Connect auto-open even with a saved account when standalone was remembered", async () => {
+    const storage = memoryStorage();
+    const stored = {
+      getItem: (key: string) => (key === "hl:mode" ? "standalone" : JSON.stringify(SAVED)),
+      setItem: storage.storage.setItem,
+      removeItem: storage.storage.removeItem,
+    };
+    (globalThis as unknown as { localStorage: unknown }).localStorage = stored;
+    const { invoke, calls } = fakeInvoke(() => OK);
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke,
+    });
+
+    expect(session.standalone).toBe(true);
+    expect(session.records).toHaveLength(1);
+    await session.restore();
+    expect(session.status).toBe("idle");
+    expect(calls).toEqual([]);
+    resetStorage();
+  });
+
+  it("writes the preference when entering standalone and clears it when leaving", () => {
+    const { cells, storage } = memoryStorage();
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke: fakeInvoke(() => OK).invoke,
+    });
+
+    expect(session.standalone).toBe(false);
+    session.enterStandalone();
+    expect(session.standalone).toBe(true);
+    expect(cells.get("hl:mode")).toBe("standalone");
+
+    // A new launch reads the same preference back.
+    const reloaded = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke: fakeInvoke(() => OK).invoke,
+    });
+    expect(reloaded.standalone).toBe(true);
+
+    session.leaveStandalone();
+    expect(session.standalone).toBe(false);
+    expect(cells.has("hl:mode")).toBe(false);
+    expect(storage.getItem("hl:mode")).toBeNull();
+    resetStorage();
+  });
+
+  it("clears the remembered standalone preference when Connect is chosen", async () => {
+    const { cells } = memoryStorage({ "hl:mode": "standalone" });
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke: fakeInvoke(() => OK).invoke,
+    });
+    expect(session.standalone).toBe(true);
+
+    expect(await session.connect(SIGN_IN)).toBe(true);
+    expect(session.standalone).toBe(false);
+    expect(cells.has("hl:mode")).toBe(false);
+    resetStorage();
+  });
+
+  it("clears the preference safely when storage has no removeItem", () => {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => "standalone",
+      setItem: () => {},
+    };
+    const session = new Session(new PlayerStore(engine), {
+      vault: fakeVault().vault,
+      invoke: fakeInvoke(() => OK).invoke,
+    });
+    expect(session.standalone).toBe(true);
+    expect(() => session.leaveStandalone()).not.toThrow();
+    expect(session.standalone).toBe(false);
+    resetStorage();
+  });
+});
+
 describe("a session without the native commands", () => {
   it("falls back to fetch rather than refusing to play", async () => {
     const store = fakeVault();
