@@ -971,3 +971,179 @@ describe("queue history", () => {
     expect(before.mock.calls.length).toBe(calls);
   });
 });
+
+describe("local tracks without a server", () => {
+  function sharedStorage(): Storage {
+    const map = new Map<string, string>();
+    return {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => void map.set(key, String(value)),
+      removeItem: (key: string) => void map.delete(key),
+      clear: () => map.clear(),
+      key: (at: number) => [...map.keys()][at] ?? null,
+      get length() {
+        return map.size;
+      },
+    } as Storage;
+  }
+
+  function localEngine(): AudioEngine {
+    return { ...stubEngine(), preload: vi.fn() };
+  }
+
+  function standalone() {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = sharedStorage();
+    const engine = localEngine();
+    const player = new PlayerStore(engine);
+    player.attachStandalone();
+    return { player, engine };
+  }
+
+  const LOCAL_A: Song = { id: "ll:aaa", title: "Local A", artist: "A", duration: 100, coverArt: "ll:aaa" };
+  const LOCAL_B: Song = { id: "ll:bbb", title: "Local B", artist: "B", duration: 120, coverArt: "ll:bbb" };
+
+  it("plays a local song from the resolver with no server attached", async () => {
+    const { player, engine } = standalone();
+    const resolver = vi.fn(async (id: string) =>
+      id === "ll:aaa" ? "http://127.0.0.1:9/cap/local/ll:aaa" : null);
+    player.useLocalSource(resolver);
+
+    await player.playQueue([LOCAL_A], 0);
+
+    expect(resolver).toHaveBeenCalledWith("ll:aaa");
+    expect(engine.setSource).toHaveBeenCalledWith("http://127.0.0.1:9/cap/local/ll:aaa");
+    expect(engine.play).toHaveBeenCalled();
+    expect(player.error).toBeNull();
+    expect(player.track?.id).toBe("ll:aaa");
+  });
+
+  it("preloads the next local song with no server attached", async () => {
+    const { player, engine } = standalone();
+    player.useLocalSource(async (id) => `http://127.0.0.1:9/cap/local/${id}`);
+
+    await player.playQueue([LOCAL_A, LOCAL_B], 0);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(engine.preload).toHaveBeenCalledWith("http://127.0.0.1:9/cap/local/ll:bbb");
+  });
+
+  it("reports the device error for a local id that cannot resolve and never asks a server", async () => {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = sharedStorage();
+    const server = okServer();
+    const engine = localEngine();
+    const player = new PlayerStore(engine);
+    player.attach(server, "http://one");
+    player.useLocalSource(async () => null);
+
+    await player.playQueue([{ id: "ll:missing", title: "Gone", duration: 90 }], 0);
+
+    expect(player.error).toBe("That file is not available on this device");
+    expect(server.source).not.toHaveBeenCalled();
+    expect(engine.setSource).not.toHaveBeenCalled();
+    expect(engine.play).not.toHaveBeenCalled();
+  });
+
+  it("prefers the local resolver over kept and server sources for a local id", async () => {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = sharedStorage();
+    const server = okServer();
+    const engine = localEngine();
+    const player = new PlayerStore(engine);
+    player.attach(server, "http://one");
+    const resolver = vi.fn(async (id: string) =>
+      id === "ll:aaa" ? "http://127.0.0.1:9/cap/local/ll:aaa"
+        : id === "kept-1" ? "http://127.0.0.1:9/cap/kept-1" : null);
+    player.useLocalSource(resolver);
+
+    await player.playQueue([LOCAL_A], 0);
+    expect(engine.setSource).toHaveBeenLastCalledWith("http://127.0.0.1:9/cap/local/ll:aaa");
+    expect(server.source).not.toHaveBeenCalled();
+
+    await player.playQueue([{ id: "kept-1", title: "Kept", duration: 100 }], 0);
+    expect(engine.setSource).toHaveBeenLastCalledWith("http://127.0.0.1:9/cap/kept-1");
+    expect(server.source).not.toHaveBeenCalled();
+  });
+
+  it("keeps a non-local id silent when there is no server to stream from", async () => {
+    const { player, engine } = standalone();
+    player.useLocalSource(async () => null);
+
+    await player.playQueue([{ id: "server-42", title: "Server song", duration: 100 }], 0);
+
+    expect(engine.setSource).not.toHaveBeenCalled();
+    expect(player.error).toBeNull();
+    expect(player.track?.id).toBe("server-42");
+  });
+
+  it("never reports a local play to the server's scrobble, like or handlers", async () => {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = sharedStorage();
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {});
+    server.star = vi.fn(async () => {});
+    server.unstar = vi.fn(async () => {});
+    const engine = localEngine();
+    const player = new PlayerStore(engine);
+    player.attach(server, "http://one");
+    player.useLocalSource(async (id) => `http://127.0.0.1:9/cap/local/${id}`);
+    const likeHandler = vi.fn(async () => true);
+    const scrobbleHandler = vi.fn();
+    player.useLikeHandler(likeHandler);
+    player.useScrobbleHandler(scrobbleHandler);
+
+    await player.playQueue([LOCAL_A], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(1, 100);
+    player.engineEvents.time(2, 100);
+    await player.toggleLike();
+
+    expect(server.scrobble).not.toHaveBeenCalled();
+    expect(server.star).not.toHaveBeenCalled();
+    expect(server.unstar).not.toHaveBeenCalled();
+    expect(likeHandler).not.toHaveBeenCalled();
+    expect(scrobbleHandler).not.toHaveBeenCalled();
+    expect(player.liked).toBe(true);
+
+    await player.toggleLike();
+    expect(player.liked).toBe(false);
+    expect(server.star).not.toHaveBeenCalled();
+    expect(server.unstar).not.toHaveBeenCalled();
+  });
+
+  it("restores a local queue with no account and starts it on the first press", async () => {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = sharedStorage();
+    const engine = localEngine();
+    const first = new PlayerStore(engine);
+    first.attachStandalone();
+    first.useLocalSource(async (id) => `http://127.0.0.1:9/cap/local/${id}`);
+    await first.playQueue([LOCAL_A, LOCAL_B], 1);
+
+    const nextEngine = localEngine();
+    const second = new PlayerStore(nextEngine);
+    second.attachStandalone();
+    const resolver = vi.fn(async (id: string) => `http://127.0.0.1:9/cap/local/${id}`);
+    second.useLocalSource(resolver);
+
+    expect(second.queue.map((song) => song.id)).toEqual(["ll:aaa", "ll:bbb"]);
+    expect(second.track?.id).toBe("ll:bbb");
+    expect(second.playing).toBe(false);
+    expect(resolver).not.toHaveBeenCalled();
+    expect(nextEngine.setSource).not.toHaveBeenCalled();
+
+    await second.toggle();
+    expect(nextEngine.setSource).toHaveBeenCalledWith("http://127.0.0.1:9/cap/local/ll:bbb");
+    expect(nextEngine.play).toHaveBeenCalled();
+  });
+
+  it("resolves local artwork with no server through the cover source", async () => {
+    const { player } = standalone();
+    player.useLocalSource(async (id) => `http://127.0.0.1:9/cap/local/${id}`);
+    const coverSource = vi.fn(async (id?: string, _size?: number) =>
+      id === "ll:aaa" ? "data:image/png;base64,AAAA" : null);
+    player.useCoverSource(coverSource);
+
+    await player.playQueue([LOCAL_A], 0);
+
+    await vi.waitFor(() => expect(player.cover).toBe("data:image/png;base64,AAAA"));
+    expect(coverSource).toHaveBeenCalledWith("ll:aaa", 640);
+  });
+});

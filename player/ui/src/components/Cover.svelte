@@ -9,18 +9,21 @@
   import type { Library } from "../lib/library/store.svelte";
 
   interface Props {
-    library: Library;
+    /** The server library's display cache; absent where there is no server. */
+    library?: Library;
     coverArt: string | undefined;
     label: string;
     size?: number;
+    /** Resolve artwork directly, for a source with no server library behind it. */
+    resolve?: (id: string, size?: number) => Promise<string | null>;
   }
 
-  let { library, coverArt, label, size = 300 }: Props = $props();
+  let { library, coverArt, label, size = 300, resolve }: Props = $props();
 
   let url = $state<string | null>(null);
   let failed = $state(false);
   let visible = $state(false);
-  const imageUrl = $derived(library.covers[coverArt ?? ""] ?? url);
+  const imageUrl = $derived((library && coverArt ? library.covers[coverArt] : null) ?? url);
   $effect(() => { void imageUrl; failed = false; });
 
   function hue(text: string): number {
@@ -60,12 +63,14 @@
   $effect(() => {
     let alive = true;
     failed = false;
-    if (!coverArt || !visible) {
+    const lookup = resolve
+      ?? (library?.rememberCover ? (id: string, px?: number) => library!.rememberCover!(id, px) : null);
+    if (!coverArt || !visible || !lookup) {
       url = null;
       return;
     }
     const id = coverArt;
-    void untrack(() => library.rememberCover(id, size))
+    void untrack(() => lookup(id, size))
       .then((resolved) => {
         if (alive) url = resolved;
       })
