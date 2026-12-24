@@ -162,6 +162,69 @@ class ImportAndMove(unittest.TestCase):
         self.assertTrue(json.loads(body)["ok"])
         move.assert_called_once_with(self.store, str(self.root / "new"))
 
+    def make_wav(self, seconds=3):
+        import io
+        import wave
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(1)
+            audio.setframerate(8000)
+            audio.writeframes(b"\x80" * (8000 * seconds))
+        return buffer.getvalue()
+
+    def test_shared_upload_service_imports_claims_and_cleans_up(self):
+        from library import import_upload
+        self.store.set_settings({"root": str(self.root / "library")})
+        member = {"id": "member1", "role": "member"}
+        raw = self.make_wav()
+        with patch.object(self.queue, "wake") as wake:
+            result = import_upload.upload(
+                self.store, member, "a.wav",
+                "data:audio/wav;base64," + base64.b64encode(raw).decode(),
+                claim=lambda k, i, m: Security.claim(self.store, k, i, m),
+                wake=wake)
+        self.assertEqual(result["imported"], 1, result)
+        self.assertEqual(result["failed"], 0, result)
+        self.assertEqual(len(result["track_ids"]), 1, result)
+        wake.assert_called_once()
+        with self.store.lock:
+            row = self.store.conn.execute(
+                "SELECT id,file,size,source_url FROM tracks WHERE provider='local'").fetchone()
+            claimed = self.store.conn.execute(
+                "SELECT member_id FROM member_items WHERE kind='track' AND target_id=?",
+                (row["id"],)).fetchone()
+            playlist_claim = self.store.conn.execute(
+                "SELECT member_id FROM member_items WHERE kind='playlist' AND target_id=?",
+                (result["playlist_ids"][0],)).fetchone()
+        self.assertEqual(row["size"], len(raw))
+        self.assertEqual(claimed["member_id"], "member1")
+        self.assertEqual(playlist_claim["member_id"], "member1")
+        copy = Path(row["file"])
+        self.assertTrue(copy.is_file())
+        self.assertTrue(copy.resolve().is_relative_to((self.root / "library").resolve()))
+        # The temporary upload source is gone; the library copy is the only copy left.
+        self.assertFalse(Path(row["source_url"]).exists())
+        self.assertEqual(list((self.root / "library").rglob("*.wav")), [copy])
+
+    def test_shared_upload_service_refusals(self):
+        from library import import_upload
+        member = {"id": "member1", "role": "member"}
+        cases = [
+            ("cover.jpg", base64.b64encode(b"x").decode(), "one audio file"),
+            ("empty.wav", "data:audio/wav;base64,", "empty"),
+            ("long.wav", base64.b64encode(b"x" * (20 * 1024 * 1024 + 1)).decode(),
+             "limited to 20 MB"),
+        ]
+        for name, data, phrase in cases:
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError) as caught:
+                    import_upload.upload(self.store, member, name, data)
+                self.assertIn(phrase, str(caught.exception))
+        with self.assertRaises(ValueError) as caught:
+            import_upload.upload(self.store, member, "a.wav", "")
+        self.assertIn("no file data", str(caught.exception))
+
     def test_a_refused_move_answers_400_with_the_reason(self):
         library = self.root / "library"
         library.mkdir()

@@ -217,29 +217,16 @@ class LibraryActions:
 
     def do_import_upload(self) -> None:
         """One file, base64 in JSON — the browser cannot hand us a real path."""
-        import base64
-        import tempfile
         body = self.body()
-        name = (body.get("name") or "upload").split("/")[-1]
-        data = body.get("data") or ""
-        if not data:
-            raise ValueError("no file data")
-        from library import import_rules
-        import_rules.check_name(name)
-        raw = base64.b64decode(data.split(",")[-1])
-        import_rules.check_size(len(raw))
         store, queue = boot()
-        from library import quota
-        blocked = quota.refuse(store, self.member, len(raw))
-        if blocked:
-            raise ValueError(blocked)
-        from library import import_files
-        with tempfile.TemporaryDirectory() as tmp:
-            temp = Path(tmp) / name
-            temp.write_bytes(raw)
-            result = import_files.import_paths(store, [str(temp)], copy=True)
-        self._claim_import(store, result)
-        queue.wake()
+        from library import import_upload
+        claim = None
+        if security().required and self.member:
+            claim = lambda kind, target, member_id: security().claim(
+                store, kind, target, member_id)
+        result = import_upload.upload(
+            store, self.member, body.get("name"), body.get("data"),
+            claim=claim, wake=queue.wake)
         self.json(result)
 
     def do_artist_art(self) -> None:
@@ -286,15 +273,6 @@ class LibraryActions:
         url = f"/api/artist/art/{digest}"
         store.set_artist_art(name, url, manual=True, provider="manual")
         self.json({"ok": True, "artwork": url})
-
-    def _claim_import(self, store, result) -> None:
-        """Imported tracks and their playlist belong to the member who imported."""
-        if not security().required or not self.member:
-            return
-        for track_id in result.get("track_ids") or []:
-            security().claim(store, "track", track_id, self.member["id"])
-        for playlist_id in result.get("playlist_ids") or []:
-            security().claim(store, "playlist", playlist_id, self.member["id"])
 
     def do_library_move(self) -> None:
         raise Denied(403, "Move library is an administrator-only action")
