@@ -170,8 +170,10 @@ class Pages:
                 limit = 80
             from social import service as social_service
             viewer = (self.member or {}).get("id") or None
+            include_shares = (query.get("shares") or [""])[0] == "1"
             self.json({"items": social_service.feed(store, max(1, min(200, limit)),
-                                                     viewer=viewer)})
+                                                     viewer=viewer,
+                                                     include_shares=include_shares)})
             return
         if path.startswith("/api/member/"):
             target = path.rsplit("/", 1)[-1]

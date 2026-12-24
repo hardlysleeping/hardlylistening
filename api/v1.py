@@ -248,9 +248,14 @@ def playback_stream(handler, store, security, query, track_id):
 
 def social_activity(handler, store, security, query):
     from social import service
-    _reader(handler, store, security)
+    member = _reader(handler, store, security)
     limit = _integer(query, 'limit', 80, low=1, high=200)
-    rows = service.feed(store, limit)
+    shares = (query.get('shares') or [''])[0] == '1'
+    if shares:
+        viewer = member['id'] if isinstance(member, dict) else None
+        rows = service.feed(store, limit, viewer=viewer, include_shares=True)
+    else:
+        rows = service.feed(store, limit)
     envelope(handler, 'social.activity', rows, len(rows))
 
 

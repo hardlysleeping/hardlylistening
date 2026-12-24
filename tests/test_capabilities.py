@@ -82,6 +82,12 @@ class Capabilities(unittest.TestCase):
         self.assertIn({'name': 'hardlyImport', 'versions': [1]},
                       self.caps()['subsonic']['extensions'])
 
+    def test_share_extension_and_social_flag_are_announced(self):
+        body = self.caps()
+        self.assertIn({'name': 'hardlyShare', 'versions': [1]},
+                      body['subsonic']['extensions'])
+        self.assertIs(body['features']['social']['shares'], True)
+
     def test_google_is_reported_from_the_module_that_implements_it(self):
         import oauth_google
         self.assertEqual(self.caps()['features']['accounts']['google'],

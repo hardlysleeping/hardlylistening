@@ -27,7 +27,7 @@ def dispatch(handler, store):
             raise Denied(400, 'Invalid latest count')
         handler.json({'items': batch(store, kind, targets, handler.member, latest=latest)})
         return
-    match = re.fullmatch(r'/api/social/(track|playlist|album)/([^/]+)(?:/(comments|vote|like)(?:/([1-9][0-9]{0,18}))?)?', path)
+    match = re.fullmatch(r'/api/social/(track|playlist|album|share)/([^/]+)(?:/(comments|vote|like)(?:/([1-9][0-9]{0,18}))?)?', path)
     if not match:
         raise Denied(404, 'Unknown social endpoint')
     kind, target, action, comment_id = match.groups()

@@ -441,7 +441,7 @@ class Gate:
                         'playback': {'range': True, 'transcode': True, 'hls': False},
                         'party': {'enabled': True, 'chat': True, 'jukebox': False},
                         'social': {'comments': True, 'votes': True, 'likes': True,
-                                   'activity': True},
+                                   'activity': True, 'shares': True},
                         'discovery': {'search': True, 'sonic_analysis': False},
                     },
                 })
@@ -583,22 +583,40 @@ class Gate:
                 import mixer_room
                 mixer_room.dispatch(self, self.member, path)
                 return False
-            if path == '/api/boost':
-                # Boosts require a verified member in both hosted and local modes.
+            if path in ('/api/share', '/api/boost'):
+                # Shares (and the Boost compatibility alias) require a verified member in both
+                # hosted and local modes; the write is one flow: create a lasting share post,
+                # the newest of which holds the member's 24-hour pin.
                 store, _ = boot()
                 self.member = security().authenticate(self, store)
                 from social import service as social_service
-                if self.command == 'GET':
-                    self.json({'boost': social_service.current_boost(store, self.member['id'])})
+                if path == '/api/share':
+                    if self.command != 'POST':
+                        raise Denied(405, 'Method not allowed')
+                    security().csrf(self)
+                    security().limit(self.member['id'], 'share', 30)
+                    payload = self.body()
+                    if not isinstance(payload, dict):
+                        raise Denied(400, 'Object required')
+                    result = social_service.share(store, self.member['id'],
+                                                  payload.get('track_id'))
+                    self.json({'ok': True, 'share': result})
+                elif self.command == 'GET':
+                    self.json({'boost': social_service.current_pin(store, self.member['id'])})
                 elif self.command == 'POST':
                     security().csrf(self)
                     security().limit(self.member['id'], 'boost', 30)
                     payload = self.body()
                     if not isinstance(payload, dict):
                         raise Denied(400, 'Object required')
-                    result = social_service.boost(store, self.member['id'],
-                                                  payload.get('track_id'))
-                    self.json({'ok': True, 'boost': result})
+                    share = social_service.share(store, self.member['id'],
+                                                 payload.get('track_id'))
+                    self.json({'ok': True, 'share': share,
+                               'boost': {'track_id': share['track_id'],
+                                         'boosted_at': share['ts'],
+                                         'expires_at': share['pinned_until'],
+                                         'swapped': False,
+                                         'already_active': False}})
                 else:
                     raise Denied(405, 'Method not allowed')
                 return False

@@ -40,7 +40,7 @@ def document(**social_flags):
     return build
 
 
-FULL = {'comments': True, 'votes': True, 'likes': True, 'activity': True}
+FULL = {'comments': True, 'votes': True, 'likes': True, 'activity': True, 'shares': True}
 
 
 def envelope(resource, data):
@@ -84,6 +84,20 @@ BOOST_ROW = {'track_id': 7, 'boosted_at': 1700000000.0, 'expires_at': 1700086400
 
 BOOST_WRITE = {'track_id': 9, 'boosted_at': 1700000100.0, 'expires_at': 1700086500.0,
                'swapped': True, 'already_active': False}
+
+SHARE_SUMMARY = {'score': 3, 'up': 4, 'down': 1, 'vote': 1, 'comments': 2}
+
+SHARE_ROW = {'kind': 'share', 'id': 12, 'ts': 1700000100.0, 'pinned': True,
+             'pinned_until': 1700086500.0, 'member_id': 'm_1', 'member': 'Ada',
+             'member_icon': 'spark',
+             'track': {'id': 7, 'title': 'Track 7', 'artist_name': 'Artist'},
+             'summary': SHARE_SUMMARY}
+
+SHARE_FEED = [SHARE_ROW, FEED[1]]
+
+SHARE_WRITE = {'id': 12, 'ts': 1700000100.0, 'pinned_until': 1700086500.0,
+               'track': {'id': 9, 'title': 'Track 9', 'artist_name': 'Artist'},
+               'summary': {'score': 0, 'up': 0, 'down': 0, 'vote': 0, 'comments': 0}}
 
 
 class Call:
@@ -169,6 +183,7 @@ class Wire(StubServer):
 
     def setUp(self):
         super().setUp()
+        self.feed_rows = FEED
         self.client = social.SocialClient(self.base, capabilities.Capabilities.from_document(
             document(**FULL)), social.Session.from_cookie(COOKIE))
 
@@ -178,7 +193,9 @@ class Wire(StubServer):
         if self.refusal is not None:
             return self.json(self.refusal[1], self.refusal[0])
         if method == 'GET' and path == social.ACTIVITY_PATH:
-            return self.json(envelope('social.activity', FEED))
+            return self.json(envelope('social.activity', self.feed_rows))
+        if method == 'POST' and path == social.SHARE_PATH:
+            return self.json({'ok': True, 'share': SHARE_WRITE})
         if method == 'GET' and path == social.COMMENTS_PATH:
             return self.json(envelope('social.comments', PAGE))
         if method == 'GET' and path == social.SUMMARY_PATH:
@@ -211,6 +228,13 @@ class Refusals(StubServer):
             'summaries': lambda: client.summaries('track', ['7']),
             'current_boost': lambda: client.current_boost(),
             'boost': lambda: client.boost(9),
+            'share': lambda: client.share(9),
+            'share_comments': lambda: client.share_comments(12),
+            'comment_share': lambda: client.comment_share(12, 'hello'),
+            'edit_share_comment': lambda: client.edit_share_comment(12, 11, 'hello'),
+            'delete_share_comment': lambda: client.delete_share_comment(12, 11),
+            'react': lambda: client.react(12, 1),
+            'like_share_comment': lambda: client.like_share_comment(12, 11),
             'comment': lambda: client.comment('track', '7', 'hello'),
             'edit_comment': lambda: client.edit_comment('track', '7', 11, 'hello'),
             'delete_comment': lambda: client.delete_comment('track', '7', 11),
@@ -247,6 +271,9 @@ class Refusals(StubServer):
         with self.assertRaises(social.Unavailable) as caught:
             client.vote('track', '7', 1)
         self.assertEqual(caught.exception.needed, 'social.votes')
+        with self.assertRaises(social.Unavailable) as caught:
+            client.share(9)
+        self.assertEqual(caught.exception.needed, 'social.shares')
         self.assertEqual(self.calls(), [])
 
     def test_a_comment_page_is_allowed_when_only_comments_are_advertised(self):
@@ -287,6 +314,22 @@ class Reads(Wire):
         self.assertEqual(card.groups['playlist'][0].title, 'Mix')
         self.assertEqual(card.groups['other'][0].detail, 'joined')
         self.assertEqual(self.calls('GET', social.ACTIVITY_PATH)[0].params()['limit'], '20')
+        self.assertEqual(self.calls('GET', social.ACTIVITY_PATH)[0].params()['shares'], '1')
+
+    def test_a_share_row_is_parsed_with_pin_window_track_and_summary(self):
+        self.feed_rows = SHARE_FEED
+        items = self.client.activity(limit=20)
+        self.assertEqual([item.kind for item in items], ['share', 'day'])
+        share = items[0]
+        self.assertEqual((share.id, share.ts, share.pinned, share.pinned_until),
+                         (12, 1700000100.0, True, 1700086500.0))
+        self.assertEqual((share.member.id, share.member.name, share.member.icon),
+                         ('m_1', 'Ada', 'spark'))
+        self.assertEqual((share.track.id, share.track.title, share.track.artist),
+                         (7, 'Track 7', 'Artist'))
+        self.assertEqual((share.summary.score, share.summary.up, share.summary.down,
+                          share.summary.vote, share.summary.comments),
+                         (3, 4, 1, 1, 2))
 
     def test_a_comment_page_carries_its_summary_its_items_and_the_cursor(self):
         page = self.client.comments('track', '7', after=5)
@@ -386,6 +429,56 @@ class Writes(Wire):
         self.assertTrue(result.swapped)
         self.assertFalse(result.already_active)
         self.assertEqual(result.track_id, 9)
+
+    def test_a_share_posts_the_track_id_to_the_share_route(self):
+        result = self.client.share(9)
+        call = self.calls('POST', social.SHARE_PATH)[0]
+        self.assertEqual(call.path, '/api/share')
+        self.assertEqual(call.payload(), {'track_id': 9})
+        self.assertEqual(call.headers['content-type'], 'application/json')
+        self.assertEqual(call.headers['cookie'], f'{social.SESSION_COOKIE}={COOKIE}')
+        self.assertEqual((result.id, result.ts, result.pinned_until,
+                          result.track.id, result.track.title),
+                         (12, 1700000100.0, 1700086500.0, 9, 'Track 9'))
+        self.assertEqual(result.summary.score, 0)
+
+    def test_share_react_and_comment_helpers_use_the_share_kind(self):
+        summary = self.client.react(12, -1)
+        call = self.calls('POST', '/api/social/share/12/vote')[0]
+        self.assertEqual(call.payload(), {'value': -1})
+        self.assertIsInstance(call.payload()['value'], int)
+        self.assertEqual(summary.score, 3)
+
+        self.client.comment_share(12, 'hello')
+        call = self.calls('POST', '/api/social/share/12/comments')[0]
+        self.assertEqual(call.payload(), {'body': 'hello'})
+
+        self.client.edit_share_comment(12, 11, 'fixed')
+        call = self.calls('POST', '/api/social/share/12/comments/11')[0]
+        self.assertEqual(call.payload(), {'body': 'fixed'})
+
+        self.client.delete_share_comment(12, 11)
+        call = self.calls('POST', '/api/social/share/12/comments/11')[-1]
+        self.assertEqual(call.payload(), {'delete': True})
+
+        self.client.like_share_comment(12, 11)
+        call = self.calls('POST', '/api/social/share/12/like/11')[0]
+        self.assertEqual(call.payload(), {})
+
+        page = self.client.share_comments(12, after=5)
+        params = self.calls('GET', social.COMMENTS_PATH)[0].params()
+        self.assertEqual((params['kind'], params['target'], params['after']),
+                         ('share', '12', '5'))
+        self.assertEqual(page.summary.comments, 2)
+
+    def test_share_refuses_without_the_shares_flag(self):
+        flags = {key: value for key, value in FULL.items() if key != 'shares'}
+        client = social.SocialClient(self.base, capabilities.Capabilities.from_document(
+            document(**flags)), social.Session.from_cookie(COOKIE))
+        with self.assertRaises(social.Unavailable) as caught:
+            client.share(9)
+        self.assertEqual(caught.exception.needed, 'social.shares')
+        self.assertEqual(self.calls(), [])
 
     def test_a_write_never_puts_the_session_in_the_url(self):
         self.client.comment('track', '7', 'hello')
