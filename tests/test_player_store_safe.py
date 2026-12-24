@@ -6,7 +6,7 @@ Svelte build in `player/ui/dist`, and the old shell is gone. A promise about a b
 longer ships proves nothing, so every assertion here is made **over the tree the window loads**
 and over the sources that produce it.
 
-Four claims, and the way each is derived rather than remembered:
+Six claims, and the way each is derived rather than remembered:
 
   * **The window loads that build.** `tauri.conf.json` names `../ui/dist` as its front end, and
     every file the entry document asks for resolves inside the tree. A dangling reference is how
@@ -25,6 +25,12 @@ Four claims, and the way each is derived rather than remembered:
     nothing to do with a feature.
   * **No acquisition vocabulary.** A phrase list, not the word "download": the phrases that
     describe turning a source page into a library file.
+  * **The `/rest/` surface is named and pinned.** Every Subsonic endpoint the page calls or
+    Rust requests is in one allowlist; `uploadHardlyImport` is the sole Rust-only route and the
+    build never names it.
+  * **The local library is ids, not locations.** The ten `local_*` commands take only Tauri
+    handles plus a track, source or account id — never a path, URL, host, bookmark or secret —
+    and the page-facing shapes carry display metadata, not catalog columns.
 
 A negative control copies the build, plants one of each problem, and requires the audit to report
 them — an audit that cannot fail is not evidence.
@@ -46,6 +52,9 @@ TAURI = PLAYER / 'src-tauri'
 RUST = TAURI / 'src'
 #: The kept-copies module, read by the boundary test: a keep command takes an id, not an address.
 KEEP = RUST / 'keep.rs'
+#: The local-library modules: catalogue commands and the one Rust-side upload route.
+LOCAL_LIBRARY = RUST / 'local_library.rs'
+LOCAL_UPLOAD = RUST / 'local_upload.rs'
 CONFIG = TAURI / 'tauri.conf.json'
 MODULE = APP_DIR / 'web' / 'js' / 'repo-discovery.js'
 API_SOURCE = APP_DIR / 'api' / 'v1.py'
@@ -60,6 +69,36 @@ TEXT_SUFFIXES = {'.html', '.htm', '.js', '.mjs', '.css', '.json', '.svg', '.txt'
 REPO_ROUTE = re.compile(r'/api/v1/repo/([a-z]+)')
 #: How a built file could name an endpoint: the path itself, or a prefix it is built from.
 API_PATH = re.compile(r'/api/[A-Za-z0-9_./%${}+=&?-]*')
+#: One named `/rest/<view>` path, as a comment, URL or planted literal could spell it.
+REST_PATH = re.compile(r'/rest/([A-Za-z0-9]+)')
+#: The Subsonic endpoints the player may name. `uploadHardlyImport` is the one Rust-only route.
+EXPECTED_REST_ENDPOINTS = (
+    'createPlaylist', 'getAlbum', 'getAlbumList2', 'getArtist', 'getArtists',
+    'getCoverArt', 'getHardlyActivity', 'getHardlyHistory', 'getHardlyIncognito',
+    'getHardlyMemberProfile', 'getLyricsBySongId', 'getNowPlaying',
+    'getOpenSubsonicExtensions', 'getPlayQueue', 'getPlaylist', 'getPlaylists',
+    'getRandomSongs', 'getSong', 'getStarred2', 'ping', 'savePlayQueue',
+    'scrobble', 'search3', 'setHardlyIncognito', 'star', 'stream', 'unstar',
+    'updatePlaylist', 'uploadHardlyImport',
+)
+#: What the local-library commands may take beyond Tauri handles.
+EXPECTED_LOCAL_COMMANDS = {
+    'local_status': set(),
+    'local_list': {'app', 'state'},
+    'local_refresh': {'app', 'state'},
+    'local_add_files': {'app', 'state'},
+    'local_add_folder': {'app', 'state'},
+    'local_remove': {'app', 'state', 'track_id'},
+    'local_remove_source': {'app', 'state', 'source_id'},
+    'local_source': {'app', 'state', 'track_id'},
+    'local_cover': {'app', 'state', 'track_id'},
+    'local_upload': {'app', 'state', 'registry', 'vault', 'account_id', 'track_id'},
+}
+#: Parameter names that would let the page point a command at a location or credential.
+BANNED_LOCAL_PARAMETERS = (
+    'url', 'origin', 'address', 'host', 'path', 'dir', 'folder', 'bookmark',
+    'label', 'file', 'secret', 'token', 'password', 'credential', 'location',
+)
 #: The social reads' own constants, as the server declares them.
 SOCIAL_PATH = re.compile(r"^(CAPABILITIES_PATH|ACTIVITY_PATH)\s*=\s*'([^']+)'", re.MULTILINE)
 #: Social routes that are a member's read or write. The player holds no member session, so a
@@ -136,6 +175,95 @@ def acquisition_needles():
     return api_needles(read(MODULE))
 
 
+def production_source(text):
+    """A Rust file's non-test part, so endpoint names in fixtures do not widen the allowlist."""
+    return re.split(r'\n#\[cfg\(test\)\]\s*mod\b', text, maxsplit=1)[0]
+
+
+def request_url_endpoints(text):
+    """String literals passed to `request_url(...)`, scanning balanced call arguments."""
+    found = set()
+    for match in re.finditer(r'request_url\s*\(', text):
+        start = match.end() - 1
+        depth = 0
+        index = start
+        in_string = False
+        escaped = False
+        while index < len(text):
+            char = text[index]
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif char == '\\':
+                    escaped = True
+                elif char == '"':
+                    in_string = False
+            else:
+                if char == '"':
+                    in_string = True
+                elif char == '(':
+                    depth += 1
+                elif char == ')':
+                    depth -= 1
+                    if depth == 0:
+                        break
+            index += 1
+        arguments = text[start + 1:index]
+        found |= set(re.findall(r'"([A-Za-z][A-Za-z0-9]{1,63})"', arguments))
+    return found
+
+
+def ui_rest_endpoints():
+    """Every endpoint the page's client calls or builds a URL for, from its own sources."""
+    found = set()
+    for path in sorted((UI / 'src').rglob('*')):
+        if not path.is_file() or path.suffix not in ('.ts', '.svelte'):
+            continue
+        if 'node_modules' in path.parts or 'test' in path.name:
+            continue
+        text = read(path)
+        found |= set(re.findall(r'#call\("([A-Za-z0-9]+)"', text))
+        found |= set(re.findall(r'\.url\("([A-Za-z0-9]+)"', text))
+    return found
+
+
+def rust_rest_endpoints():
+    """Every endpoint Rust itself requests, from non-test code."""
+    found = set()
+    for path in sorted(RUST.rglob('*.rs')):
+        found |= request_url_endpoints(production_source(read(path)))
+    return found
+
+
+def argument_names(arguments):
+    """Parameter names of one Rust signature, splitting commas outside generic brackets."""
+    parts = []
+    depth = 0
+    current = []
+    for char in arguments:
+        if char in '<([{':
+            depth += 1
+        elif char in '>)]}':
+            depth -= 1
+        if char == ',' and depth == 0:
+            part = ''.join(current).strip()
+            current = []
+            if part:
+                parts.append(part)
+        else:
+            current.append(char)
+    tail = ''.join(current).strip()
+    if tail:
+        parts.append(tail)
+    names = []
+    for part in parts:
+        head = part.split(':', 1)[0].strip()
+        if head.startswith('mut '):
+            head = head[4:].strip()
+        names.append(head)
+    return names
+
+
 def social_routes():
     """The only HardlyListening paths the player may name, read from the server's sources.
 
@@ -180,6 +308,7 @@ def audit(root, allowed=()):
     """
     root = Path(root)
     allowed = set(allowed)
+    rest_allowed = ui_rest_endpoints()
     problems = []
     files = tree_files(root)
     present = set(files)
@@ -191,6 +320,12 @@ def audit(root, allowed=()):
         for needle in sorted(api_needles(text) | set(repo_routes())):
             if needle in text and needle not in allowed:
                 problems.append(f'{rel} names the private API path {needle}')
+        for match in REST_PATH.finditer(text):
+            if match.group(1) not in rest_allowed:
+                problems.append(
+                    f'{rel} names a /rest/ endpoint outside the player allowlist: {match.group(1)}')
+        if 'uploadHardlyImport' in text:
+            problems.append(f'{rel} names the Rust-only upload route uploadHardlyImport')
         for token in OFFLINE_MACHINERY:
             if token in text:
                 problems.append(f'{rel} carries offline/download machinery: {token}')
@@ -281,6 +416,10 @@ class PlayerBuild(unittest.TestCase):
                 text = read(path)
                 for token in OFFLINE_MACHINERY:
                     self.assertNotIn(token, text, f'{path.relative_to(PLAYER)} carries {token}')
+                lowered = re.sub(r'download (?:album|song) for offline', '', text.lower())
+                for phrase in ACQUISITION_VOCABULARY:
+                    self.assertNotIn(phrase, lowered,
+                                     f'{path.relative_to(PLAYER)} carries acquisition vocabulary: "{phrase}"')
         for rel in ('src-tauri/src/offline.rs', 'shell/offline.js'):
             self.assertFalse((PLAYER / rel).exists(), rel)
 
@@ -331,6 +470,88 @@ class PlayerBuild(unittest.TestCase):
         self.assertIn('path: data.join(BOOKMARK_FILE)', folders,
                       'the bookmark lives in the app data folder, not the music folder')
 
+    def test_the_local_library_is_ids_not_locations(self):
+        """The standalone library keeps paths, bookmarks and credentials in Rust.
+
+        The page can only name a track id, a source id or — for upload — an account id. A
+        signature that grew a path, URL, host, origin, bookmark or secret argument would let a
+        payload point the catalogue at a location it was never given.
+        """
+        source = read(LOCAL_LIBRARY)
+        signatures = dict(re.findall(
+            r'#\[tauri::command[^\]]*\]\s*pub (?:async )?fn (local_[a-z_]+)\(([^)]*)\)',
+            source, re.S))
+        self.assertEqual(sorted(signatures), sorted(EXPECTED_LOCAL_COMMANDS))
+        registration = read(RUST / 'lib.rs')
+        for name, arguments in signatures.items():
+            params = argument_names(arguments)
+            self.assertEqual(set(params), EXPECTED_LOCAL_COMMANDS[name],
+                             f'{name} accepts {params}, not the pinned ids/handles')
+            for param in params:
+                for banned in BANNED_LOCAL_PARAMETERS:
+                    self.assertNotIn(banned, param,
+                                     f'{name} takes {param}: a page could point it at a location')
+            self.assertIn(f'local_library::{name}', registration,
+                          f'{name} is registered with the window')
+        # One command returns a loopback capability URL, never a filesystem path or remote route.
+        self.assertIn('crate::keep::local_url(', source)
+        self.assertIn('local/{track_id}', source)
+        # Upload resolves the account binding and calls the one Rust-side import route; no URL
+        # parameter reaches it.
+        self.assertIn('crate::local_upload::upload_bytes(&bound, &secret, &name, &bytes)', source)
+        upload = production_source(read(LOCAL_UPLOAD))
+        self.assertIn(
+            'request_url(bound, secret, &address::salt(), "uploadHardlyImport", &[])', upload)
+        # The page-facing shapes carry display metadata, never the catalog's private columns.
+        for shape in ('LocalTrack', 'LocalSourceInfo'):
+            block = re.search(rf'pub struct {shape}\s*\{{([^}}]*)\}}', source, re.S)
+            self.assertIsNotNone(block, f'{shape} is what the page receives')
+            fields = re.findall(r'pub (\w+):', block.group(1))
+            for private in ('path', 'bookmark', 'identity', 'identity_key',
+                            'relative_path', 'content_key', 'cover_hash'):
+                self.assertNotIn(private, fields, f'{shape} exposes {private}')
+
+    def test_the_player_speaks_only_allowed_rest_endpoints(self):
+        ui = ui_rest_endpoints()
+        rust = rust_rest_endpoints()
+        self.assertEqual(sorted(ui | rust), list(EXPECTED_REST_ENDPOINTS))
+        self.assertEqual(rust - ui, {'uploadHardlyImport'},
+                         'the one Rust-only route is the upload the page cannot name')
+        self.assertNotIn('uploadHardlyImport', ui)
+        for name in ('getAlbumList2', 'search3', 'ping', 'stream', 'getCoverArt'):
+            self.assertIn(name, ui, f'{name} is part of the client this test covers')
+        # Any explicit `/rest/<name>` path in production sources must be in the allowlist, and
+        # the page's own tree must never name the Rust-side upload route.
+        for base in (UI / 'src', RUST):
+            for path in sorted(base.rglob('*')):
+                if not path.is_file():
+                    continue
+                if path.suffix not in ('.ts', '.svelte', '.rs'):
+                    continue
+                if 'node_modules' in path.parts or 'test' in path.name:
+                    continue
+                text = read(path)
+                if path.suffix == '.rs':
+                    text = production_source(text)
+                for match in REST_PATH.finditer(text):
+                    self.assertIn(match.group(1), ui | rust,
+                                  f'{path.relative_to(PLAYER)} names /rest/{match.group(1)}')
+                if base == UI / 'src':
+                    self.assertNotIn('uploadHardlyImport', text,
+                                     f'{path.relative_to(PLAYER)} names the Rust-only upload route')
+        body = ''.join(read(DIST / rel) for rel in tree_files(DIST)
+                       if Path(rel).suffix in TEXT_SUFFIXES)
+        for match in REST_PATH.finditer(body):
+            self.assertIn(match.group(1), ui,
+                          f'the build names /rest/{match.group(1)}')
+        self.assertNotIn('uploadHardlyImport', body,
+                         'the build must not name the Rust-only upload route')
+        self.assertIn('/rest/', body, 'the Subsonic transport is in the build')
+        for path in sorted(RUST.rglob('*.rs')):
+            if path != LOCAL_UPLOAD:
+                self.assertNotIn('"uploadHardlyImport"', production_source(read(path)),
+                                 f'{path.relative_to(PLAYER)} is not the upload module')
+
     def test_the_audit_reports_planted_problems(self):
         # The negative control. If this ever passes silently, the assertions above prove nothing.
         with tempfile.TemporaryDirectory() as tmp:
@@ -340,7 +561,8 @@ class PlayerBuild(unittest.TestCase):
             page.write_text(page.read_text().replace(
                 '</head>',
                 '<script>const a = "/api/track/7/download"; const b = "offline_manifest";'
-                ' const c = "download album"; const d = "/api/v1/social/comments";</script>'
+                ' const c = "download album"; const d = "/api/v1/social/comments";'
+                ' const e = "uploadHardlyImport"; const f = "/rest/notAnEndpoint.view";</script>'
                 '\n</head>', 1))
             # Audited with the real whitelist, so this also proves the whitelist is exact:
             # a social route *outside* it is still a problem, an allowed one is not.
@@ -349,6 +571,9 @@ class PlayerBuild(unittest.TestCase):
         self.assertIn('offline_manifest', problems)
         self.assertIn('download album', problems)
         self.assertIn('/api/v1/social/comments', problems)
+        self.assertIn('uploadHardlyImport', problems)
+        self.assertIn(
+            'names a /rest/ endpoint outside the player allowlist: notAnEndpoint', problems)
         self.assertNotIn('/api/v1/capabilities', problems)
 
     def test_the_acquisition_lists_are_not_empty(self):

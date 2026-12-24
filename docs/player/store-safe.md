@@ -35,7 +35,9 @@ Every needle is read from a live source at test time; nothing below is a remembe
 | no offline/download machinery | the ten `offline_*` command names, `downloadUrl`, `/download`, and the four deleted module paths | a kept copy of the removed feature, in the build or in `ui/src` / `src-tauri/src` |
 | no acquisition vocabulary | a phrase list (see below) | copy that offers a source page as a library download |
 | a kept copy is ids, not addresses | the seven `keep_*` signatures in `src-tauri/src/keep.rs`, and the `subsonic::stream_url` call that resolves the origin | a `keep_*` command that takes a URL, an origin or a host — a page able to point the fetcher anywhere |
-| the audit bites | a copy of the build with a private route, `offline_manifest` and "download album" planted in it | an audit that cannot fail — not evidence |
+| the `/rest/` surface is named and pinned | every `/rest/` endpoint the page or Rust requests, compared to one allowlist; `uploadHardlyImport` is the only Rust-only route | a new endpoint appearing on either side, a page naming the upload route, or another Rust module naming it |
+| the local library is ids, not locations | the ten `local_*` signatures and registrations in `src-tauri/src/local_library.rs` / `lib.rs`, the loopback marker, and the page-facing struct fields | a `local_*` command taking a path/URL/host/origin/bookmark/secret, or catalog columns serialized to the page |
+| the audit bites | a copy of the build with a private route, `offline_manifest`, "download album", `uploadHardlyImport` and an unknown `/rest/` endpoint planted in it | an audit that cannot fail — not evidence |
 
 The `/api/` rule is the load-bearing one and it is unusual enough to state plainly: it is not
 "the player does not reach this server", it is **"the player does not know this server's
@@ -97,12 +99,20 @@ pointed at a library by route. `keep.rs` fetches through `/rest/stream` and noth
 feature itself — the index, the loopback listener, the player's kept-copy-first order and what is
 still unverified — is [`kept-copies.md`](kept-copies.md).
 
-Measured on the kept-copies tree: `tests/test_player_store_safe.py` **10 tests, OK**. The build
-it audits is three files — `index.html`, one CSS asset, one JS asset. The seven `keep_*` commands
-are in it (`keep_add`, `keep_clear`, `keep_list`, `keep_remove`, `keep_source`,
-`keep_storage_choose`, `keep_storage_get`), both allowed social reads are present
-(`/api/v1/capabilities` and `/api/v1/social/activity`), and no `/download`, `downloadUrl` or
-`offline_*` name is.
+The local library applies the same rule to files that are already the person's. Its ten `local_*`
+commands take only Tauri handles plus a track, source or account id; paths, bookmarks, folder
+location and catalog columns live in Rust's SQLite catalog, and the page-facing shapes carry only
+display metadata and counts. `local_source` answers a loopback URL on this process's own
+listener, and `local_upload(accountId, trackId)` is the single server-bound call — Rust resolves
+the bound account's origin and credential and posts to `uploadHardlyImport`, which the page and
+the built `dist` must never name. Every `/rest/` endpoint the page or Rust uses is pinned to one
+allowlist; anything else is a failure. The feature is [`local-library.md`](local-library.md).
+
+Measured on the local-library tree (2026-12-24): `tests/test_player_store_safe.py` **12 tests,
+OK**. The build it audits is three files — `index.html`, one CSS asset, one JS asset. The ten
+`local_*` commands are in it, both allowed social reads are present (`/api/v1/capabilities` and
+`/api/v1/social/activity`), the seven `keep_*` commands are still present, `uploadHardlyImport` is
+in Rust only and absent from the build, and no `/download`, `downloadUrl` or `offline_*` name is.
 
 ## How it runs
 
@@ -130,16 +140,20 @@ and because a build script only refuses the names it was told.
 ## What a reviewer looks at in a release
 
 ```sh
-python3 -m unittest tests.test_player_store_safe -v      # 10 tests, OK
+python3 -m unittest tests.test_player_store_safe -v      # 12 tests, OK
 cd player/ui && npm run build && cd ../..
 find player/ui/dist -type f | sort                       # index.html + one CSS + one JS
 grep -oI '/api/[A-Za-z0-9_./-]*' player/ui/dist/assets/*.js | sort -u
 #   /api/v1/capabilities
 #   /api/v1/social/activity
 grep -oI 'offline_[a-z_]*\|downloadUrl' player/ui/dist/assets/*.js     # no output
+grep -oI 'uploadHardlyImport' player/ui/dist/assets/*.js               # no output
 grep -oI 'keep_[a-z_]*' player/ui/dist/assets/*.js | sort -u
 #   keep_add keep_clear keep_list keep_remove keep_source
 #   keep_storage_choose keep_storage_get
+grep -oI 'local_[a-z_]*' player/ui/dist/assets/*.js | sort -u
+#   local_add_files local_add_folder local_cover local_list local_refresh
+#   local_remove local_remove_source local_source local_status local_upload
 ```
 
 Anything under `/api/` other than the two social reads is the failure this document is about.
