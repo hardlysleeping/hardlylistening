@@ -78,6 +78,10 @@ class Capabilities(unittest.TestCase):
         self.assertIn({'name': 'hardlyIncognito', 'versions': [1]},
                       self.caps()['subsonic']['extensions'])
 
+    def test_import_extension_is_announced(self):
+        self.assertIn({'name': 'hardlyImport', 'versions': [1]},
+                      self.caps()['subsonic']['extensions'])
+
     def test_google_is_reported_from_the_module_that_implements_it(self):
         import oauth_google
         self.assertEqual(self.caps()['features']['accounts']['google'],

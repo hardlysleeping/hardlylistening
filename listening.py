@@ -20,6 +20,10 @@ from urllib.parse import parse_qs, urlparse
 from security import SECURITY, Denied
 from library import folders as library_folders
 from library import playback, saves as library_saves, service
+from library.import_rules import MAX_IMPORT_BYTES
+
+#: JSON upload bodies carry base64 (4/3 the raw bytes) plus the `name` field and envelope.
+IMPORT_JSON_CAP = -(-MAX_IMPORT_BYTES // 3) * 4 + 65536
 
 
 # How many `/rest/` requests one device may make in a minute, split by what a request is.
@@ -288,23 +292,30 @@ def rest(handler, store, security):
         query = parse_qs(urlparse(handler.path).query, keep_blank_values=True, max_num_fields=60)
         endpoint = urlparse(handler.path).path.removeprefix('/rest/').removesuffix('.view')
         client_info = None
+        json_body = None
         if handler.command == 'POST':
             handler.close_connection = True
             length = int(handler.headers.get('Content-Length', '0'))
             encoding = handler.headers.get('Content-Type', '').split(';')[0]
             if encoding == 'application/json':
                 # The transcoding extension carries the client's playback capabilities in a
-                # JSON body. Every other POST here stays a form.
-                if endpoint != 'getTranscodeDecision':
-                    raise Denied(400, 'A JSON body is only read by getTranscodeDecision')
-                if length > 65536:
+                # JSON body; the import extension carries one base64 file. Every other POST
+                # here stays a form.
+                if endpoint not in ('getTranscodeDecision', 'uploadHardlyImport'):
+                    raise Denied(400, 'A JSON body is only read by getTranscodeDecision'
+                                     ' and uploadHardlyImport')
+                cap = 65536 if endpoint == 'getTranscodeDecision' else IMPORT_JSON_CAP
+                if length > cap:
                     raise Denied(400, 'Request too long')
                 try:
-                    client_info = json.loads(handler.rfile.read(length).decode() or '{}')
+                    parsed = json.loads(handler.rfile.read(length).decode() or '{}')
                 except (ValueError, UnicodeError):
                     raise Denied(400, 'Invalid JSON body')
-                if not isinstance(client_info, dict):
+                if not isinstance(parsed, dict):
                     raise Denied(400, 'Invalid JSON body')
+                json_body = parsed
+                if endpoint == 'getTranscodeDecision':
+                    client_info = parsed
             else:
                 if length > 16384:
                     raise Denied(400, 'Request too long')
@@ -326,6 +337,8 @@ def rest(handler, store, security):
             raise Denied(400, 'Unsupported response format')
         if endpoint == 'getTranscodeDecision' and handler.command != 'POST':
             raise Denied(400, 'getTranscodeDecision requires POST with a JSON client profile')
+        if endpoint == 'uploadHardlyImport' and handler.command != 'POST':
+            raise Denied(400, 'uploadHardlyImport requires POST with a JSON file body')
         schema(store, security)
         with store.lock:
             device = store.conn.execute('''SELECT d.*,m.role FROM listening_devices d JOIN members m ON m.id=d.member_id
@@ -415,6 +428,23 @@ def rest(handler, store, security):
                     raise Denied(400, 'incognito must be true or false')
                 envelope(handler, params, {
                     'hardlyIncognito': {'incognito': incognito.set(store, uid, wanted)}})
+                return
+            if endpoint == 'uploadHardlyImport':
+                if handler.command != 'POST' or json_body is None:
+                    raise Denied(400, 'uploadHardlyImport requires POST with a JSON file body')
+                from library import import_upload
+                from httpd.runtime import queue as live_queue
+                active_queue = live_queue()
+                try:
+                    result = import_upload.upload(
+                        store, {'id': uid, 'role': device['role']},
+                        json_body.get('name'), json_body.get('data'),
+                        claim=lambda kind, target, member_id: security.claim(
+                            store, kind, target, member_id),
+                        wake=active_queue.wake if active_queue is not None else None)
+                except ValueError as error:
+                    raise Denied(400, str(error))
+                envelope(handler, params, {'hardlyImport': result})
                 return
             import subsonic
             import nowplaying

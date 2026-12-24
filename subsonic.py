@@ -73,7 +73,8 @@ EXTENSIONS = [{'name': 'formPost', 'versions': [1]},
               {'name': 'transcoding', 'versions': [1]},
               {'name': 'hardlyActivity', 'versions': [1]},
               {'name': 'hardlyHistory', 'versions': [1]},
-              {'name': 'hardlyIncognito', 'versions': [1]}]
+              {'name': 'hardlyIncognito', 'versions': [1]},
+              {'name': 'hardlyImport', 'versions': [1]}]
 
 NOT_IMPLEMENTED = {
     'hls',
