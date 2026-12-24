@@ -394,8 +394,8 @@ export class PlayerStore {
    * (`playQueue`) builds a queue."
    *
    * A song already in the order plays where it sits, so the songs after it stay up next. One
-   * that is not queued becomes the current item and the queue as it stood becomes what follows —
-   * `libIndex = -1` in the host, which is the same statement.
+   * that is not queued slides in at the current spot: the history before it is untouched, the
+   * song that was playing becomes the next one, and everything still waiting stays in order.
    */
   async playSong(song: Song): Promise<void> {
     const at = this.#order.findIndex((position) => this.queue[position]?.id === song.id);
@@ -403,13 +403,12 @@ export class PlayerStore {
       await this.#start(at);
       return;
     }
-    // Queued from the start, not from the playhead: the host restarts the queue here, and a
-    // copy that skipped everything already played would be a different queue, not this one.
     const base = this.queue.length;
     this.queue.push(song);
-    this.#order = [base, ...this.#order];
+    const spot = this.index < 0 ? 0 : Math.min(this.index, this.#order.length);
+    this.#order.splice(spot, 0, base);
     this.#pushQueue();
-    await this.#start(0);
+    await this.#start(spot);
   }
 
   /** Add to the end without disturbing what is playing. */

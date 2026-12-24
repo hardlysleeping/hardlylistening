@@ -734,15 +734,16 @@ describe("a row tap", () => {
     expect(engine.setSource).toHaveBeenLastCalledWith("http://stub/c");
   });
 
-  it("puts a song that is not queued on top of the queue instead of replacing it", async () => {
+  it("plays a new song without erasing the queue history or what was up next", async () => {
     const { player } = store(okServer());
-    await player.playQueue([a!, b!], 1);
+    await player.playQueue([a!, b!, c!], 1);
 
     await player.playSong(d!);
 
     expect(player.track?.id).toBe("d");
-    // The queue as it stood follows the song that was pressed, from its start.
-    expect(player.upNext.map((song) => song.id)).toEqual(["a", "b"]);
+    expect(player.queuePast.map((song) => song.id)).toEqual(["a"]);
+    // The interrupted song stays next, and the rest of Up next keeps its order.
+    expect(player.upNext.map((song) => song.id)).toEqual(["b", "c"]);
   });
 
   it("starts a queue that was empty, with the pressed song current", async () => {

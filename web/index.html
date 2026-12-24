@@ -3789,9 +3789,20 @@ function playFromLibrary(id, options){
   // before `playingId` moves.
   const previousRow = wasPlaying == null ? null :
     (libQueue.find(t => t.id === wasPlaying) || (libAll || []).find(t => t.id === wasPlaying) || null);
-  // -1 means "this track is not one of the queued ones": the queue is untouched and
-  // everything in it becomes up next. Never rebuild the queue from a single play.
-  libIndex = libQueue.findIndex(t => t.id === id);
+  // -1 means "this track is not one of the queued ones". It is placed at the current spot so
+  // the songs already heard stay history and the rest stays up next; never rebuild the queue
+  // from a single play.
+  const queuedAt = libQueue.findIndex(t => t.id === id);
+  if (queuedAt >= 0){
+    libIndex = queuedAt;
+  } else if (libIndex >= 0){
+    const spot = Math.min(libIndex, libQueue.length);
+    libQueue.splice(spot, 0, row);
+    libIndex = spot;
+  } else {
+    libQueue.unshift(row);
+    libIndex = 0;
+  }
   playingId = id;
   rememberPlayed(id);
   if (typeof commitPlaybackQueue === 'function') commitPlaybackQueue();
