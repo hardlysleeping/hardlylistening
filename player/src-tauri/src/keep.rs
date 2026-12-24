@@ -1309,6 +1309,16 @@ pub fn answer(
     art: &Path,
     capability: &str,
 ) -> std::io::Result<()> {
+    answer_with(stream, storage, art, capability, None)
+}
+
+fn answer_with(
+    stream: &mut TcpStream,
+    storage: &SharedStorage,
+    art: &Path,
+    capability: &str,
+    app: Option<&AppHandle>,
+) -> std::io::Result<()> {
     let Some((request, headers)) = read_request(stream) else {
         return reply(stream, 400, "Bad Request", &[], b"", None);
     };
@@ -1329,6 +1339,29 @@ pub fn answer(
     };
     if !constant_time_eq(presented.as_bytes(), capability.as_bytes()) {
         return reply(stream, 403, "Forbidden", &[], b"", None);
+    }
+
+    if let Some(track_id) = id.strip_prefix("local/") {
+        let Some(app) = app else {
+            return reply(stream, 404, "Not Found", &[], b"", None);
+        };
+        let range = headers
+            .iter()
+            .find(|(name, _)| name == "range")
+            .map(|(_, value)| value.as_str());
+        let answer = crate::local_library::serve_local_request(app, track_id, method, range);
+        let describe = answer
+            .describe
+            .as_ref()
+            .map(|(kind, length)| (kind.as_str(), *length));
+        return reply(
+            stream,
+            answer.status,
+            answer.reason,
+            &answer.headers,
+            &answer.body,
+            describe,
+        );
     }
 
     if let Some(name) = id.strip_prefix("art/") {
@@ -1472,7 +1505,7 @@ pub fn answer(
 
 /// Registered media type for a kept file. Keep `suffix_from` focused on filenames: a filename
 /// extension and an HTTP media type are related, but they are not interchangeable strings.
-fn audio_content_type(suffix: &str) -> String {
+pub(crate) fn audio_content_type(suffix: &str) -> String {
     match suffix.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
         "mp3" => "audio/mpeg".into(),
         "m4a" => "audio/mp4".into(),
@@ -2039,14 +2072,16 @@ pub fn listen(app: &AppHandle) -> Option<u16> {
     let listener = TcpListener::bind("127.0.0.1:0").ok()?;
     let bound = listener.local_addr().ok()?.port();
     let capability = state.capability.clone();
+    let app = app.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let storage = storage.clone();
             let art = art.clone();
             let capability = capability.clone();
+            let app = app.clone();
             std::thread::spawn(move || {
-                let _ = answer(&mut stream, &storage, &art, &capability);
+                let _ = answer_with(&mut stream, &storage, &art, &capability, Some(&app));
             });
         }
     });

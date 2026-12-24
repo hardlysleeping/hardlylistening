@@ -76,6 +76,8 @@ pub fn run() {
             local_library::local_refresh,
             local_library::local_remove,
             local_library::local_remove_source,
+            local_library::local_source,
+            local_library::local_cover,
             accounts::accounts_mode,
             accounts::accounts_put,
             accounts::accounts_secret,

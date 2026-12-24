@@ -337,6 +337,16 @@ pub fn validate_relative_path(value: &str) -> Option<String> {
     }
 }
 
+/// Whether a local track id can appear in a loopback URL. The catalog mints `ll:<hex>` ids;
+/// this refuses path separators and anything that could act as a route.
+fn safe_track_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':')
+}
+
 fn suffix_of(name: &str) -> String {
     Path::new(name)
         .extension()
@@ -1861,6 +1871,56 @@ impl<'a> LocalCatalog<'a> {
         self.add_picked_folder(picked)
     }
 
+    /// Resolve one track for playback or upload: open its source's scope, materialise a cloud
+    /// placeholder and re-probe it, and refuse a track that is missing or unreadable.
+    pub fn resolve_track(&mut self, track_id: &str) -> Result<LocalTrackRow, String> {
+        let Some(row) = self.store.track(track_id) else {
+            return Err("That track is no longer in the library.".to_string());
+        };
+        if row.status == "missing" || row.status == "unreadable" {
+            return Err(if row.reason.is_empty() {
+                TRACK_MISSING_REASON.to_string()
+            } else {
+                row.reason.clone()
+            });
+        }
+        if !self.open_scope(&row.source_id) {
+            return Err(SOURCE_MISSING_REASON.to_string());
+        }
+        let Some(source) = self.store.source(&row.source_id) else {
+            return Err(SOURCE_MISSING_REASON.to_string());
+        };
+        if row.status == "cloud" {
+            let ready = self
+                .store
+                .materialize_for_action(track_id, self.io)
+                .map_err(|error| {
+                    if error.is_empty() {
+                        CLOUD_REASON.to_string()
+                    } else {
+                        error
+                    }
+                })?;
+            if ready.status == "ready" {
+                return Ok(ready);
+            }
+            return Err(if ready.reason.is_empty() {
+                TRACK_MISSING_REASON.to_string()
+            } else {
+                ready.reason
+            });
+        }
+        if self.io.stat(&source, &row.relative_path).is_err() {
+            let _ = self.store.mark_tracks_missing_where(
+                &row.source_id,
+                Some(&row.relative_path),
+                TRACK_MISSING_REASON,
+            );
+            return Err(TRACK_MISSING_REASON.to_string());
+        }
+        Ok(row)
+    }
+
     /// Open every source's scope and rescan it. Outside additions, deletions and changed files
     /// are reflected in the returned listing.
     pub fn refresh(&mut self) -> LocalListing {
@@ -1897,6 +1957,169 @@ impl<'a> LocalCatalog<'a> {
         }
         self.store.list()
     }
+}
+
+/* ---- loopback serving for local tracks --------------------------------------------- */
+
+/// A local track's HTTP answer before the loopback listener frames it onto a socket. The
+/// listener owns the response writer; this shape is what the catalogue tests inspect.
+#[derive(Debug)]
+pub(crate) struct LocalReply {
+    pub status: u16,
+    pub reason: &'static str,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// Set for HEAD answers, where the writer sends Content-Type and Content-Length for a body
+    /// it does not send.
+    pub describe: Option<(String, u64)>,
+}
+
+impl LocalReply {
+    fn empty(status: u16, reason: &'static str) -> LocalReply {
+        LocalReply {
+            status,
+            reason,
+            headers: Vec::new(),
+            body: Vec::new(),
+            describe: None,
+        }
+    }
+}
+
+/// Serve one local track request from the catalogue and file seam. The track id comes from a
+/// URL path, so it is validated before any lookup; bytes are read through [`FileIo`] and the
+/// page never learns a filesystem path.
+pub(crate) fn local_reply(
+    store: &mut LocalStore,
+    io: &dyn FileIo,
+    scopes: &dyn ScopeAccess,
+    track_id: &str,
+    method: &str,
+    range: Option<&str>,
+) -> LocalReply {
+    if method != "GET" && method != "HEAD" {
+        return LocalReply::empty(405, "Method Not Allowed");
+    }
+    if !safe_track_id(track_id) {
+        return LocalReply::empty(404, "Not Found");
+    }
+    let Some(row) = store.track(track_id) else {
+        return LocalReply::empty(404, "Not Found");
+    };
+    if row.status != "ready" {
+        return LocalReply::empty(404, "Not Found");
+    }
+    let Some(source) = store.source(&row.source_id) else {
+        return LocalReply::empty(404, "Not Found");
+    };
+    let opened = match scopes.open(&source) {
+        Ok(opened) => opened,
+        Err(_) => return LocalReply::empty(404, "Not Found"),
+    };
+    let path_text = opened.path.to_string_lossy().into_owned();
+    store.set_source_location(&source.id, Some(&path_text), opened.bookmark.as_deref());
+    let source = store.source(&source.id).unwrap_or(source);
+    let Ok(stat) = io.stat(&source, &row.relative_path) else {
+        return LocalReply::empty(404, "Not Found");
+    };
+    let size = stat.bytes.max(0) as u64;
+    let content_type = crate::keep::audio_content_type(&row.suffix);
+    match crate::keep::parse_range(range, size) {
+        crate::keep::Wanted::Impossible => LocalReply {
+            status: 416,
+            reason: "Range Not Satisfiable",
+            headers: vec![("Content-Range".into(), format!("bytes */{size}"))],
+            body: Vec::new(),
+            describe: None,
+        },
+        crate::keep::Wanted::Whole => {
+            if method == "HEAD" {
+                return LocalReply {
+                    status: 200,
+                    reason: "OK",
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                    describe: Some((content_type, size)),
+                };
+            }
+            let Ok(body) = io.read(&source, &row.relative_path) else {
+                return LocalReply::empty(404, "Not Found");
+            };
+            LocalReply {
+                status: 200,
+                reason: "OK",
+                headers: vec![
+                    ("Content-Type".into(), content_type),
+                    ("Content-Length".into(), size.to_string()),
+                    ("Accept-Ranges".into(), "bytes".into()),
+                ],
+                body,
+                describe: None,
+            }
+        }
+        crate::keep::Wanted::Part { start, end } => {
+            let length = end - start + 1;
+            if method == "HEAD" {
+                return LocalReply {
+                    status: 206,
+                    reason: "Partial Content",
+                    headers: vec![(
+                        "Content-Range".into(),
+                        format!("bytes {start}-{end}/{size}"),
+                    )],
+                    body: Vec::new(),
+                    describe: Some((content_type, length)),
+                };
+            }
+            let Ok(body) = io.read_range(&source, &row.relative_path, start, length) else {
+                return LocalReply::empty(404, "Not Found");
+            };
+            LocalReply {
+                status: 206,
+                reason: "Partial Content",
+                headers: vec![
+                    ("Content-Type".into(), content_type),
+                    (
+                        "Content-Range".into(),
+                        format!("bytes {start}-{end}/{size}"),
+                    ),
+                    ("Content-Length".into(), length.to_string()),
+                    ("Accept-Ranges".into(), "bytes".into()),
+                ],
+                body,
+                describe: None,
+            }
+        }
+    }
+}
+
+/// The listener's entry point for `/local/<trackId>` requests. The catalogue opens lazily and
+/// the same process-wide scope table the commands use is reused, so range requests do not
+/// re-open a bookmark or security scope.
+pub(crate) fn serve_local_request(
+    app: &AppHandle,
+    track_id: &str,
+    method: &str,
+    range: Option<&str>,
+) -> LocalReply {
+    if !safe_track_id(track_id) {
+        return LocalReply::empty(404, "Not Found");
+    }
+    let Some(state) = app.try_state::<LocalState>() else {
+        return LocalReply::empty(404, "Not Found");
+    };
+    let Ok(mut guard) = ensure_store(&state, app) else {
+        return LocalReply::empty(404, "Not Found");
+    };
+    let Some(store) = guard.as_mut() else {
+        return LocalReply::empty(404, "Not Found");
+    };
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    local_reply(store, &*io, &scopes, track_id, method, range)
 }
 
 fn ensure_store<'a>(
@@ -2072,6 +2295,50 @@ pub async fn local_remove_source(
     };
     let mut catalog = LocalCatalog::new(store, &*io, &scopes);
     Ok(catalog.remove_source(&source_id))
+}
+
+/// A loopback capability URL for one local track, or the reason it cannot be played. Cloud
+/// placeholders are materialised and re-probed here; the page receives only the loopback URL.
+#[tauri::command(rename_all = "camelCase")]
+pub async fn local_source(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    track_id: String,
+) -> Result<String, Failure> {
+    if !safe_track_id(&track_id) {
+        return Err(Failure::config(TRACK_MISSING_REASON));
+    }
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    let io = crate::local_picker::platform_io();
+    let scopes = StateScopes {
+        held: &state.scopes,
+        platform: crate::local_picker::platform_scopes(),
+    };
+    let mut catalog = LocalCatalog::new(store, &*io, &scopes);
+    catalog.resolve_track(&track_id).map_err(Failure::config)?;
+    crate::keep::local_url(&app, &format!("local/{track_id}"))
+        .ok_or_else(|| Failure::config("The local player is unavailable."))
+}
+
+/// The cached cover for one local track as a data URL, or `None` when it has none. The cache is
+/// resolved by cover hash only; no path crosses IPC.
+#[tauri::command(rename_all = "camelCase")]
+pub async fn local_cover(
+    app: AppHandle,
+    state: State<'_, LocalState>,
+    track_id: String,
+) -> Result<Option<String>, Failure> {
+    if !safe_track_id(&track_id) {
+        return Ok(None);
+    }
+    let mut guard = ensure_store(&state, &app)?;
+    let store = guard
+        .as_mut()
+        .ok_or_else(|| Failure::config("The local library is unavailable."))?;
+    Ok(store.local_cover(&track_id))
 }
 
 #[cfg(test)]
@@ -3242,5 +3509,196 @@ mod tests {
         assert!(result_text.contains("cancelled"));
         assert!(result_text.contains("skipped"));
         assert!(result_text.contains("errors"));
+    }
+
+    #[test]
+    fn local_reply_serves_whole_ranges_suffix_head_and_refuses_unknown() {
+        let scratch = Scratch::new();
+        let song = scratch.dir.join("Song.wav");
+        let bytes = tiny_audio(4, 1024);
+        write(&song, &bytes);
+        let io = FakeIo::default();
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+        let source = store.add_file_source(file_desc(&song));
+        store.refresh_source(&source.source_id, &io);
+        let track_id = only_track(&store).id;
+        let size = bytes.len() as u64;
+        let header = |reply: &LocalReply, name: &str| {
+            reply
+                .headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+
+        let whole = local_reply(&mut store, &io, &scopes, &track_id, "GET", None);
+        assert_eq!(whole.status, 200);
+        assert_eq!(header(&whole, "Content-Type").as_deref(), Some("audio/wav"));
+        assert_eq!(
+            header(&whole, "Content-Length").as_deref(),
+            Some(size.to_string().as_str())
+        );
+        assert_eq!(header(&whole, "Accept-Ranges").as_deref(), Some("bytes"));
+        assert_eq!(whole.body, bytes);
+        assert!(whole.describe.is_none());
+
+        let part = local_reply(
+            &mut store,
+            &io,
+            &scopes,
+            &track_id,
+            "GET",
+            Some("bytes=0-3"),
+        );
+        assert_eq!(part.status, 206);
+        assert_eq!(
+            header(&part, "Content-Range").as_deref(),
+            Some(format!("bytes 0-3/{size}").as_str())
+        );
+        assert_eq!(part.body, bytes[..4]);
+
+        let suffix = local_reply(&mut store, &io, &scopes, &track_id, "GET", Some("bytes=-5"));
+        assert_eq!(suffix.status, 206);
+        assert_eq!(
+            header(&suffix, "Content-Range").as_deref(),
+            Some(format!("bytes {}-{}/{}", size - 5, size - 1, size).as_str())
+        );
+        assert_eq!(suffix.body, bytes[bytes.len() - 5..]);
+
+        let impossible = local_reply(
+            &mut store,
+            &io,
+            &scopes,
+            &track_id,
+            "GET",
+            Some("bytes=99999-"),
+        );
+        assert_eq!(impossible.status, 416);
+        assert_eq!(
+            header(&impossible, "Content-Range").as_deref(),
+            Some(format!("bytes */{size}").as_str())
+        );
+        assert!(impossible.body.is_empty());
+
+        let head = local_reply(&mut store, &io, &scopes, &track_id, "HEAD", None);
+        assert_eq!(head.status, 200);
+        assert!(head.body.is_empty());
+        assert_eq!(head.describe, Some(("audio/wav".to_string(), size)));
+
+        let head_part = local_reply(
+            &mut store,
+            &io,
+            &scopes,
+            &track_id,
+            "HEAD",
+            Some("bytes=0-3"),
+        );
+        assert_eq!(head_part.status, 206);
+        assert!(head_part.body.is_empty());
+        assert_eq!(head_part.describe, Some(("audio/wav".to_string(), 4)));
+
+        for bad_id in ["ll:does-not-exist", "../Song.wav", ""] {
+            let unknown = local_reply(&mut store, &io, &scopes, bad_id, "GET", None);
+            assert_eq!(unknown.status, 404, "{bad_id}");
+            assert!(unknown.body.is_empty());
+        }
+        let refused_method = local_reply(&mut store, &io, &scopes, &track_id, "POST", None);
+        assert_eq!(refused_method.status, 405);
+    }
+
+    #[test]
+    fn local_resolve_track_materialises_cloud_reports_missing_and_cover_is_data_url() {
+        let scratch = Scratch::new();
+        let music = scratch.dir.join("Music");
+        let cloud_file = music.join("Cloud.mp3");
+        let gone_file = music.join("Gone.wav");
+        let mp3 = tagged_mp3();
+        write(&cloud_file, &mp3);
+        write(&gone_file, &tiny_audio(8, 2048));
+        let io = FakeIo::default();
+        io.mark_cloud(&cloud_file);
+        let scopes = FakeScopes::default();
+        let mut store = scratch.store();
+        let folder = store.add_folder_source(folder_desc(&music));
+        store.refresh_source(&folder.source_id, &io);
+        let listing = store.list();
+        assert_eq!(listing.tracks.len(), 2);
+        let cloud_id = listing
+            .tracks
+            .iter()
+            .find(|track| track.suffix == "mp3")
+            .expect("cloud track")
+            .id
+            .clone();
+        let gone_id = listing
+            .tracks
+            .iter()
+            .find(|track| track.suffix == "wav")
+            .expect("gone track")
+            .id
+            .clone();
+        assert_eq!(store.track(&cloud_id).expect("row").status, "cloud");
+
+        let mut catalog = LocalCatalog::new(&mut store, &io, &scopes);
+        let not_ready = local_reply(catalog.store, &io, &scopes, &cloud_id, "GET", None);
+        assert_eq!(not_ready.status, 404, "a cloud row is not served yet");
+
+        let ready = catalog.resolve_track(&cloud_id).expect("materialise");
+        assert_eq!(ready.status, "ready");
+        assert_eq!(ready.title, "Fixture Title");
+        assert_eq!(ready.artist, "Fixture Artist");
+        let served = local_reply(
+            catalog.store,
+            &io,
+            &scopes,
+            &cloud_id,
+            "GET",
+            Some("bytes=0-3"),
+        );
+        assert_eq!(served.status, 206);
+        assert_eq!(
+            served
+                .headers
+                .iter()
+                .find(|(key, _)| key == "Content-Range")
+                .map(|(_, value)| value.as_str()),
+            Some(format!("bytes 0-3/{}", mp3.len()).as_str())
+        );
+        assert_eq!(served.body, mp3[..4]);
+
+        let cover = catalog
+            .store
+            .local_cover(&cloud_id)
+            .expect("cover data url");
+        assert!(cover.starts_with("data:image/png;base64,"), "{cover}");
+        {
+            use base64::Engine as _;
+            let decoded = base64::engine::general_purpose::STANDARD
+                .decode(cover.split_once(',').expect("comma").1)
+                .expect("base64");
+            assert_eq!(decoded, png_bytes());
+        }
+        assert!(catalog.store.local_cover(&gone_id).is_none());
+
+        fs::remove_file(&gone_file).expect("delete outside");
+        let missing = catalog.resolve_track(&gone_id).expect_err("missing track");
+        assert_eq!(missing, TRACK_MISSING_REASON);
+        let row = catalog.store.track(&gone_id).expect("row");
+        assert_eq!(row.status, "missing");
+        assert_eq!(row.reason, TRACK_MISSING_REASON);
+        let refused = local_reply(catalog.store, &io, &scopes, &gone_id, "GET", None);
+        assert_eq!(refused.status, 404);
+        assert!(refused.body.is_empty());
+        assert_eq!(
+            catalog.resolve_track(&gone_id).expect_err("still missing"),
+            TRACK_MISSING_REASON
+        );
+        assert_eq!(
+            catalog
+                .resolve_track("ll:unknown")
+                .expect_err("unknown track"),
+            "That track is no longer in the library."
+        );
     }
 }
