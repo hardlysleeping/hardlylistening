@@ -260,6 +260,7 @@ export class LocalLibraryStore {
       size: track.bytes,
     };
     if (track.trackNumber !== null) song.track = track.trackNumber;
+    if (track.albumArtist) song.albumArtist = track.albumArtist;
     if (track.discNumber !== null) song.discNumber = track.discNumber;
     if (track.year !== null) song.year = track.year;
     if (track.hasCover) song.coverArt = track.id;

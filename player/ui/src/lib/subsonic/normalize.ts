@@ -62,6 +62,7 @@ export function toSong(raw: unknown): Song | null {
     id,
     title: text(raw["title"], text(raw["name"], "Untitled")),
     album: optional(text(raw["album"])),
+    albumArtist: optional(text(raw["albumArtist"])),
     albumId: optional(text(raw["albumId"])),
     artist: optional(text(raw["artist"])),
     artistId: optional(text(raw["artistId"])),

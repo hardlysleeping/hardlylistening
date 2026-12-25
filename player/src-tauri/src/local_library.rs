@@ -2399,6 +2399,20 @@ pub async fn local_cover(
     Ok(store.local_cover(&track_id))
 }
 
+/// The same lookup for Rust callers (native Now Playing artwork): quiet and fallible-free.
+pub(crate) fn local_cover_value(
+    app: &AppHandle,
+    state: &LocalState,
+    track_id: &str,
+) -> Option<String> {
+    if !safe_track_id(track_id) {
+        return None;
+    }
+    let mut guard = ensure_store(state, app).ok()?;
+    let store = guard.as_mut()?;
+    store.local_cover(track_id)
+}
+
 /// Upload one selected local file to the bound account through `uploadHardlyImport`. Only the
 /// account id and local track id arrive from the page; the origin and credential live in the
 /// binding and vault, and the reader never receives bytes from disk directly.

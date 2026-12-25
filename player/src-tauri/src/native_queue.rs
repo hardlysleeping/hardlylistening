@@ -417,16 +417,22 @@ pub struct TrackInfo {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub album_artist: String,
     pub duration: Option<f64>,
     pub artwork: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct NowPlaying {
+    /// Stable content id, for the platform's external-content identifier.
+    pub id: String,
     pub index: usize,
+    /// Total songs in the queue, so the platform can report `index + 1 of count`.
+    pub queue_count: usize,
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub album_artist: Option<String>,
     pub duration: Option<f64>,
     pub artwork: Option<String>,
     pub playing: bool,
@@ -446,20 +452,26 @@ pub fn now_playing(
     let matching = info.filter(|entry| entry.id == id);
     Some(match matching {
         Some(entry) => NowPlaying {
+            id: id.to_string(),
             index,
+            queue_count: queue.len(),
             title: entry.title.clone(),
             artist: Some(entry.artist.clone()).filter(|value| !value.trim().is_empty()),
             album: Some(entry.album.clone()).filter(|value| !value.trim().is_empty()),
+            album_artist: Some(entry.album_artist.clone()).filter(|value| !value.trim().is_empty()),
             duration: entry.duration,
             artwork: entry.artwork.clone(),
             playing,
             position,
         },
         None => NowPlaying {
+            id: id.to_string(),
             index,
+            queue_count: queue.len(),
             title: id.to_string(),
             artist: None,
             album: None,
+            album_artist: None,
             duration: None,
             artwork: None,
             playing,
@@ -902,23 +914,30 @@ mod planning_tests {
             title: "Second Song".to_string(),
             artist: "The Artist".to_string(),
             album: "The Album".to_string(),
+            album_artist: "The Album Artist".to_string(),
             duration: Some(203.5),
             artwork: Some("cover-b".to_string()),
         };
         let np = now_playing(&list, Some(&info), true, 12.0).expect("a current song");
+        assert_eq!(np.id, "b");
         assert_eq!(np.index, 1);
+        assert_eq!(np.queue_count, 2);
         assert_eq!(np.title, "Second Song");
         assert_eq!(np.artist.as_deref(), Some("The Artist"));
         assert_eq!(np.album.as_deref(), Some("The Album"));
+        assert_eq!(np.album_artist.as_deref(), Some("The Album Artist"));
         assert_eq!(np.duration, Some(203.5));
         assert_eq!(np.artwork.as_deref(), Some("cover-b"));
         assert!(np.playing);
         assert_eq!(np.position, 12.0);
 
         let missing = now_playing(&list, None, false, 0.0).expect("still a current song");
+        assert_eq!(missing.id, "b");
         assert_eq!(missing.title, "b");
         assert_eq!(missing.artist, None);
+        assert_eq!(missing.album_artist, None);
         assert_eq!(missing.index, 1);
+        assert_eq!(missing.queue_count, 2);
     }
 
     #[test]

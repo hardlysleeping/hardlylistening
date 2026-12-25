@@ -15,6 +15,7 @@
 //! closing it is the mobile build's job — it needs Xcode and the Android SDK, not this host.
 
 mod accounts;
+pub mod carplay;
 mod cache;
 mod folders;
 pub mod keep;
@@ -23,6 +24,7 @@ mod local_picker;
 mod local_upload;
 mod native_audio;
 mod native_source;
+mod native_window;
 pub mod native_queue;
 mod subsonic;
 mod subsonic_url;

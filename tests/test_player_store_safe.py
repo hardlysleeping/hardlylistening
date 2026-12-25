@@ -50,6 +50,7 @@ DIST = UI / 'dist'
 SHELL = PLAYER / 'shell'
 TAURI = PLAYER / 'src-tauri'
 RUST = TAURI / 'src'
+IOS = TAURI / 'ios'
 #: The kept-copies module, read by the boundary test: a keep command takes an id, not an address.
 KEEP = RUST / 'keep.rs'
 #: The local-library modules: catalogue commands and the one Rust-side upload route.
@@ -179,6 +180,21 @@ def acquisition_needles():
 def production_source(text):
     """A Rust file's non-test part, so endpoint names in fixtures do not widen the allowlist."""
     return re.split(r'\n#\[cfg\(test\)\]\s*mod\b', text, maxsplit=1)[0]
+
+
+def swift_problems(text):
+    """Store-safe problems in one Swift source, by the same rules as the built page."""
+    problems = []
+    for token in OFFLINE_MACHINERY:
+        if token in text:
+            problems.append(f'carries offline/download machinery: {token}')
+    if '/download' in text:
+        problems.append('carries a download route')
+    lowered = re.sub(r'download (?:album|song) for offline', '', text.lower())
+    for phrase in ACQUISITION_VOCABULARY:
+        if phrase in lowered:
+            problems.append(f'carries acquisition vocabulary: "{phrase}"')
+    return problems
 
 
 def request_url_endpoints(text):
@@ -408,11 +424,11 @@ class PlayerBuild(unittest.TestCase):
 
     def test_the_sources_carry_no_machinery_either(self):
         # A stale build could hide a regression in the source; this is the half that cannot.
-        for base in (UI / 'src', RUST):
+        for base in (UI / 'src', RUST, IOS):
             for path in sorted(base.rglob('*')):
-                if not path.is_file() or path.suffix not in ('.ts', '.svelte', '.rs', '.json'):
+                if not path.is_file() or path.suffix not in ('.ts', '.svelte', '.rs', '.json', '.swift'):
                     continue
-                if 'node_modules' in path.parts or 'test' in path.name:
+                if 'node_modules' in path.parts or '__pycache__' in path.parts or 'test' in path.name:
                     continue
                 text = read(path)
                 for token in OFFLINE_MACHINERY:
@@ -423,6 +439,31 @@ class PlayerBuild(unittest.TestCase):
                                      f'{path.relative_to(PLAYER)} carries acquisition vocabulary: "{phrase}"')
         for rel in ('src-tauri/src/offline.rs', 'shell/offline.js'):
             self.assertFalse((PLAYER / rel).exists(), rel)
+
+    def test_carplay_swift_strings_are_store_safe(self):
+        """The bridge and guarded scene reuse the phone's Kept / On this iPhone language.
+
+        CarPlay copy is native strings, not the Svelte build, so the store-safe audit has to
+        read the Swift sources directly. A planted token in a copy is the negative control.
+        """
+        swift = sorted(IOS.rglob('*.swift'))
+        self.assertTrue(swift, 'the native bridge sources are present')
+        for path in swift:
+            self.assertEqual(swift_problems(path.read_text()), [],
+                             f'{path.relative_to(PLAYER)} is not store-safe')
+        bridge = read(IOS / 'NativeAudioBridge.swift')
+        self.assertIn('attribution = "Kept"', bridge)
+        self.assertIn('attribution = "On this iPhone"', bridge)
+        scene = read(IOS / 'CarPlaySceneDelegate.swift')
+        self.assertTrue(scene.startswith('#if CARPLAY_SCENE\n'),
+                        'the CarPlay scene must not compile in the default Phase 1 build')
+        with tempfile.TemporaryDirectory() as tmp:
+            planted = Path(tmp) / 'Planted.swift'
+            planted.write_text('let a = "offline_manifest"\nlet b = "download album"\n'
+                               'let c = "downloadUrl"\n')
+            problems = '\n'.join(swift_problems(planted.read_text()))
+        for needle in ('offline_manifest', 'download album', 'downloadUrl'):
+            self.assertIn(needle, problems)
 
     def test_a_kept_copy_is_ids_not_addresses(self):
         """The narrowed rule, asserted rather than described.

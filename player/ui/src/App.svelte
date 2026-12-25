@@ -77,7 +77,7 @@
 
   // A phone gets the platform's player, so playback survives the lock screen; a browser and a
   // desktop build get the WebView's. Asked once, and the answer decides — see `select.ts`.
-  void useNativeAudioIfPresent(player, nativeInvoke(), nativeListen());
+  const nativeEngineChoice = useNativeAudioIfPresent(player, nativeInvoke(), nativeListen());
 
   /* The other half of a lock screen: the tag it draws and the buttons it offers. Built from the
      store's own state, so the session is a picture of the player and never a second player —
@@ -101,6 +101,12 @@
       previous: () => void player.previous(),
       seekTo: (fraction) => player.seekTo(fraction),
     },
+  });
+
+  // When the native engine takes over, Swift owns MPNowPlayingInfoCenter/MPRemoteCommandCenter.
+  // The page's mediaSession must stop publishing or a suspended page would leave a competing tag.
+  void nativeEngineChoice.then((usingNative) => {
+    if (usingNative && player.engine.ownsQueue) nowPlaying.handOff();
   });
 
   $effect(() => {

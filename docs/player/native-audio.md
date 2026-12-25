@@ -11,7 +11,7 @@ The difference that matters is not where the sound comes from. It is that on a l
 | `kind` | `web` | `native` |
 | `ownsQueue` | `false` | `true` |
 | who advances | the store, on `ended` | the platform player, which reports `track` |
-| what the page states | one stream URL per track | ids and an order, once |
+| what the page states | one stream URL per track | ids, an order and plain display metadata, once |
 | where a credential lives | in that URL | in Rust, and in the platform player's memory |
 | who holds the lock-screen session | the WebView's `navigator.mediaSession`, claimed by `media.ts` | the platform, by construction |
 
@@ -31,7 +31,7 @@ test in `src/lib/player/native.test.ts`:
 | page call | arguments | Rust |
 |---|---|---|
 | `native_audio_available` | — | `bool`; `false` on every build today |
-| `native_audio_queue` | `ids: string[]`, `repeat` | replaces the order |
+| `native_audio_queue` | `ids: string[]`, `repeat`, `tracks: [{id, title, artist, album, albumArtist, duration, artwork}]` | replaces the order and display metadata; `artwork` is a cover id, never an address |
 | `native_audio_play` | `index` | start that position |
 | `native_audio_skip` | `direction: 1 \| -1` | next / previous |
 | `native_audio_repeat` | `repeat` | change the mode without touching the order |
@@ -122,10 +122,18 @@ when the store says something changed; a frozen and resumed page reports the tru
 queue of stale decisions. Keeping the audio alive is the shell's job (`UIBackgroundModes`,
 `AVAudioSession`) and is not something a script can promise.
 
-`PLATFORM_PLAYER_PRESENT = false` means the WebAudioEngine is the engine every build runs, so
-this is the whole of the lock-screen story today. A queue-owning engine must publish its own
-(`MPNowPlayingInfoCenter` / `MediaSessionService`, both already on the list below) — a page that
-is not running cannot keep a tag in step with a native playhead.
+`App.svelte` still builds `NowPlaying` for the browser and desktop engines. When
+`useNativeAudioIfPresent` swaps in the queue-owning native engine, it calls `nowPlaying.handOff()`
+once: `media.ts` clears the WebView tag and handlers, then refuses every later `claim`, `publish`,
+`retag`, `clear` and `resume` call for the rest of the run. On that path Swift's
+`MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` is the only publisher; a suspended page can no
+longer leave a competing `navigator.mediaSession` tag. The WebView, browser and desktop paths
+keep the existing behaviour unchanged.
+
+`PLATFORM_PLAYER_PRESENT = false` means the WebAudioEngine is still the engine every build runs,
+so the page-owned session above is the whole lock-screen story today. The native bridge is ready
+to own it (`MPNowPlayingInfoCenter` / `MediaSessionService`), and once the gate flips the page
+hands its session over.
 
 ## What is compiled in, and what is not
 
@@ -134,14 +142,60 @@ is not running cannot keep a tag in step with a native playhead.
 place, and every build plays exactly as it did before P3. The commands exist, check their
 arguments, and otherwise refuse with a `config` failure that says why.
 
-**iOS bridge source and CI wiring added; still unbuilt on this host.** `src-tauri/ios/NativeAudioBridge.swift`
-owns the `AVAudioSession` (`playback`, Bluetooth A2DP), a queue-owning `AVQueuePlayer` fed the
-bounded window (current + at most the next three items) from Rust, `MPNowPlayingInfoCenter`
-metadata, and `MPRemoteCommandCenter` forwarding for play, pause, toggle, next, previous and
-position, plus interruption and route-loss handling. `src-tauri/ios/configure-project.py` copies
-it into the generated Xcode project and adds `AVFoundation.framework` / `MediaPlayer.framework`;
-the `player-ios-unsigned` workflow runs that script after `tauri ios init`. `build.rs` adds
-`-Wl,-undefined,dynamic_lookup` on iOS so the Rust static library can call the Swift symbols.
+**Phase 1 Now Playing bridge source and CI wiring added; still unbuilt on this host.**
+`src-tauri/ios/NativeAudioBridge.swift` owns the `AVAudioSession` (`playback`, Bluetooth A2DP), a
+queue-owning `AVQueuePlayer` fed the bounded window (current + at most the next three items) from
+Rust, `MPNowPlayingInfoCenter` metadata and `MPRemoteCommandCenter` forwarding for play, pause,
+toggle, next, previous and position, plus interruption and route-loss handling.
+
+Phase 1 fills in the system Now Playing screen (the built-in CarPlay/lock-screen screen that
+needs no entitlement):
+
+- metadata carries the content id, queue index/count, album artist, duration and attributed artist
+  ("Kept" / "On this iPhone", the phone's own words); local and kept tracks use data-URL covers
+  resolved in Rust, streams try the stored 512 cover, then 300, then the authenticated cover route;
+- Swift decodes/fetches artwork off the main thread, publishes `MPMediaItemArtwork` at 512 px,
+  suppresses failed or ≤1 px art, cancels stale requests and refreshes the tag only if the same
+  song is still current;
+- playback state comes from `AVQueuePlayer.timeControlStatus`, never the desired flag, so waiting
+  or paused never reads as playing; `MPNowPlayingInfoCenter.playbackState` is set explicitly to
+  playing/paused/stopped and the tag is cleared on halt, stop and unrecoverable failure;
+- next is enabled only when the native queue has a forward move (last index with repeat off
+  disables it), previous always has movement (restart or earlier), and neither
+  skip-forward/skip-backward command is claimed;
+- repeat-one sets `actionAtItemEnd = .pause` so AVQueuePlayer holds the item while the end
+  observer seeks to 0 and plays it again; queue-window reloads keep the playing item and replace
+  only the upcoming items;
+- route loss pauses and reports paused, route swaps reactivate and resume only if actually
+  playing, and interruption begin/end reports the real state.
+
+`src-tauri/ios/configure-project.py` copies the bridge into the generated Xcode project and adds
+`AVFoundation.framework` / `MediaPlayer.framework`; the `player-ios-unsigned` workflow runs that
+script after `tauri ios init`. `build.rs` adds `-Wl,-undefined,dynamic_lookup` on iOS so the Rust
+static library can call the Swift symbols.
+
+**CarPlay Phase 2 skeleton is opt-in and not shipped by default.** `configure-project.py --carplay`
+(no workflow passes it yet) copies `CarPlaySceneDelegate.swift` (itself wrapped in
+`#if CARPLAY_SCENE`), adds the `CARPLAY_SCENE` Swift compilation condition, links
+`CarPlay.framework` and writes the `CPTemplateApplicationSceneSessionRoleApplication` scene
+manifest into the generated Info.plist. Without the flag the project has none of those, the scene
+file is deleted from the generated bridge folder, and builds behave exactly as Phase 1. On iOS,
+`native_audio.rs` exposes two C entry points for that guarded scene: `hl_native_carplay_command`
+(parses `jump` or the same remote command names, moves the shared native queue, resolves the
+window and emits the same page events) and `hl_native_carplay_snapshot` (plain JSON rows from the
+owning queue and metadata; no addresses or credentials). No templates, no entitlement key and no
+CarPlay UI exist yet; nothing here claims the CarPlay Audio entitlement is available.
+
+The host-testable rules live in two pure modules:
+
+- `src-tauri/src/native_window.rs` — parses page track metadata, centralises the artwork order
+  (stored 512 → stored 300 → authenticated route; a 1×1 placeholder is never stored) and builds
+  the bounded native window payload.
+- `src-tauri/src/carplay.rs` — the CarPlay command/read contract: `jump` row taps, remote-command
+  reuse, `QueueState`/`reconcile_on_resume` adoption after the page was suspended, and the
+  metadata-only snapshot. CarPlay is a view of the one native queue, never a second player.
+
+Both are included in the crate (`lib.rs`) and compiled standalone on this host.
 
 This host still has no `swiftc` or `xcodebuild`, so the Swift file has not been compiled and no
 iPhone has run it. The Android platform side is still not written (same reason: no Kotlin/AGP
@@ -150,8 +204,9 @@ the device checks below pass.
 
 ### What the platform side must implement
 
-1. **iOS (`gen/apple`, not committed):** now drafted under `src-tauri/ios/`; still needs an Xcode
-   compile and real-device checks.
+1. **iOS (`gen/apple`, not committed):** Phase 1 bridge and the guarded Phase 2 scene skeleton
+   are under `src-tauri/ios/`; still need an Xcode compile and real-device checks. Only one
+   Xcode/Codemagic build per gate is dispatched.
 2. **Android (`gen/android`, not committed):** a `MediaSessionService` with `ExoPlayer`; a
    foreground service with `FOREGROUND_SERVICE_MEDIA_PLAYBACK`; a `MediaSession` with the queue as
    `MediaItem`s; `onMediaItemTransition` → `track`, `onPlaybackStateChanged(STATE_ENDED)` →
@@ -182,7 +237,23 @@ Host evidence (standalone `rustc --test` because `cargo` stops at missing WebKit
   fallback, local-only `ll:` resolution, sanitised stream errors, refused address-like ids,
   redacted debug/JSON, bounded current+3 window — pass.
 - `subsonic_url.rs`: **14 tests** (13 existing + active-account tracking), pass.
-- `tests/test_player_store_safe.py`: **12 tests**, pass (no UI/dist changes in this pass).
+- `native_window.rs`: **4 tests** — track metadata parsing, 512 → 300 → route artwork order,
+  bounded window payload with metadata/position/resolved art, and bad-duration/no-metadata
+  filtering — pass.
+- `carplay.rs`: **4 tests** — CarPlay jump while the page is hidden adopted on resume, phone
+  queue edit reflected in the CarPlay snapshot, transport rules/bad input refused, and a snapshot
+  without metadata using the id and no fake art — pass.
+- standalone total across `native_queue.rs` + `native_source.rs` + `native_window.rs` +
+  `carplay.rs`: **39 tests**, pass.
+- `tests/test_player_store_safe.py`: **13 tests**, pass — including the Swift/CarPlay store-safe
+  scan ("Kept" / "On this iPhone", banned machinery and acquisition phrases, planted negative
+  control).
+- `tests/test_player_shell.py`: pass — includes the guarded CarPlay project generator test
+  (default Phase 1 shape, `--carplay` adds framework/condition/scene manifest, rerunning default
+  removes them again).
+- `player/ui`: `svelte-check` 0 errors / 0 warnings; full vitest run 36 files, 508 passed / 4
+  skipped (67 tests across the media-session, native-engine, native-store and local store files
+  in the targeted run); `vite build` rebuilt the tracked `player/ui/dist`.
 
 ### Not verified, and not verifiable here
 
@@ -203,7 +274,9 @@ Host evidence (standalone `rustc --test` because `cargo` stops at missing WebKit
 
 ## What is verified, and what is not
 
-Verified on this machine:
+Phase 1/2 verification for the CarPlay pass is recorded under "What is compiled in, and what is
+not" above (host tests only; Swift and the guarded scene remain uncompiled). Earlier baseline
+evidence:
 
 - `player/ui`: 167 vitest tests. 17 pin this seam — the ids-and-order message, no URL in any
   message, `track` updating state without starting anything, `skip` delegation, `playAt` from Up

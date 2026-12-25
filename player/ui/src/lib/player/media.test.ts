@@ -406,6 +406,30 @@ describe("NowPlaying", () => {
     }
   });
 
+  it("stops publishing once a native queue-owning player takes the platform session", () => {
+    const { session } = fakeSession();
+    const target = fakeTarget();
+    const now = new NowPlaying({ source: snapshot().source, target, session, metadata: null });
+
+    now.publish();
+    expect(session.playbackState).toBe("playing");
+    const callsAfterPublish = (session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    now.handOff();
+    expect(session.metadata).toBeNull();
+    expect(session.playbackState).toBe("none");
+    const callsAfterHandOff = (session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    now.publish();
+    now.retag();
+    now.resume();
+    now.clear();
+    expect((session.setActionHandler as ReturnType<typeof vi.fn>).mock.calls.length).toBe(callsAfterHandOff);
+    expect(session.metadata).toBeNull();
+    expect(session.playbackState).toBe("none");
+    expect(callsAfterHandOff).toBeGreaterThan(callsAfterPublish);
+  });
+
   it("keeps going when the platform throws instead of refusing", () => {
     const { session } = fakeSession({
       setPositionState: vi.fn(() => {

@@ -364,6 +364,7 @@ describe("mapping a local track to a Song", () => {
       title: "Ready Song",
       artist: "The Artist",
       album: "The Album",
+      albumArtist: "The Album Artist",
       duration: 185,
       suffix: "mp3",
       size: 2_500_000,

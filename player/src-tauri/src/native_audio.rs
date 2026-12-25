@@ -11,9 +11,10 @@
 //! `native_audio_available` answers `false`, and every build keeps using the WebView's own
 //! `<audio>` until an Xcode build and a real iPhone run verify the bridge.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::accounts::Vault;
@@ -21,9 +22,10 @@ use crate::keep::SharedStorage;
 use crate::local_library::LocalState;
 use crate::native_queue::{
     checked_direction, checked_index, checked_queue, checked_seconds, checked_volume,
-    event_payload, Event, PreloadWindow, Queue, Repeat, Step, WindowPlanner,
+    event_payload, Event, PreloadWindow, Queue, Repeat, Step, TrackInfo, WindowPlanner,
 };
-use crate::native_source::{resolve_window, ResolvedSource};
+use crate::native_source::{resolve_window, ResolvedSource, SourceKind};
+use crate::native_window::{parse_track_info, resolve_artwork, window_payload};
 use crate::subsonic::Failure;
 use crate::subsonic::Registry;
 
@@ -62,6 +64,8 @@ pub struct AudioState {
     queue: Mutex<Queue>,
     planner: Mutex<WindowPlanner>,
     transport: Mutex<Transport>,
+    /// Display metadata by song id, sent by the page as plain fields and cover ids only.
+    tracks: Mutex<HashMap<String, TrackInfo>>,
 }
 
 impl AudioState {
@@ -75,6 +79,7 @@ impl AudioState {
                 volume: 1.0,
                 muted: false,
             }),
+            tracks: Mutex::new(HashMap::new()),
         }
     }
 
@@ -94,6 +99,12 @@ impl AudioState {
         self.transport
             .lock()
             .map_err(|_| Failure::config("The transport state is unusable"))
+    }
+
+    fn tracks(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, TrackInfo>>, Failure> {
+        self.tracks
+            .lock()
+            .map_err(|_| Failure::config("The track metadata is unusable"))
     }
 }
 
@@ -145,47 +156,6 @@ fn resolve_current_window(
     .map_err(Failure::config)
 }
 
-fn window_payload(
-    window: &PreloadWindow,
-    sources: &[ResolvedSource],
-    queue: &Queue,
-    playing: bool,
-    position: f64,
-) -> Value {
-    let mut planned: Vec<(usize, String)> = Vec::new();
-    if let Some(current) = &window.current {
-        planned.push((current.index, current.id.clone()));
-    }
-    for item in &window.upcoming {
-        planned.push((item.index, item.id.clone()));
-    }
-    let items: Vec<Value> = planned
-        .iter()
-        .zip(sources.iter())
-        .map(|((index, id), source)| {
-            json!({
-                "index": index,
-                "id": id,
-                "kind": source.kind().as_str(),
-                "url": source.address(),
-                "title": id,
-                "artist": "",
-                "album": "",
-                "duration": Value::Null,
-                "artwork": Value::Null,
-            })
-        })
-        .collect();
-    json!({
-        "generation": window.generation,
-        "current": window.current.as_ref().map(|item| item.index),
-        "repeat": queue.repeat().as_str(),
-        "playing": playing,
-        "position": position,
-        "items": items,
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn refresh_and_load(
     app: &AppHandle,
@@ -213,8 +183,77 @@ fn refresh_and_load(
         let transport = state.transport()?;
         (window, sources, queue.clone(), transport.position)
     };
-    let payload = window_payload(&window, &sources, &queue_snapshot, playing, position);
+    let tracks = state.tracks()?.clone();
+    let payload = window_payload(
+        &window,
+        &sources,
+        &queue_snapshot,
+        &tracks,
+        playing,
+        position,
+        |id, info, kind| {
+            if kind == SourceKind::Local {
+                return crate::local_library::local_cover_value(app, local, id);
+            }
+            let cover = info.and_then(|entry| entry.artwork.as_deref())?;
+            resolve_artwork(
+                |size| crate::cache::art_cached(app.clone(), cover.to_string(), size),
+                || {
+                    registry.active().and_then(|account| {
+                        crate::subsonic::cover_url(registry, vault, &account, cover, 512).ok()
+                    })
+                },
+            )
+        },
+    );
     platform::load(&payload).map_err(Failure::config)
+}
+
+/// Apply the queue/transport side of a remote command after Rust has already moved the queue.
+#[allow(clippy::too_many_arguments)]
+fn apply_native_effect(
+    app: &AppHandle,
+    state: &AudioState,
+    registry: &Registry,
+    vault: &Vault,
+    storage: &SharedStorage,
+    local: &LocalState,
+    effect: crate::native_queue::RemoteEffect,
+) {
+    use crate::native_queue::RemoteEffect;
+    match effect {
+        RemoteEffect::Skip(Step::Next(index)) | RemoteEffect::Skip(Step::Repeat(index)) => {
+            emit(app, &Event::Track { index });
+            let _ = refresh_and_load(app, state, registry, vault, storage, local, false, true);
+        }
+        RemoteEffect::Skip(Step::Stop) => {
+            emit(app, &Event::Ended);
+            if let Ok(mut transport) = state.transport() {
+                transport.playing = false;
+                transport.position = 0.0;
+            }
+            let _ = platform::halt();
+        }
+        RemoteEffect::Seek(seconds) => {
+            let _ = platform::seek(seconds);
+        }
+        RemoteEffect::Play => {
+            if platform::resume().is_err() {
+                let _ = refresh_and_load(app, state, registry, vault, storage, local, true, true);
+            }
+        }
+        RemoteEffect::Pause => {
+            let _ = platform::pause();
+        }
+        RemoteEffect::Toggle => {
+            let playing = state.transport().map(|t| t.playing).unwrap_or(false);
+            if playing {
+                let _ = platform::pause();
+            } else if platform::resume().is_err() {
+                let _ = refresh_and_load(app, state, registry, vault, storage, local, true, true);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -257,8 +296,9 @@ fn handle_platform_message(
                         emit(app, &Event::Ended);
                         if let Ok(mut transport) = state.transport() {
                             transport.playing = false;
+                            transport.position = 0.0;
                         }
-                        let _ = platform::pause();
+                        let _ = platform::halt();
                         return;
                     }
                 }
@@ -308,36 +348,41 @@ fn handle_platform_message(
                     }
                 }
             };
-            use crate::native_queue::RemoteEffect;
+            apply_native_effect(app, state, registry, vault, storage, local, effect);
+        }
+        "carplay" => {
+            let command = match crate::carplay::parse_command(message) {
+                Ok(command) => command,
+                Err(why) => {
+                    emit(app, &Event::Error { message: why });
+                    return;
+                }
+            };
+            let effect = {
+                let mut queue = match state.lock() {
+                    Ok(queue) => queue,
+                    Err(_) => return,
+                };
+                match crate::carplay::apply_command(&mut queue, &command) {
+                    Ok(effect) => effect,
+                    Err(why) => {
+                        emit(app, &Event::Error { message: why });
+                        return;
+                    }
+                }
+            };
             match effect {
-                RemoteEffect::Skip(Step::Next(index)) | RemoteEffect::Skip(Step::Repeat(index)) => {
+                crate::carplay::CarPlayEffect::Remote(effect) => {
+                    apply_native_effect(app, state, registry, vault, storage, local, effect);
+                }
+                crate::carplay::CarPlayEffect::Jump(index) => {
                     emit(app, &Event::Track { index });
+                    if let Ok(mut transport) = state.transport() {
+                        transport.playing = true;
+                        transport.position = 0.0;
+                    }
                     let _ =
                         refresh_and_load(app, state, registry, vault, storage, local, false, true);
-                }
-                RemoteEffect::Skip(Step::Stop) => {
-                    emit(app, &Event::Ended);
-                    let _ = platform::pause();
-                    if let Ok(mut transport) = state.transport() {
-                        transport.playing = false;
-                    }
-                }
-                RemoteEffect::Seek(seconds) => {
-                    let _ = platform::seek(seconds);
-                }
-                RemoteEffect::Play => {
-                    let _ = platform::resume();
-                }
-                RemoteEffect::Pause => {
-                    let _ = platform::pause();
-                }
-                RemoteEffect::Toggle => {
-                    let playing = state.transport().map(|t| t.playing).unwrap_or(false);
-                    if playing {
-                        let _ = platform::pause();
-                    } else {
-                        let _ = platform::resume();
-                    }
                 }
             }
         }
@@ -352,8 +397,84 @@ fn handle_platform_message(
                     message: message.to_string(),
                 },
             );
+            if let Ok(mut transport) = state.transport() {
+                transport.playing = false;
+                transport.position = 0.0;
+            }
+            let _ = platform::halt();
         }
         _ => {}
+    }
+}
+
+/* ---- CarPlay Phase 2 native command/read channel (guarded scene only) ------------- */
+
+/// Called from the guarded CarPlay scene delegate, never from the page. A row tap or transport
+/// command updates the shared native queue and emits the same events the page already consumes.
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn hl_native_carplay_command(message: *const std::ffi::c_char) -> i32 {
+    use std::ffi::CStr;
+
+    if message.is_null() {
+        return 1;
+    }
+    let Ok(text) = unsafe { CStr::from_ptr(message) }.to_str() else {
+        return 1;
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(text) else {
+        return 1;
+    };
+    if crate::carplay::parse_command(&value).is_err() {
+        return 1;
+    }
+    let Some(object) = value.as_object_mut() else {
+        return 1;
+    };
+    object.insert("kind".to_string(), Value::String("carplay".to_string()));
+    let Some(app) = APP.get() else {
+        return 1;
+    };
+    use tauri::{Manager, State};
+    let state = app.state::<AudioState>();
+    let registry = app.state::<Registry>();
+    let vault = app.state::<Vault>();
+    let storage = app.state::<SharedStorage>();
+    let local = app.state::<LocalState>();
+    handle_platform_message(app, &state, &registry, &vault, &storage, &local, &value);
+    0
+}
+
+/// Read the shared queue snapshot for CarPlay templates. The callback receives plain JSON
+/// (display metadata and row indices only; no addresses or credentials) and must copy it before
+/// returning.
+#[cfg(target_os = "ios")]
+#[no_mangle]
+pub extern "C" fn hl_native_carplay_snapshot(
+    callback: Option<extern "C" fn(*const std::ffi::c_char)>,
+) {
+    use std::ffi::CString;
+
+    let Some(callback) = callback else {
+        return;
+    };
+    let Some(app) = APP.get() else {
+        return;
+    };
+    use tauri::Manager;
+    let state = app.state::<AudioState>();
+    let (Ok(queue), Ok(tracks)) = (state.lock(), state.tracks()) else {
+        return;
+    };
+    let (playing, position) = state
+        .transport()
+        .map(|transport| (transport.playing, transport.position))
+        .unwrap_or((false, 0.0));
+    let value = crate::carplay::snapshot_value(&queue, &tracks, playing, position);
+    if let Ok(text) = serde_json::to_string(&value) {
+        if let Ok(c_text) = CString::new(text) {
+            callback(c_text.as_ptr());
+        }
     }
 }
 
@@ -376,6 +497,7 @@ pub fn native_audio_queue(
     local: State<'_, LocalState>,
     ids: Vec<String>,
     repeat: String,
+    tracks: Option<Vec<Value>>,
 ) -> Result<(), Failure> {
     let next = checked_queue(ids, &repeat).map_err(Failure::config)?;
     require_player()?;
@@ -384,6 +506,15 @@ pub fn native_audio_queue(
     {
         let mut queue = state.lock()?;
         queue.replace(ids_new, repeat_new);
+    }
+    {
+        let mut store = state.tracks()?;
+        store.clear();
+        for entry in tracks.unwrap_or_default() {
+            if let Some((id, info)) = parse_track_info(&entry) {
+                store.insert(id, info);
+            }
+        }
     }
     refresh_and_load(
         &app, &state, &registry, &vault, &storage, &local, true, true,
@@ -445,10 +576,11 @@ pub fn native_audio_skip(
             )
         }
         Step::Stop => {
-            let _ = platform::pause();
+            let _ = platform::halt();
             emit(&app, &Event::Ended);
             if let Ok(mut transport) = state.transport() {
                 transport.playing = false;
+                transport.position = 0.0;
             }
             Ok(())
         }
@@ -532,6 +664,9 @@ pub fn native_audio_stop(state: State<'_, AudioState>) -> Result<(), Failure> {
         transport.playing = false;
         transport.position = 0.0;
     }
+    if let Ok(mut tracks) = state.tracks() {
+        tracks.clear();
+    }
     require_player()?;
     platform::stop().map_err(Failure::config)
 }
@@ -555,6 +690,7 @@ mod platform {
         fn hl_native_audio_seek(seconds: f64) -> i32;
         fn hl_native_audio_volume(volume: f64) -> i32;
         fn hl_native_audio_mute(muted: i32) -> i32;
+        fn hl_native_audio_halt() -> i32;
         fn hl_native_audio_stop() -> i32;
     }
 
@@ -649,6 +785,13 @@ mod platform {
         )
     }
 
+    /// Clear the platform player's tag and loaded items without asking Rust again. Used when the
+    /// queue ends, a skip runs past the end, or playback fails: the tag must not stay up.
+    pub fn halt() -> Result<(), String> {
+        configured()?;
+        status(unsafe { hl_native_audio_halt() }, "The player did not stop")
+    }
+
     pub fn stop() -> Result<(), String> {
         configured()?;
         status(unsafe { hl_native_audio_stop() }, "The player did not stop")
@@ -680,6 +823,9 @@ mod platform {
         absent()
     }
     pub fn mute(_muted: bool) -> Result<(), String> {
+        absent()
+    }
+    pub fn halt() -> Result<(), String> {
         absent()
     }
     pub fn stop() -> Result<(), String> {
