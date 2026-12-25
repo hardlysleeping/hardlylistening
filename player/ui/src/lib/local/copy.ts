@@ -9,6 +9,9 @@ import type { LocalTrack } from "./types";
 export const EMPTY_EXPLANATION =
   "Files stay where they are. Adding them only remembers where they live; nothing is copied or moved.";
 
+export const LOCAL_SEPARATE_NOTE =
+  "On this device is separate from Downloads. Files added here stay where they are as local library songs. After reinstalling the app, choose your kept folder again under Downloads to reconnect its kept songs; adding that folder here does not restore Downloads.";
+
 export const REMOVE_TRACK_CONFIRM =
   "Remove this entry from the library? The file stays where it is.";
 

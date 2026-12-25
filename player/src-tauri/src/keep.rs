@@ -619,12 +619,16 @@ struct MigratedDestination {
     snapshot: ManifestSnapshot,
 }
 
-fn migrate_items(items: &[SourceItem], dst_dir: &Path) -> Result<MigratedDestination, String> {
+fn migrate_items(
+    items: &[SourceItem],
+    dst_dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<MigratedDestination, String> {
     std::fs::create_dir_all(dst_dir)
         .map_err(|error| format!("The keep folder could not be opened — {error}"))?;
     let snapshot = snapshot_manifest(dst_dir);
     let mut created: Vec<PathBuf> = Vec::new();
-    match migrate_items_into(items, dst_dir, &mut created) {
+    match migrate_items_into(items, dst_dir, &mut created, progress) {
         Ok((manifest, old_to_remove)) => Ok(MigratedDestination {
             manifest,
             created,
@@ -646,12 +650,16 @@ fn migrate_items_into(
     items: &[SourceItem],
     dst_dir: &Path,
     created: &mut Vec<PathBuf>,
+    progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(FolderManifest, Vec<PathBuf>), String> {
+    let total = items.len() as u64;
+    progress(0, total);
     let mut manifest = sync_folder(dst_dir)?;
     let mut old_to_remove: Vec<PathBuf> = Vec::new();
-    for item in items {
+    for (index, item) in items.iter().enumerate() {
         let source = &item.source;
         if !crate::folders::materialize_file(source) {
+            progress(index as u64 + 1, total);
             continue;
         }
         let mut entry = item.entry.clone();
@@ -667,6 +675,7 @@ fn migrate_items_into(
                 {
                     entry.file = existing.file.clone();
                     manifest.insert(entry);
+                    progress(index as u64 + 1, total);
                     continue;
                 }
             }
@@ -685,6 +694,7 @@ fn migrate_items_into(
             }
         }
         manifest.insert(entry);
+        progress(index as u64 + 1, total);
     }
     manifest
         .save(dst_dir)
@@ -749,7 +759,11 @@ impl StagedMigration {
     }
 }
 
-fn stage_app_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<StagedMigration, String> {
+fn stage_app_to_folder(
+    app_dir: &Path,
+    folder_dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<StagedMigration, String> {
     let index = Index::load(app_dir);
     let items: Vec<SourceItem> = index
         .entries
@@ -762,7 +776,7 @@ fn stage_app_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<StagedMigrat
         })
         .filter(|item| crate::folders::materialize_file(&item.source))
         .collect();
-    let outcome = migrate_items(&items, folder_dir)?;
+    let outcome = migrate_items(&items, folder_dir, progress)?;
     Ok(StagedMigration {
         manifest: outcome.manifest,
         items,
@@ -774,7 +788,11 @@ fn stage_app_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<StagedMigrat
     })
 }
 
-fn stage_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<StagedMigration, String> {
+fn stage_folder_to_folder(
+    old_dir: &Path,
+    new_dir: &Path,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<StagedMigration, String> {
     let old = sync_folder(old_dir)?;
     let old_manifest = old.clone();
     let items: Vec<SourceItem> = old
@@ -787,7 +805,7 @@ fn stage_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<StagedMigrat
         })
         .filter(|item| crate::folders::materialize_file(&item.source))
         .collect();
-    let outcome = migrate_items(&items, new_dir)?;
+    let outcome = migrate_items(&items, new_dir, progress)?;
     Ok(StagedMigration {
         manifest: outcome.manifest,
         items,
@@ -803,14 +821,16 @@ fn stage_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<StagedMigrat
 /// removed only after every copy has verified and the folder manifest is written; on any
 /// failure the app keeps its copies and still holds the collection.
 pub fn migrate_to_folder(app_dir: &Path, folder_dir: &Path) -> Result<FolderManifest, String> {
-    let staged = stage_app_to_folder(app_dir, folder_dir)?;
+    let mut progress = |_done: u64, _total: u64| {};
+    let staged = stage_app_to_folder(app_dir, folder_dir, &mut progress)?;
     staged.finish_app(app_dir)
 }
 
 /// Move kept songs from one chosen folder to another. Only manifest-listed files are removed
 /// from the old folder; unrelated files stay.
 pub fn migrate_folder_to_folder(old_dir: &Path, new_dir: &Path) -> Result<FolderManifest, String> {
-    let staged = stage_folder_to_folder(old_dir, new_dir)?;
+    let mut progress = |_done: u64, _total: u64| {};
+    let staged = stage_folder_to_folder(old_dir, new_dir, &mut progress)?;
     staged.finish_folder(old_dir)
 }
 
@@ -1590,6 +1610,9 @@ use crate::subsonic::{self, Failure, Registry};
 /// The event the page listens on for progress. One name, both sides.
 pub const KEEP_EVENT: &str = "hl:keep";
 
+/// The event Rust sends while kept songs move into a newly chosen folder.
+pub const KEEP_STORAGE_EVENT: &str = "hl:keep-storage";
+
 /// How often a progress event is worth sending. A chunk is a few kilobytes; one event per
 /// chunk would be thousands of messages for one song.
 const PROGRESS_STEP: u64 = 128 * 1024;
@@ -1630,6 +1653,13 @@ struct Progress {
     id: String,
     received: u64,
     total: Option<u64>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct StorageMoveProgress {
+    done: u64,
+    total: u64,
 }
 
 /// Keep one song. The address comes from the bound account, never from the page.
@@ -1967,8 +1997,12 @@ pub async fn keep_storage_choose(
     let Some(choice) = crate::folders::choose_folder(&app).await? else {
         return Ok(storage.descriptor());
     };
-    switch_to_folder(&storage, choice)?;
+    switch_to_folder(&storage, choice, &app)?;
     Ok(storage.descriptor())
+}
+
+fn report_storage_move(app: &AppHandle, done: u64, total: u64) {
+    let _ = app.emit(KEEP_STORAGE_EVENT, StorageMoveProgress { done, total });
 }
 
 fn same_dir(left: &Path, right: &Path) -> bool {
@@ -1988,11 +2022,18 @@ enum SwitchPlan {
     Fresh,
 }
 
-fn switch_to_folder(storage: &SharedStorage, choice: crate::folders::FolderChoice) -> Result<(), Failure> {
+fn switch_to_folder(
+    storage: &SharedStorage,
+    choice: crate::folders::FolderChoice,
+    app: &AppHandle,
+) -> Result<(), Failure> {
     let active = storage.active();
     let planned: Result<SwitchPlan, String> = match &active {
-        ActiveStorage::App { .. } => stage_app_to_folder(&storage.app_dir(), &choice.dir)
-            .map(SwitchPlan::App),
+        ActiveStorage::App { .. } => {
+            let mut progress = |done, total| report_storage_move(app, done, total);
+            stage_app_to_folder(&storage.app_dir(), &choice.dir, &mut progress)
+                .map(SwitchPlan::App)
+        }
         ActiveStorage::Folder {
             connected: true,
             dir: Some(old),
@@ -2001,9 +2042,12 @@ fn switch_to_folder(storage: &SharedStorage, choice: crate::folders::FolderChoic
             if same_dir(old, &choice.dir) {
                 sync_folder(&choice.dir).map(|_| SwitchPlan::Same)
             } else {
-                stage_folder_to_folder(old, &choice.dir).map(|staged| SwitchPlan::FolderMove {
-                    old: old.clone(),
-                    staged,
+                let mut progress = |done, total| report_storage_move(app, done, total);
+                stage_folder_to_folder(old, &choice.dir, &mut progress).map(|staged| {
+                    SwitchPlan::FolderMove {
+                        old: old.clone(),
+                        staged,
+                    }
                 })
             }
         }
@@ -2570,6 +2614,21 @@ mod tests {
             LoadedManifest::Ready(saved) => assert_eq!(saved, manifest),
             other => panic!("expected folder manifest, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn migrating_reports_progress_for_each_copied_song() {
+        let app = temp_dir("migrate-progress-app");
+        let folder = temp_dir("migrate-progress-folder");
+        write_app_kept(&app, "42", "A song", "Someone", "mp3", b"first song bytes");
+        write_app_kept(&app, "43", "B song", "Someone", "mp3", b"second song bytes");
+
+        let mut events: Vec<(u64, u64)> = Vec::new();
+        let mut progress = |done: u64, total: u64| events.push((done, total));
+        let staged = stage_app_to_folder(&app, &folder, &mut progress).expect("staged");
+        drop(progress);
+        assert_eq!(events, vec![(0, 2), (1, 2), (2, 2)]);
+        staged.finish_app(&app).expect("finished");
     }
 
     #[test]

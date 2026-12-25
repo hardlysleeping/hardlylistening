@@ -109,6 +109,31 @@ type Listen = (event: string, handler: (payload: unknown) => void) => Promise<un
 /** The event Rust sends while a song is being fetched. One name, both sides. */
 export const KEEP_EVENT = "hl:keep";
 
+/** The event Rust sends while kept songs move into a newly chosen folder. */
+export const KEEP_STORAGE_EVENT = "hl:keep-storage";
+
+/** How many kept songs have reached the chosen folder, as Rust reports each copy. */
+export interface StorageMoveProgress {
+  done: number;
+  total: number;
+}
+
+/** The line shown above the progress bar while a folder is chosen and songs move into it. */
+export function storageMoveLabel(
+  move: StorageMoveProgress | null,
+  from: StorageDescriptor["mode"] | "",
+): string {
+  if (!move) {
+    return from === "app"
+      ? "Choosing a folder — kept songs in the app will move into it."
+      : "Choosing a folder — kept songs will use the folder you pick.";
+  }
+  const verb = from === "app"
+    ? "Moving kept songs from the app into the folder"
+    : "Moving kept songs to the chosen folder";
+  return move.total > 0 ? `${verb}… ${move.done} of ${move.total}` : `${verb}…`;
+}
+
 export class KeepStore {
   rows = $state<KeptSong[]>([]);
   /** Fetches in flight, by song id. A key present means "being kept right now". */
@@ -118,9 +143,13 @@ export class KeepStore {
   storage = $state<StorageDescriptor>({ ...APP_STORAGE });
   /** True while the where-to-save question for the first keep is open. */
   storagePrompt = $state(false);
-  /** True while the system folder picker is up. */
+  /** True while the system folder picker is up or kept songs are being moved. */
   storageBusy = $state(false);
   storageError = $state<string | null>(null);
+  /** Latest move count from Rust while storageBusy is true, or null before the first report. */
+  storageMove = $state<StorageMoveProgress | null>(null);
+  /** Which storage the move starts from; empty when nothing is moving. */
+  storageMovingFrom = $state<StorageDescriptor["mode"] | "">("");
   /** True when the last keep was abandoned at the where-to-save question. */
   promptCancelled = $state(false);
   /** The delete confirmation being asked, or null. */
@@ -148,6 +177,9 @@ export class KeepStore {
       this.storage = { ...APP_STORAGE };
       this.pendingDelete = null;
       this.storageError = null;
+      this.storageBusy = false;
+      this.storageMove = null;
+      this.storageMovingFrom = "";
       this.promptCancelled = false;
       this.#appChoiceForSession = false;
       this.#settleChoice(false);
@@ -174,6 +206,8 @@ export class KeepStore {
     this.pendingDelete = null;
     this.storageBusy = false;
     this.storageError = null;
+    this.storageMove = null;
+    this.storageMovingFrom = "";
     this.promptCancelled = false;
     this.#appChoiceForSession = false;
   }
@@ -226,6 +260,8 @@ export class KeepStore {
     if (!invoke || !this.storage.canChoose || this.storageBusy) return false;
     const previous = this.storage;
     this.storageBusy = true;
+    this.storageMove = null;
+    this.storageMovingFrom = previous.mode;
     this.storageError = null;
     try {
       const raw = await invoke("keep_storage_choose");
@@ -248,7 +284,11 @@ export class KeepStore {
         this.storageError = error instanceof Error ? error.message : "The folder could not be chosen.";
       return false;
     } finally {
-      if (generation === this.#storageGeneration) this.storageBusy = false;
+      if (generation === this.#storageGeneration) {
+        this.storageBusy = false;
+        this.storageMove = null;
+        this.storageMovingFrom = "";
+      }
     }
   }
 
@@ -472,6 +512,16 @@ export class KeepStore {
     const listen = tauriListen();
     if (!listen) return;
     this.#subscribed = true;
+    void listen(KEEP_STORAGE_EVENT, (payload) => {
+      if (!this.storageBusy) return; // A straggler from a move already finished.
+      const event = (payload ?? {}) as { done?: unknown; total?: unknown };
+      const done = typeof event.done === "number" && Number.isFinite(event.done) && event.done >= 0
+        ? event.done : null;
+      const total = typeof event.total === "number" && Number.isFinite(event.total) && event.total >= 0
+        ? event.total : null;
+      if (done === null || total === null) return;
+      this.storageMove = { done: Math.min(done, total), total };
+    });
     void listen(KEEP_EVENT, (payload) => {
       const event = (payload ?? {}) as { id?: unknown; received?: unknown; total?: unknown };
       const id = typeof event.id === "string" ? event.id : "";

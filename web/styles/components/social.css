@@ -252,7 +252,7 @@
 }
 
 @media (max-width:760px){
-.songrow .sartist,.songrow .salbum,.songrow .votes span.cd{display:none}
+.songrow:where(:not(.songcard)) .sartist,.songrow:where(:not(.songcard)) .salbum,.songrow .votes span.cd{display:none}
 .songrow .votes{display:flex;grid-column:3;grid-row:2}
 }
 

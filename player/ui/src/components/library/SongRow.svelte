@@ -206,6 +206,7 @@
   class:selection-mode={selectionMode}
   class:swiped
   class:has-remove={Boolean(onremove)}
+  class:has-acts={!card}
   class:open={card && expanded}
   data-id={song.id}
   bind:this={cardNode}

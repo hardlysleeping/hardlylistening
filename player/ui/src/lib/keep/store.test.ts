@@ -345,6 +345,40 @@ describe("kept storage", () => {
     expect(keep.storage).toEqual(IPHONE_FOLDER);
   });
 
+  it("reports progress while kept songs move into a chosen folder and clears it after", async () => {
+    const listeners = new Map<string, (payload: unknown) => void>();
+    (globalThis as { __TAURI__?: unknown }).__TAURI__ = {
+      event: {
+        listen: async (event: string, handler: (payload: unknown) => void) => {
+          listeners.set(event, handler);
+        },
+      },
+    };
+    const gate: { release: (() => void) | null } = { release: null };
+    const { invoke } = harness({
+      keep_list: [],
+      keep_storage_get: IPHONE_APP,
+      keep_storage_choose: () => new Promise((resolve) => {
+        gate.release = () => resolve(IPHONE_FOLDER);
+      }),
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct");
+    await vi.waitFor(() => expect(keep.storage.canChoose).toBe(true));
+
+    const choosing = keep.chooseStorage();
+    expect(keep.storageBusy).toBe(true);
+    expect(keep.storageMovingFrom).toBe("app");
+    listeners.get("hl:keep-storage")?.({ done: 1, total: 2 });
+    expect(keep.storageMove).toEqual({ done: 1, total: 2 });
+
+    gate.release?.();
+    expect(await choosing).toBe(true);
+    expect(keep.storageBusy).toBe(false);
+    expect(keep.storageMove).toBeNull();
+    expect(keep.storageMovingFrom).toBe("");
+  });
+
   it("keeps the previous descriptor when the picker is cancelled or fails", async () => {
     let next: unknown = IPHONE_APP;
     let fail = false;

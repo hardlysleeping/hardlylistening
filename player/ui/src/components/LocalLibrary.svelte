@@ -10,6 +10,7 @@
   import type { PlayerStore } from "../lib/player/store.svelte";
   import {
     EMPTY_EXPLANATION,
+    LOCAL_SEPARATE_NOTE,
     REMOVE_SOURCE_CONFIRM,
     REMOVE_TRACK_CONFIRM,
     statusNote,
@@ -29,6 +30,7 @@
   let searchInput = $state("");
   let pendingTrack = $state<LocalTrack | null>(null);
   let pendingSource = $state<LocalSourceInfo | null>(null);
+  let openMenu = $state<string | null>(null);
 
   const query = $derived(searchInput.trim().toLowerCase());
   const shown = $derived.by(() => {
@@ -82,12 +84,14 @@
 
   async function upload(track: LocalTrack): Promise<void> {
     if (!uploadable) return;
+    openMenu = null;
     await local.upload(accountId, track.id);
   }
 
   async function confirmRemoveTrack(): Promise<void> {
     const track = pendingTrack;
     pendingTrack = null;
+    openMenu = null;
     if (track) await local.remove(track.id);
   }
 
@@ -107,15 +111,16 @@
         {#if local.bytes > 0}<span> · {size(local.bytes)}</span>{/if}
       </p>
     </div>
-    <div class="local-actions">
-      <button type="button" class="local-primary" disabled={local.loading} onclick={() => void local.addFiles()}>Add files…</button>
-      <button type="button" disabled={local.loading} onclick={() => void local.addFolder()}>Add folder…</button>
-      <button type="button" disabled={local.loading} onclick={() => void local.refresh()}>{local.loading ? "Refreshing…" : "Refresh"}</button>
-      {#if playable.length}
-        <button type="button" class="local-play-all" onclick={playAll}>Play all</button>
-      {/if}
-    </div>
   </header>
+  <div class="local-actions">
+    <button type="button" class="local-primary" disabled={local.loading} onclick={() => void local.addFiles()}>Add files…</button>
+    <button type="button" disabled={local.loading} onclick={() => void local.addFolder()}>Add folder…</button>
+    <button type="button" disabled={local.loading} onclick={() => void local.refresh()}>{local.loading ? "Refreshing…" : "Refresh"}</button>
+    {#if playable.length}
+      <button type="button" class="local-play-all" onclick={playAll}>Play all</button>
+    {/if}
+  </div>
+  <p class="local-explainer">{LOCAL_SEPARATE_NOTE}</p>
 
   {#if local.error}
     <p class="local-error" role="status">{local.error}</p>
@@ -146,13 +151,13 @@
         {@const note = statusNote(track)}
         {@const uploadState = local.uploads.get(track.id)}
         {@const uploadLine = local.uploadNote.get(track.id) ?? ""}
-        <div class="local-row" class:unavailable={track.status === "missing" || track.status === "unreadable"} role="listitem">
+        <div class="local-row" class:unavailable={track.status === "missing" || track.status === "unreadable"} class:menu-open={openMenu === track.id} role="listitem">
           <button
             type="button"
             class="local-art"
             aria-label={`Play ${track.title}`}
             disabled={track.status === "missing" || track.status === "unreadable"}
-            onclick={() => playTrack(track)}
+            onclick={() => { openMenu = null; playTrack(track); }}
           >
             <Cover
               coverArt={track.hasCover ? track.id : undefined}
@@ -168,19 +173,24 @@
             {#if uploadLine}<small class="local-upload-line" role="status">{uploadLine}</small>{/if}
           </div>
           <span class="local-time">{clock(track.durationMs)}</span>
-          <details class="local-menu">
-            <summary aria-label={`More actions for ${track.title || "Untitled"}`}>⋯</summary>
-            <div class="local-menu-items">
-              {#if uploadable}
-                <button
-                  type="button"
-                  disabled={uploadState === "uploading"}
-                  onclick={() => void upload(track)}
-                >{uploadState === "uploading" ? "Uploading…" : "Upload to server"}</button>
-              {/if}
-              <button type="button" class="destructive" onclick={() => (pendingTrack = track)}>Remove from library</button>
-            </div>
-          </details>
+          <button
+            type="button"
+            class="local-more"
+            aria-label={`More actions for ${track.title || "Untitled"}`}
+            aria-expanded={openMenu === track.id}
+            aria-controls={`local-menu-${track.id}`}
+            onclick={() => (openMenu = openMenu === track.id ? null : track.id)}
+          >⋯</button>
+          <div class="local-menu-items" id={`local-menu-${track.id}`} hidden={openMenu !== track.id}>
+            {#if uploadable}
+              <button
+                type="button"
+                disabled={uploadState === "uploading"}
+                onclick={() => void upload(track)}
+              >{uploadState === "uploading" ? "Uploading…" : "Upload to server"}</button>
+            {/if}
+            <button type="button" class="destructive" onclick={() => ((pendingTrack = track), (openMenu = null))}>Remove from library</button>
+          </div>
         </div>
       {/each}
     </div>
@@ -237,8 +247,14 @@
   }
 
   .local-header {
+    position: sticky;
+    top: 0;
+    z-index: 24;
     display: grid;
     gap: 10px;
+    padding: calc(env(safe-area-inset-top, 0px) + 8px) 0 8px;
+    background: var(--bg);
+    box-shadow: 16px 0 var(--bg), -16px 0 var(--bg);
   }
 
   .local-heading {
@@ -334,6 +350,12 @@
     font: inherit;
     font-size: 16px;
     padding: 10px 0;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  .local-search input::-webkit-search-cancel-button {
+    display: none;
   }
 
   .local-search button {
@@ -444,48 +466,47 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .local-menu {
-    position: relative;
+  .local-row.menu-open {
+    row-gap: 10px;
   }
 
-  .local-menu summary {
+  .local-more {
     width: 36px;
     height: 36px;
     display: grid;
     place-items: center;
+    border: 0;
     border-radius: 50%;
+    background: none;
     color: var(--dim);
-    cursor: pointer;
-    list-style: none;
     font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
   }
 
-  .local-menu summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .local-menu summary:hover,
-  .local-menu[open] summary {
+  .local-more:hover,
+  .local-more[aria-expanded="true"] {
     color: var(--text);
     background: var(--panel);
   }
 
   .local-menu-items {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 4px);
-    z-index: 10;
+    grid-column: 1 / -1;
     display: grid;
     gap: 4px;
-    min-width: 190px;
+    min-width: 0;
     padding: 6px;
     border: 1px solid var(--line);
     border-radius: 12px;
     background: var(--panel);
-    box-shadow: 0 12px 30px #0008;
+  }
+
+  .local-menu-items[hidden] {
+    display: none;
   }
 
   .local-menu-items button {
+    width: 100%;
     justify-content: flex-start;
     border-color: transparent;
     text-align: left;

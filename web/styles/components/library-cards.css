@@ -527,7 +527,7 @@ html[data-cardstyle="compact"] .songcard.open{
 
 .songcard.playing{
   border-color:var(--accent);
-  background:#16241f
+  background:color-mix(in srgb,var(--accent) 12%,var(--panel))
 }
 
 .songcard .sttext{

@@ -236,8 +236,8 @@
   border-bottom-right-radius:13px
 }
 
-.songrow:nth-child(even){
-  background:#1a1a21
+.songrow:not(.songcard):nth-child(even){
+  background:color-mix(in srgb,var(--panel) 65%,var(--panel2))
 }
 
 .songrow.focus{
@@ -1247,6 +1247,13 @@ html[data-gridstyle="hex"] .covercell .marks{
   padding-left:19px;
   grid-template-columns:44px minmax(0,1fr);
   grid-template-areas:"art st" "art sartist"
+}
+
+/* App rows carry their save/like controls in the row's trailing cell; website rows keep
+   that space for source tags above the title, so the wider grid is opt-in. */
+.songtable .songrow:not(.songcard).has-acts{
+  grid-template-columns:44px minmax(0,1fr) auto;
+  grid-template-areas:"art st more" "art sartist more"
 }
 
 /* Rows that carry a single trailing button (an album's download grabber, a feed album

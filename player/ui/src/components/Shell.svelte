@@ -19,6 +19,7 @@
   import type { PlayerStore } from "../lib/player/store.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
   import { storageLocation } from "../lib/keep/store.svelte";
+  import StorageProgress from "./StorageProgress.svelte";
   import type { Appearance } from "../lib/app/appearance.svelte";
   import Settings from "./Settings.svelte";
   import type { Album, Artist, ListeningActivity, Song } from "../lib/subsonic";
@@ -294,6 +295,21 @@
     tab === "albums" ? "Albums" : tab === "songs" ? "Songs" : tab === "artists" ? "Artists" :
     tab === "playlists" ? "Playlists" : tab === "kept" ? "Downloads" : "Liked",
   );
+
+  function countLabel(count: number, noun: string): string {
+    return `${count} ${noun}${count === 1 ? "" : "s"}`;
+  }
+
+  // One quiet number beside the title, matching the site's `#libcount`: how many items the
+  // current top-level library view holds, not how many survive the search box.
+  const titleCount = $derived.by(() => {
+    if (activityOpen || library.album || library.artist || library.playlist) return "";
+    if (tab === "albums") return countLabel(library.albums.length, "album");
+    if (tab === "songs") return countLabel(library.songs.length, "song");
+    if (tab === "kept") return countLabel(keep.rows.length, "song");
+    if (tab === "favorites") return countLabel(library.starred.songs.length, "song");
+    return "";
+  });
 
   const songs = $derived.by(() => {
     if (library.album) return library.album.song ?? [];
@@ -1565,6 +1581,7 @@
       {/if}
       <div class="heading-text">
         <h1 id="libtitle">{activityOpen ? "Activity" : detail && !heroVisible ? detail.name : title}</h1>
+        {#if titleCount}<span class="title-count">{titleCount}</span>{/if}
       </div>
       <button type="button" id="btn-search" class="header-button" class:active={searchOpen} aria-label={searchOpen ? "Hide search" : "Show search"} aria-expanded={searchOpen} aria-controls="context-search" onclick={() => void toggleSearch()}>
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
@@ -1757,6 +1774,7 @@
           <button type="button" aria-label="Close where to save" onclick={() => keep.cancelStoragePrompt()}>×</button>
         </div>
         <p class="hint">Songs kept inside the app are deleted with it. A folder in Files or iCloud Drive keeps them after the app is gone.</p>
+        {#if keep.storageBusy}<StorageProgress {keep} />{/if}
         <button type="button" disabled={keep.storageBusy} onclick={() => void keep.chooseForFirstKeep()}>{keep.storageBusy ? "Choosing…" : "Choose folder…"}</button>
         <button type="button" onclick={() => keep.keepInsideAppForNow()}>Keep inside the app for now</button>
         <button type="button" onclick={() => keep.cancelStoragePrompt()}>Cancel</button>
@@ -2296,6 +2314,8 @@
         {/if}
         <button type="button" class="chip small" onclick={() => keep.requestDelete("all", [])}>Remove all</button>
       </div>
+      {#if keep.storageBusy}<StorageProgress {keep} />{/if}
+      {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
       {#if keep.storage.canChoose && keep.storage.mode === "app"}
         <p class="hint kept-storage-hint">Inside the app means deleting the app deletes these songs. Choose a folder in Files or iCloud Drive to keep them.</p>
       {:else if keep.storage.canChoose && !keep.storage.connected}
@@ -2331,11 +2351,13 @@
         <div class="kept-storage-prompt">
           <p class="hint">
             {#if keep.storage.mode === "folder" && !keep.storage.connected}
-              {keep.storage.reason || "Choose the folder again to reconnect."}
+              {keep.storage.reason || "Choose the folder again to reconnect."} Files already inside it are recognized as kept songs.
             {:else}
-              Songs kept inside the app are deleted with it. Choose a folder in Files or iCloud Drive to keep them safe.
+              Songs kept inside the app are deleted with it. Choose a folder in Files or iCloud Drive to keep them safe. Reinstalled? Choose the folder that holds your kept songs to reconnect them.
             {/if}
           </p>
+          {#if keep.storageBusy}<StorageProgress {keep} />{/if}
+          {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
           <button type="button" class="chip small" disabled={keep.storageBusy} onclick={() => void keep.chooseStorage()}>Choose folder…</button>
         </div>
       {/if}
@@ -2374,9 +2396,10 @@
 
   .library-heading { display: flex; align-items: center; gap: 8px; }
   .header-history { display: flex; gap: 4px; flex: none; }
-  .heading-text { flex: 1; min-width: 0; }
+  .heading-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
   .heading-text h1 {
     margin: 0;
+    min-width: 0;
     font-size: 32px;
     font-weight: 750;
     line-height: 1.12;
@@ -2385,6 +2408,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .title-count { flex: none; color: var(--dim); font-size: 13px; white-space: nowrap; }
   .header-button {
     border: 0;
     background: var(--panel);

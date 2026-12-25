@@ -65,6 +65,7 @@ describe("LocalLibrary", () => {
     expect(html).toContain("Refresh");
     expect(html).toContain(EMPTY_EXPLANATION);
     expect(html).toContain("Files stay where they are");
+    expect(html).toContain("separate from Downloads");
     expect(html).not.toContain("/Users/");
     expect(html).not.toContain("file://");
   });

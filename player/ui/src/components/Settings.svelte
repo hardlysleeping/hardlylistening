@@ -10,6 +10,7 @@
   import { ACCENTS } from "../lib/app/appearance.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
   import { storageLocation, storageNote } from "../lib/keep/store.svelte";
+  import StorageProgress from "./StorageProgress.svelte";
 
   interface Props {
     appearance: Appearance;
@@ -170,8 +171,16 @@
           <b>{storageLocation(keep.storage)}</b>
           <span>{keep.storage.connected ? storageNote(keep.storage) : (keep.storage.reason || "Choose the folder again to reconnect.")}</span>
         </div>
+        {#if keep.storageBusy}<StorageProgress {keep} />{/if}
         {#if keep.storage.mode === "app" && keep.rows.length}
           <p class="hint">Existing downloads will be moved into the chosen folder.</p>
+        {/if}
+        {#if keep.storage.mode === "folder" && keep.storage.connected}
+          <p class="hint downloads-reconnect">Files stay in this folder. After reinstalling the app, choose this folder again to reconnect its kept songs; existing files are recognized from the folder.</p>
+        {:else if keep.storage.mode === "folder"}
+          <p class="hint downloads-reconnect">Kept files stay in the folder. Choose it again to reconnect; files already there are recognized as kept songs.</p>
+        {:else}
+          <p class="hint downloads-reconnect">If you delete the app, songs kept inside it go with it. Reinstalled? Choose the folder that holds your kept songs to reconnect them.</p>
         {/if}
         <p class="hint">Choose iCloud Drive or On My iPhone in the folder picker.</p>
         {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
