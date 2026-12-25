@@ -165,6 +165,15 @@ section and prompts.
 `tests/test_player_store_safe.py` (10 tests, OK) audits the built `player/ui/dist` and the sources
 for the seven `keep_*` commands and the page-learns-words-not-paths boundary.
 
+**0.7.1 release (2026-12-25):** Codemagic build `6b2ec47e41f4fc21a7e7da66` produced the published
+unsigned IPA `HardlyListeningPlayer-0.7.1-fbc4ac7-unsigned.ipa` under `player-v0.7.1`. Kept-song
+storage moves now emit `hl:keep-storage` progress through a shared `StorageProgress.svelte` bar in
+Settings, the first-keep dialog and Downloads, with picker errors surfaced; Rust `keep::` tests (32)
+cover the progress events. The reinstall/reconnect copy states that app-storage songs disappear with
+the app while folder-kept files survive and are recognized again after choosing the folder under
+Downloads; adding that folder under On this device does not restore Downloads. Device behavior
+checks remain pending/waived at the developer's discretion.
+
 ## What is not verified, and why
 
 * **The iOS picker, bookmark and folder paths have not been exercised on a device.** The non-iOS

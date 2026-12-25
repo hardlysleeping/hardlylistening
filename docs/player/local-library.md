@@ -156,15 +156,20 @@ Measured on this tree (2026-12-23/24):
 * **0.7.0 release (2026-12-25):** Codemagic build `6b2e0bdc71905e5f04722126` compiled the Rust
   crate and the `cfg(target_os = "ios")` branches for `aarch64-apple-ios` (after `e18172f` fixed
   the picker/placeholder compile errors) and produced the published unsigned IPA
-  `HardlyListeningPlayer-0.7.0-e18172f-unsigned.ipa` under `player-v0.7.0`; the current dist
-  assets are `assets/index-BgdAi3fE.js` and `assets/index-DjuFLF7e.css`.
+  `HardlyListeningPlayer-0.7.0-e18172f-unsigned.ipa` under `player-v0.7.0`; the dist at that
+  release used `assets/index-BgdAi3fE.js` and `assets/index-DjuFLF7e.css`.
+* **0.7.1 release (2026-12-25):** Codemagic build `6b2ec47e41f4fc21a7e7da66` compiled the Rust
+  crate and iOS branches again and produced the published unsigned IPA
+  `HardlyListeningPlayer-0.7.1-fbc4ac7-unsigned.ipa` under `player-v0.7.1`; current dist assets
+  are `assets/index-C6NgjuO5.js` and `assets/index-CDp6qmxs.css`. This release also adds folder
+  move progress (`hl:keep-storage` / `StorageProgress.svelte`) and the reconciled
+  "separate from Downloads" and reinstall/reconnect copy.
 
 Not verified here, and therefore device/runtime obligations before treating the feature as
 shipped on iPhone:
 
-* The iOS compile is proven by the 0.7.0 Codemagic build; this Linux host still lacks
-  WebKitGTK/GTK dev packages and the Tauri CLI, so the crate and Rust unit tests were not run
-  here in this pass.
+* The iOS compile is proven by the 0.7.0 and 0.7.1 Codemagic builds; this Linux host still lacks
+  WebKitGTK/GTK dev packages and the Tauri CLI, so a full local desktop build was not run here.
 * On a real iPhone: the Files/iCloud document picker opens and returns audio files and folders;
   security-scoped bookmarks survive relaunch including stale refresh; a reinstall/re-pick
   reconnects through the surviving source; iCloud placeholders catalog as `cloud` and materialise
@@ -173,5 +178,5 @@ shipped on iPhone:
   files show the refusal sentence.
 * On desktop: the `rfd` file/folder dialog works with the XDG portal backend and local playback
   serves over loopback.
-* No device was attached during this work. The 0.7.0 IPA is built and published; these
-  device/runtime checks remain pending/waived at the developer's discretion.
+* No device was attached during this work. The 0.7.0 and 0.7.1 IPAs are built and published;
+  these device/runtime checks remain pending/waived at the developer's discretion.
