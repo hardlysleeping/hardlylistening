@@ -142,7 +142,8 @@ hands its session over.
 place, and every build plays exactly as it did before P3. The commands exist, check their
 arguments, and otherwise refuse with a `config` failure that says why.
 
-**Phase 1 Now Playing bridge source and CI wiring added; still unbuilt on this host.**
+**Phase 1 Now Playing bridge source and CI wiring added; compiled by Codemagic build
+`6b2e0bdc71905e5f04722126` (2026-12-25), not yet run on a phone.**
 `src-tauri/ios/NativeAudioBridge.swift` owns the `AVAudioSession` (`playback`, Bluetooth A2DP), a
 queue-owning `AVQueuePlayer` fed the bounded window (current + at most the next three items) from
 Rust, `MPNowPlayingInfoCenter` metadata and `MPRemoteCommandCenter` forwarding for play, pause,
@@ -197,16 +198,18 @@ The host-testable rules live in two pure modules:
 
 Both are included in the crate (`lib.rs`) and compiled standalone on this host.
 
-This host still has no `swiftc` or `xcodebuild`, so the Swift file has not been compiled and no
+This host still has no `swiftc` or `xcodebuild`; the Swift bridge compiles in the Codemagic
+release build (`6b2e0bdc71905e5f04722126`, 2026-12-25, which produced the 0.7.0 IPA) but no
 iPhone has run it. The Android platform side is still not written (same reason: no Kotlin/AGP
-toolchain here). `PLATFORM_PLAYER_PRESENT` flips to `true` only after an Xcode build succeeds and
-the device checks below pass.
+toolchain here). `PLATFORM_PLAYER_PRESENT` flips to `true` only after device checks pass, so it
+remains `false` in 0.7.0.
 
 ### What the platform side must implement
 
 1. **iOS (`gen/apple`, not committed):** Phase 1 bridge and the guarded Phase 2 scene skeleton
-   are under `src-tauri/ios/`; still need an Xcode compile and real-device checks. Only one
-   Xcode/Codemagic build per gate is dispatched.
+   are under `src-tauri/ios/`; Codemagic build `6b2e0bdc71905e5f04722126` compiled the Phase 1
+   bridge and produced the 0.7.0 IPA, while real-device checks remain pending/waived at the
+   developer's discretion. Only one Xcode/Codemagic build per gate is dispatched.
 2. **Android (`gen/android`, not committed):** a `MediaSessionService` with `ExoPlayer`; a
    foreground service with `FOREGROUND_SERVICE_MEDIA_PLAYBACK`; a `MediaSession` with the queue as
    `MediaItem`s; `onMediaItemTransition` → `track`, `onPlaybackStateChanged(STATE_ENDED)` →
@@ -257,26 +260,31 @@ Host evidence (standalone `rustc --test` because `cargo` stops at missing WebKit
 
 ### Not verified, and not verifiable here
 
-- `native_audio.rs` (rewritten to wire the planner/resolver and bridge) has never been compiled:
-  `cargo check` stops at `glib-sys`, because Bazzite has no WebKitGTK/GTK development packages.
-- The Swift bridge has never been compiled or run; one Codemagic release build plus iPhone checks
-  are the gate. Not claimed: CarPlay dashboard support; only system-provided audio routing and
-  Now Playing transport controls are in scope.
+- `native_audio.rs` and the iOS-only branches in `local_picker.rs`/`folders.rs` compiled for
+  `aarch64-apple-ios` in Codemagic build `6b2e0bdc71905e5f04722126` (2026-12-25), after four
+  compile errors were fixed in `e18172f`. This Linux host still cannot run `cargo check` (stops
+  at `glib-sys`; Bazzite has no WebKitGTK/GTK development packages).
+- The Swift bridge compiles in that Codemagic build and the 0.7.0 IPA carries the
+  `NativeAudioPlayer` symbol, but it has not run on a phone; iPhone checks remain pending/waived.
+  Not claimed: CarPlay dashboard support; only system-provided audio routing and Now Playing
+  transport controls are in scope.
 
 ### What remains for the iPhone verification loop
 
-1. Build once through `player-ios-unsigned` (one release dispatch) and confirm the new Swift
-   bridge step compiles; fix only from that log rather than claiming the bridge works.
-2. Install the IPA and verify: lock-screen controls and metadata, background advancement across at
-   least the preloaded next three, kept playback in airplane mode, online stream fallback,
-   repeat-one/repeat-all/skip parity, and Bluetooth/car transport on disconnect/reconnect.
-3. Flip `PLATFORM_PLAYER_PRESENT` only after those pass.
+1. Build done: Codemagic build `6b2e0bdc71905e5f04722126` (2026-12-25) compiled the Phase 1
+   Swift bridge and produced the 0.7.0 IPA.
+2. Install the IPA and verify (pending/waived at the developer's discretion): lock-screen
+   controls and metadata, background advancement across at least the preloaded next three, kept
+   playback in airplane mode, online stream fallback, repeat-one/repeat-all/skip parity, and
+   Bluetooth/car transport on disconnect/reconnect.
+3. Flip `PLATFORM_PLAYER_PRESENT` only after those pass; it remains `false` in 0.7.0.
 
 ## What is verified, and what is not
 
 Phase 1/2 verification for the CarPlay pass is recorded under "What is compiled in, and what is
-not" above (host tests only; Swift and the guarded scene remain uncompiled). Earlier baseline
-evidence:
+not" above (host tests plus the 2026-12-25 Codemagic compile; Swift runtime and the guarded
+Phase 2 scene remain untested on a phone, and Phase 2 is not compiled by default). Earlier
+baseline evidence:
 
 - `player/ui`: 167 vitest tests. 17 pin this seam — the ids-and-order message, no URL in any
   message, `track` updating state without starting anything, `skip` delegation, `playAt` from Up
@@ -303,8 +311,9 @@ evidence:
 
 Not verified, and not verifiable here:
 
-- `native_audio.rs` has never been compiled: `cargo check` stops at `glib-sys`, because Bazzite
-  has no WebKitGTK/GTK development packages. The logic it calls is in `native_queue.rs` /
+- `native_audio.rs` compiled for iOS in Codemagic build `6b2e0bdc71905e5f04722126` (2026-12-25);
+  this Linux host still cannot run `cargo check` (stops at `glib-sys`; Bazzite has no
+  WebKitGTK/GTK development packages). The logic it calls is in `native_queue.rs` /
   `native_source.rs`, which are compiled and tested standalone.
 - Nothing has played on a phone. No lock screen, no background suspension, no Bluetooth, no
   Control Center. `PLATFORM_PLAYER_PRESENT = false` is the honest state of that.

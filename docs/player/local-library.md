@@ -153,13 +153,18 @@ Measured on this tree (2026-12-23/24):
   with the UI in `20d1ba8`.
 * The local library UI copy carries no banned acquisition words; no `downloadUrl`, `offline_*`,
   `/download` or private `/api/` route is present in `dist` beyond the two social reads.
+* **0.7.0 release (2026-12-25):** Codemagic build `6b2e0bdc71905e5f04722126` compiled the Rust
+  crate and the `cfg(target_os = "ios")` branches for `aarch64-apple-ios` (after `e18172f` fixed
+  the picker/placeholder compile errors) and produced the published unsigned IPA
+  `HardlyListeningPlayer-0.7.0-e18172f-unsigned.ipa` under `player-v0.7.0`; the current dist
+  assets are `assets/index-BgdAi3fE.js` and `assets/index-DjuFLF7e.css`.
 
 Not verified here, and therefore device/runtime obligations before treating the feature as
 shipped on iPhone:
 
-* The Rust crate and the `cfg(target_os = "ios")` code in `local_picker.rs` / `folders.rs` do not
-  compile on this Linux host (no WebKitGTK/GTK dev packages, no Tauri CLI). Codemagic or a Mac
-  must compile the iOS build; Rust unit tests exist in the modules but were not run here.
+* The iOS compile is proven by the 0.7.0 Codemagic build; this Linux host still lacks
+  WebKitGTK/GTK dev packages and the Tauri CLI, so the crate and Rust unit tests were not run
+  here in this pass.
 * On a real iPhone: the Files/iCloud document picker opens and returns audio files and folders;
   security-scoped bookmarks survive relaunch including stale refresh; a reinstall/re-pick
   reconnects through the surviving source; iCloud placeholders catalog as `cloud` and materialise
@@ -168,5 +173,5 @@ shipped on iPhone:
   files show the refusal sentence.
 * On desktop: the `rfd` file/folder dialog works with the XDG portal backend and local playback
   serves over loopback.
-* No device was attached during this work, and no release/IPA was built or dispatched for the
-  local library; version bump/release remain outside this plan.
+* No device was attached during this work. The 0.7.0 IPA is built and published; these
+  device/runtime checks remain pending/waived at the developer's discretion.
