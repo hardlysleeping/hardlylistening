@@ -585,7 +585,9 @@ pub fn is_cloud_placeholder(path: &Path) -> bool {
         return false;
     };
     match value.downcast::<NSString>() {
-        Ok(status) => status.isEqualToString(NSURLUbiquitousItemDownloadingStatusNotDownloaded),
+        Ok(status) => {
+            status.isEqualToString(unsafe { NSURLUbiquitousItemDownloadingStatusNotDownloaded })
+        }
         Err(_) => false,
     }
 }

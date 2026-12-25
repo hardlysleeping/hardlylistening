@@ -198,11 +198,11 @@ pub struct IosPicker {
 #[cfg(target_os = "ios")]
 impl Picker for IosPicker {
     fn pick_files(&self) -> Result<Option<Vec<PickedLocation>>, String> {
-        ios::present(&self.app, PickerMode::Files)
+        ios::present(&self.app, ios::PickerMode::Files)
     }
 
     fn pick_folder(&self) -> Result<Option<PickedLocation>, String> {
-        ios::present(&self.app, PickerMode::Folder)
+        ios::present(&self.app, ios::PickerMode::Folder)
             .map(|picked| picked.and_then(|mut list| list.drain(..).next()))
     }
 }
@@ -407,7 +407,7 @@ mod ios {
                     PickerMode::Files => {
                         let mut locations = Vec::new();
                         for url in urls.iter() {
-                            match pick_url(url) {
+                            match pick_url(&url) {
                                 Ok(location) => locations.push(location),
                                 Err(error) => {
                                     self.finish(Err(error));
