@@ -33,6 +33,10 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 # Token authentication is `md5(secret + salt)`; the salt is fresh per request, from the OS.
 md-5 = "0.10"
 getrandom = "0.3"
+# On-device library catalogue: bundled SQLite so no system library is needed, and a pure-Rust
+# tag reader so tag probing compiles on desktop and iOS alike.
+rusqlite = { version = "0.32", features = ["bundled"] }
+lofty = { version = "0.22", default-features = false }
 
 # The keychain, per platform: the Keychain on macOS and iOS, the Credential Manager on Windows,
 # the Secret Service (through dbus) on Linux. Android has no backend in this crate, so it lands
@@ -46,6 +50,11 @@ libc = "0.2"
 
 # The folder picker and security-scoped bookmarks exist on iPhone only. Keeping these here
 # leaves the desktop and Android builds exactly as they were.
+# Native desktop pickers open from Rust, never through the JS dialog plugin (which would hand
+# paths to the page). The XDG portal backend avoids a GTK development header requirement.
+[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"

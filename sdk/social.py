@@ -43,6 +43,8 @@ COMMENTS_PATH = '/api/v1/social/comments'
 SUMMARY_PATH = '/api/v1/social/summary'
 #: Where the member's own 24-hour slot is read and set (`server.py`).
 BOOST_PATH = '/api/boost'
+#: Where a share post is created (`server.py`/`httpd/gate.py`).
+SHARE_PATH = '/api/share'
 #: The prefix the unversioned discussion adapter matches (`social/api.py`).
 DISCUSSION_PATH = '/api/social'
 API_VERSION = 'v1'
@@ -352,10 +354,49 @@ class CommentPage:
                    next_after=int(after) if isinstance(after, int) else None)
 
 
+@dataclass(frozen=True)
+class Share:
+    """One lasting Activity share post, with its 24-hour pin window, track and discussion counts.
+
+    The feed row names the member and whether the row is currently the member's pin; the write
+    answer carries only the share itself (no member, not pinned), so those fields stay empty and
+    false rather than being guessed here.
+    """
+
+    id: int = 0
+    ts: float = 0.0
+    pinned: bool = False
+    pinned_until: float = 0.0
+    member: Member | None = None
+    track: Track | None = None
+    summary: Summary = field(default_factory=Summary)
+    raw: dict = field(default_factory=dict)
+
+    @property
+    def kind(self):
+        return 'share'
+
+    @classmethod
+    def from_json(cls, row):
+        row = _mapping(row)
+        track = row.get('track')
+        member = (Member.from_activity(row)
+                  if row.get('member_id') or row.get('member') else None)
+        summary = row.get('summary')
+        return cls(id=_int(row.get('id')), ts=_number(row.get('ts')),
+                   pinned=row.get('pinned') is True,
+                   pinned_until=_number(row.get('pinned_until')), member=member,
+                   track=Track.from_json(track) if isinstance(track, dict) else None,
+                   summary=Summary.from_json(summary) if isinstance(summary, dict) else Summary(),
+                   raw=dict(row))
+
+
 def activity_item(row):
     """One feed row as its typed value; an unknown kind is named rather than silently dropped."""
     row = _mapping(row)
     kind = _text(row.get('kind'))
+    if kind == 'share':
+        return Share.from_json(row)
     if kind == 'boost':
         return Boost.from_json(row)
     if kind == 'day':
@@ -491,7 +532,7 @@ class SocialClient:
         `limit` is the row count the server clamps (1–200); this client neither clamps nor sorts.
         """
         self._require('the activity feed', 'activity')
-        rows = self._data(ACTIVITY_PATH, {'limit': int(limit)}, 'the activity feed')
+        rows = self._data(ACTIVITY_PATH, {'limit': int(limit), 'shares': 1}, 'the activity feed')
         return tuple(activity_item(row) for row in _rows(rows))
 
     def comments(self, kind, target, after=0):
@@ -545,6 +586,61 @@ class SocialClient:
         answer = self._call('POST', BOOST_PATH, body={'track_id': int(track_id)},
                             label='a boost')
         return Boost.from_json(answer.get('boost'))
+
+    def _require_share(self, what, flag=''):
+        """Share-only helpers need the shares flag; their discussion action needs its own too."""
+        self._require(what, 'shares')
+        if flag:
+            self._require(what, flag)
+
+    def share(self, track_id):
+        """Share a track to Activity as a lasting post (the newest also pins 24 hours)."""
+        self._require_share('a share')
+        answer = self._call('POST', SHARE_PATH, body={'track_id': int(track_id)},
+                            label='a share')
+        return Share.from_json(answer.get('share'))
+
+    def react(self, share_id, value):
+        """Set, switch or retract this member's vote on a share post."""
+        self._require_share('a share vote', 'votes')
+        return Summary.from_json(
+            self._discussion('share', int(share_id), 'vote', {'value': int(value)},
+                             'a share vote'))
+
+    def share_comments(self, share_id, after=0):
+        """One page of comments for a share post, with its summary and next cursor."""
+        self._require_share('a share comment page', 'comments')
+        data = self._data(COMMENTS_PATH, {'kind': 'share', 'target': str(int(share_id)),
+                                          'after': _int(after)}, 'a share comment page')
+        return CommentPage.from_json(data)
+
+    def comment_share(self, share_id, body):
+        """Post one plain-text comment on a share post."""
+        self._require_share('a share comment', 'comments')
+        return Summary.from_json(
+            self._discussion('share', int(share_id), 'comments', {'body': str(body)},
+                             'a share comment'))
+
+    def edit_share_comment(self, share_id, comment_id, body):
+        """Rewrite one comment on a share post."""
+        self._require_share('a share comment edit', 'comments')
+        return Summary.from_json(
+            self._discussion('share', int(share_id), f'comments/{int(comment_id)}',
+                             {'body': str(body)}, 'a share comment edit'))
+
+    def delete_share_comment(self, share_id, comment_id):
+        """Delete one comment on a share post."""
+        self._require_share('a share comment delete', 'comments')
+        return Summary.from_json(
+            self._discussion('share', int(share_id), f'comments/{int(comment_id)}',
+                             {'delete': True}, 'a share comment delete'))
+
+    def like_share_comment(self, share_id, comment_id):
+        """Toggle this member's like on one comment under a share post."""
+        self._require_share('a share like', 'likes')
+        return Summary.from_json(
+            self._discussion('share', int(share_id), f'like/{int(comment_id)}', {},
+                             'a share like'))
 
     def comment(self, kind, target, body):
         """Post one plain-text comment. The 1–2000 character rule is the server's to enforce."""

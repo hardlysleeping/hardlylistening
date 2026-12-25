@@ -50,6 +50,24 @@ class Wiring(unittest.TestCase):
             service.recent(store, 5)
             recent.assert_called_once_with(store, 5)
 
+    def test_shares_feed_opt_in_and_pin_delegate(self):
+        store = object()
+        with patch.object(service._activity_shares, 'share', return_value={}) as share:
+            service.share(store, 'u1', 7, 5.0)
+            share.assert_called_once_with(store, 'u1', 7, 5.0)
+        with patch.object(service._activity_shares, 'pins', return_value=[]) as pins:
+            service.pins(store, 10, 2.0)
+            pins.assert_called_once_with(store, 10, 2.0)
+        with patch.object(service._activity_shares, 'share_summaries', return_value={}) as sums:
+            service.share_summaries(store, ['1'], 'u1')
+            sums.assert_called_once_with(store, ['1'], 'u1')
+        with patch.object(service._activity_shares, 'current_pin', return_value=None) as current:
+            service.current_pin(store, 'u1', 5.0)
+            current.assert_called_once_with(store, 'u1', 5.0)
+        with patch.object(service._activity, 'feed', return_value=[]) as feed:
+            service.feed(store, 40, 100.0, 'u1', True)
+            feed.assert_called_once_with(store, 40, 100.0, 'u1', include_shares=True)
+
     def test_discussion_is_passed_through(self):
         store = object()
         member = {'id': 'u1', 'role': 'member'}

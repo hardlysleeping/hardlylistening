@@ -552,14 +552,24 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 
 #player-full:is(.queue-open,.eq-open) .pf-text{transform:translateY(calc(-1 * var(--pf-head-travel, 40px)))}
 
+/* The queue sheet lives in a stationary band under the header and above the scrub bar. It
+   slides behind that band's bottom edge and fades out there, so the close never paints over the
+   scrub, transport or foot controls. Only the panel translates: the slot itself stays put and
+   clips, with a soft bottom mask where the sheet tucks away. */
 #player-full .pf-queue-slot{position:absolute;left:0;right:0;top:var(--pf-slot-top,120px);bottom:0;
-  display:none;overflow:hidden;transform:translateY(100%);opacity:.001;pointer-events:none;
-  transition:transform .44s cubic-bezier(.25,.8,.3,1),opacity .2s linear}
+  display:none;overflow:hidden;z-index:0;pointer-events:none;
+  -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 24px),transparent 100%);
+  mask-image:linear-gradient(to bottom,#000 calc(100% - 24px),transparent 100%)}
+
+#player-full .pf-queue-slot #playback-panel.in-full{transform:translate3d(0,100%,0);opacity:0;
+  pointer-events:none;will-change:transform,opacity;
+  transition:transform .46s cubic-bezier(.22,.75,.25,1),opacity .3s ease}
 
 /* While closed the slot is taken out of the layout entirely: parked below the column it still
    counted towards the overlay's scroll area, so the player could be scrolled into empty space.
    showFullQueue() flips it to flex before the slide starts. */
-#player-full.queue-open .pf-queue-slot{transform:translateY(0);opacity:1;pointer-events:auto}
+#player-full.queue-open .pf-queue-slot{pointer-events:auto}
+#player-full.queue-open .pf-queue-slot #playback-panel.in-full{transform:translate3d(0,0,0);opacity:1;pointer-events:auto}
 
 /* With the queue open the column starts at the top (under the close chevron) instead of
    centring, so the header really lands at the top edge. */
@@ -770,7 +780,8 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
    can never paint over the transport buttons. */
 #player-full .pf-queue-slot{overflow:hidden;z-index:0}
 
-#player-full .pf-seek,#player-full .pf-transport,#player-full .pf-foot{position:relative;z-index:2}
+#player-full .pf-seek,#player-full .pf-times,#player-full .pf-ctrl,#player-full .pf-foot,
+#player-full .pf-vol{position:relative;z-index:2}
 
 /* Opening the queue must not re-flow the player: the column keeps the same box and only
    the record, header and queue move. Otherwise the transport jumps up on every click. */

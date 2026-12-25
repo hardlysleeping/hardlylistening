@@ -1837,12 +1837,13 @@ function fillSettings(st){
 // Both players paint their background from the current artwork: a dispersed glass wash
 // with a couple of glow highlights, done in CSS so it costs nothing per frame.
 function applyPlayerArtwork(){
-  const url = ($("#plart") && $("#plart").getAttribute("src")) || "";
-  const css = url ? `url("${url}")` : "none";
-  document.documentElement.style.setProperty("--player-art", css);
+  const shown = img => Boolean(img && img.getAttribute("src") && img.style.visibility !== "hidden");
+  const bar = $("#plart"), disc = $("#pfart");
+  const url = shown(bar) ? bar.getAttribute("src") : shown(disc) ? disc.getAttribute("src") : "";
+  document.documentElement.style.setProperty("--player-art", url ? `url("${url}")` : "none");
   const player = $("#player"), full = $("#player-full");
-  if (player) player.classList.toggle("has-art", !!url);
-  if (full) full.classList.toggle("has-art", !!url);
+  if (player) player.classList.toggle("has-art", shown(bar));
+  if (full) full.classList.toggle("has-art", shown(disc));
 }
 // The Albums / Artists / Songs / Playlists switch is a row of drawn icons. Each button keeps
 // its label as the accessible name and the tooltip, so nothing is lost.
@@ -2562,15 +2563,23 @@ async function socialToggle(summary){
 }
 async function socialLoad(box, after=0){
   const host = box.querySelector('.social-body');
+  const shareId = box.dataset.shareId || '';
+  const shareThread = !!shareId;
   try {
     const response = await fetch(box.dataset.social + (after ? '?after=' + after : ''));
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-    box.querySelector('summary').textContent = `Discuss (${data.comments}) · score ${data.score} · your vote ${data.vote}`;
+    if (shareThread) {
+      box.querySelector('summary').textContent = `Comments (${data.comments})`;
+      const card = typeof box.closest === 'function' ? box.closest('.actshare') : null;
+      if (card && typeof paintShareCard === 'function') paintShareCard(card, data);
+    } else {
+      box.querySelector('summary').textContent = `Discuss (${data.comments}) · score ${data.score} · your vote ${data.vote}`;
+    }
     if (!after) {
       host.replaceChildren();
       const note = document.createElement('small');
-      note.textContent = 'Shared with every approved member. Plain text only.';
+      note.textContent = shareThread ? 'Plain text only.' : 'Shared with every approved member. Plain text only.';
       host.append(note);
       const action = (label, run) => {
         const button = document.createElement('button'); button.type='button'; button.textContent=label;
@@ -2579,27 +2588,39 @@ async function socialLoad(box, after=0){
         return button;
       };
       const showError = err => { const msg=document.createElement('p');msg.textContent=err.message;host.append(msg); };
-      const mutate = async (suffix, payload) => { await api(box.dataset.social + suffix, payload); await socialLoad(box); };
-      for (const [value,label] of [[1,'▲'],[-1,'▼'],[0,'Reset vote']]) {
-        const button = action(`${label} (${value===1 ? data.up : value===-1 ? data.down : data.vote})`, () => mutate('/vote',{value}));
-        button.setAttribute('aria-pressed', String(data.vote===value));host.append(button);
-      }
-      // Votes are never anonymous: the voters are listed by name and icon, and
-      // each one opens that member's profile.
-      if ((data.voters || []).length) {
-        const strip = document.createElement('div'); strip.className = 'voters';
-        const label = document.createElement('small'); label.textContent = 'Voted:';
-        strip.append(label);
-        for (const voter of data.voters) {
-          const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'voter';
-          chip.textContent = `${profileSymbol(voter.icon)} ${voter.name} ${voter.value > 0 ? '▲' : '▼'}`;
-          chip.title = `Open ${voter.name}'s profile`;
-          chip.onclick = e => { e.preventDefault(); e.stopPropagation(); openMember(voter.id); };
-          strip.append(chip);
+      const mutate = async (suffix, payload) => {
+        await api(box.dataset.social + suffix, payload);
+        if (shareThread && suffix === '/comments' && payload && typeof payload.body === 'string' && !('delete' in payload)) shareDrafts.delete(shareId);
+        await socialLoad(box);
+      };
+      if (!shareThread) {
+        for (const [value,label] of [[1,'▲'],[-1,'▼'],[0,'Reset vote']]) {
+          const button = action(`${label} (${value===1 ? data.up : value===-1 ? data.down : data.vote})`, () => mutate('/vote',{value}));
+          button.setAttribute('aria-pressed', String(data.vote===value));host.append(button);
         }
-        host.append(strip);
+        // Votes are never anonymous: the voters are listed by name and icon, and
+        // each one opens that member's profile.
+        if ((data.voters || []).length) {
+          const strip = document.createElement('div'); strip.className = 'voters';
+          const label = document.createElement('small'); label.textContent = 'Voted:';
+          strip.append(label);
+          for (const voter of data.voters) {
+            const chip = document.createElement('button'); chip.type = 'button'; chip.className = 'voter';
+            chip.textContent = `${profileSymbol(voter.icon)} ${voter.name} ${voter.value > 0 ? '▲' : '▼'}`;
+            chip.title = `Open ${voter.name}'s profile`;
+            chip.onclick = e => { e.preventDefault(); e.stopPropagation(); openMember(voter.id); };
+            strip.append(chip);
+          }
+          host.append(strip);
+        }
       }
       const input = document.createElement('textarea');input.maxLength=2000;input.setAttribute('aria-label','New comment');
+      if (shareThread) {
+        input.value = shareDrafts.get(shareId) || '';
+        input.addEventListener('input', () => {
+          if (input.value) shareDrafts.set(shareId, input.value); else shareDrafts.delete(shareId);
+        });
+      }
       host.append(input, action('Post comment', () => mutate('/comments',{body:input.value})));
       box.socialAction = action; box.socialMutate = mutate;
     }
@@ -3040,6 +3061,11 @@ function coverArt(row){
 // Ask the server once per row for its cover: that request extracts the picture if it has never
 // been extracted and answers with the digest it registered (`X-Art-Hash`). Without this a row
 // that was never drawn has no `art_hash`, and the car would keep the provider URL.
+// The compact bar and the fullscreen disc both draw a row's cover by the same rule: the copy
+// the server stores, named by its digest, and the provider URL only until that digest is known
+// or when the stored copy fails. A row whose picture has never been extracted asks the server
+// once and is repainted when the digest lands. Any failure — including a 1x1 placeholder
+// answered with status 200 — hides the image instead of painting a broken-image glyph.
 const artAsked = new Set();
 function ensureArt(row){
   if (!row || !row.id || row.art_hash || artAsked.has(row.id)) return null;
@@ -3054,34 +3080,40 @@ function ensureArt(row){
     })
     .catch(() => null);
 }
-// The player bar draws the cover the media session publishes, by the same rule: the copy the
-// server stores, named by its digest, and the provider URL only until that digest is known.
-// The bar used to point at the provider CDN directly, so the picture on screen — and the
-// `--player-art` tint built from it — depended on SoundCloud or Apple answering. A row whose
-// picture has never been extracted asks the server once and is repainted when the digest lands.
-function paintPlayerCover(row){
-  const art = $("#plart");
-  if (!art) return;
-  const url = coverArt(row);
-  art.onerror = () => {
-    art.onerror = null;
+function paintPlayerArt(img, row, repaint){
+  if (!img) return;
+  const hide = () => {
+    // Keep the last attempted address in `src` for inspection, but hide the element so neither
+    // Safari's question-mark glyph nor a blank placeholder paints over the bar or the disc.
+    img.onerror = null;
+    img.onload = null;
+    img.style.visibility = "hidden";
+    applyPlayerArtwork();
+  };
+  img.onerror = () => {
     // A digest with nothing behind it is the one case the stored copy cannot answer: fall back
     // to the provider, and hide rather than draw a broken image when that fails too.
     const fallback = row && row.artwork ? artHQ(row.artwork) : "";
-    if (fallback && art.getAttribute("src") !== fallback){ art.src = fallback; return; }
-    art.removeAttribute("src");
-    art.style.visibility = "hidden";
-    applyPlayerArtwork();
+    const current = img.getAttribute("src") || "";
+    if (fallback && current !== fallback){ img.src = fallback; return; }
+    hide();
   };
-  if (url) art.src = url; else art.removeAttribute("src");
-  art.style.visibility = url ? "visible" : "hidden";
+  img.onload = () => {
+    if (img.naturalWidth <= 1 || img.naturalHeight <= 1) img.onerror();
+  };
+  const url = coverArt(row);
+  if (url) img.src = url; else img.removeAttribute("src");
+  img.style.visibility = url ? "visible" : "hidden";
   applyPlayerArtwork();
   if (row && !row.art_hash){
     const asked = ensureArt(row);
     if (asked && typeof asked.then === "function"){
-      asked.then(() => { if (playingId === row.id) paintPlayerCover(row); }, () => {});
+      asked.then(() => { if (playingId === row.id) repaint(); }, () => {});
     }
   }
+}
+function paintPlayerCover(row){
+  paintPlayerArt($("#plart"), row, () => paintPlayerCover(row));
 }
 function artImg(url, cls, lazy, key){
   const hq = artHQ(url);
@@ -3669,11 +3701,6 @@ function toggleSongPlayback(id){
     }
   } else playTrackNow(id);
 }
-// The row's "…" opens the same item menu the cards use.
-function openRowMenu(button, id){
-  const rect = button.getBoundingClientRect();
-  window.openItemMenu('track', id, Math.max(8, rect.right - 220), rect.bottom + 6);
-}
 let songTouchPlayedAt = -Infinity;
 function activateSongRow(event){
   if (event.type === 'dblclick' && performance.now()-songTouchPlayedAt < 500) return;
@@ -3769,9 +3796,20 @@ function playFromLibrary(id, options){
   // before `playingId` moves.
   const previousRow = wasPlaying == null ? null :
     (libQueue.find(t => t.id === wasPlaying) || (libAll || []).find(t => t.id === wasPlaying) || null);
-  // -1 means "this track is not one of the queued ones": the queue is untouched and
-  // everything in it becomes up next. Never rebuild the queue from a single play.
-  libIndex = libQueue.findIndex(t => t.id === id);
+  // -1 means "this track is not one of the queued ones". It is placed at the current spot so
+  // the songs already heard stay history and the rest stays up next; never rebuild the queue
+  // from a single play.
+  const queuedAt = libQueue.findIndex(t => t.id === id);
+  if (queuedAt >= 0){
+    libIndex = queuedAt;
+  } else if (libIndex >= 0){
+    const spot = Math.min(libIndex, libQueue.length);
+    libQueue.splice(spot, 0, row);
+    libIndex = spot;
+  } else {
+    libQueue.unshift(row);
+    libIndex = 0;
+  }
   playingId = id;
   rememberPlayed(id);
   if (typeof commitPlaybackQueue === 'function') commitPlaybackQueue();
@@ -3910,10 +3948,9 @@ function paintFullPlayer(){
   const row = libQueue.find(t => t.id === playingId) || libAll.find(t => t.id === playingId) || currentRows.find(t => t.id === playingId);
   if (!row) return;
   const art = $("#pfart");
-  // The disc label is the biggest artwork on screen, so it asks for the large render too.
-  art.onerror = () => { art.onerror = null; art.src = row.artwork || ""; };
-  art.src = row.artwork ? artHQ(row.artwork) : "";
-  art.style.visibility = row.artwork ? "visible" : "hidden";
+  // The disc label is the biggest artwork on screen, and it follows the same stored-copy-first
+  // rule as the bar: a dead provider URL must never leave a question mark on the record.
+  paintPlayerArt(art, row, () => { if (document.body.classList.contains("fullplayer")) paintFullPlayer(); });
   paintPfTitle(row.title || "Untitled");
   paintPlayerSub(row, true);
   // The guard keeps a repaint from re-fetching the same track's cues.
@@ -4649,6 +4686,7 @@ function placeSheet(el){
 
 // The queue is the same element, physically moved into the fullscreen column, so it can
 // never behave like an overlay: the page itself rearranges around it.
+let pfQueueCloseCancel = null;
 function showFullQueue(open){
   const full = document.getElementById("player-full");
   const panel = document.getElementById("playback-panel");
@@ -4666,6 +4704,7 @@ function showFullQueue(open){
   // representable) makes each difference exact and the tie resolves the same way every time.
   const snap = v => Math.round(v * 64) / 64;
   const finish = () => {
+    if (pfQueueCloseCancel){ pfQueueCloseCancel(); pfQueueCloseCancel = null; }
     slot.style.bottom = "";
     // Out of the layout again: a parked slot would extend the player's scroll area.
     slot.style.display = "none";
@@ -4676,11 +4715,13 @@ function showFullQueue(open){
     togglePlaybackPanel(false, true);
   };
   if (open){
+    if (pfQueueCloseCancel){ pfQueueCloseCancel(); pfQueueCloseCancel = null; }
     if (!panel._home) panel._home = {parent: panel.parentElement, next: panel.nextElementSibling};
     panel.classList.add("in-full");
     slot.appendChild(panel);
     slot.style.display = "flex";
     togglePlaybackPanel(true);
+    full.classList.remove("queue-open");
     if (typeof paintPlaybackQueue === "function") paintPlaybackQueue();
     // How far the stack travels = the record's height. It can measure 0 while artwork is
     // still loading, so fall back to the record's layout width (aspect-ratio 1) or the
@@ -4691,7 +4732,7 @@ function showFullQueue(open){
     // the top separately, so neither depends on the other's size.
     placeSheet(slot);
     // Establish the start values, then move both in the same frame.
-    void getComputedStyle(slot).transform;
+    void getComputedStyle(panel).transform;
     requestAnimationFrame(() => {
       full.classList.add("queue-open");
       // Deterministic scroll box: the list is capped to the space left under the
@@ -4714,17 +4755,23 @@ function showFullQueue(open){
   // equalizer took the column in the same gesture — then the title stays where it is.
   const text = document.querySelector("#player-full .pf-text");
   if (text && !full.classList.contains("eq-open")) text.style.transform = "";
+  let guard = 0;
+  const cleanup = () => {
+    panel.removeEventListener("transitionend", done);
+    clearTimeout(guard);
+    if (pfQueueCloseCancel === cleanup) pfQueueCloseCancel = null;
+  };
   const done = event => {
     // The slot rides two transitions, and opacity finishes in 200 ms against the move's
     // 440 ms. Unmounting on the first one cut the sheet off two thirds of the way down and
     // dropped it out of sight mid-travel; only the transform ends the close.
-    if (event && (event.target !== slot || event.propertyName !== "transform")) return;
-    slot.removeEventListener("transitionend", done);
-    clearTimeout(guard);
+    if (event && (event.target !== panel || event.propertyName !== "transform")) return;
+    cleanup();
     finish();
   };
-  const guard = setTimeout(done, 700);
-  slot.addEventListener("transitionend", done);
+  guard = setTimeout(done, 760);
+  pfQueueCloseCancel = cleanup;
+  panel.addEventListener("transitionend", done);
 }
 $("#pfclose").onclick = closeFullPlayer;
 $("#pfplay").onclick = playerToggle;
@@ -6851,7 +6898,7 @@ if (location.search) loadLibrarySnapshot().then(applyDeepLink).catch(() => {});
       entry("Play next", () => queueSong(id, true), !playable);
       entry("Add to queue", () => queueSong(id), !playable);
       entry("Add to playlist…", () => openPlaylistEditor(id));
-      entry("Boost to top of Feed (24h)", () => boostTrack(id));
+      entry("Share to Activity", () => shareTrack(id));
       entry(saved ? "Remove from library" : "Add to library", () => toggleListeningSave("track", id), !listeningSaves);
       // A wrong file is fixed where the file is used: Repository/Library rows, cover tiles
       // and the queue all reach the same dialog. Local imports have no download job, so

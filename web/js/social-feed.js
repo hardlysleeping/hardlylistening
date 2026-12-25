@@ -9,6 +9,8 @@
 */
 let activityExpiryTimer = null;
 const openDays = new Set();   // collapsed day cards stay as you left them across polls
+const openShares = new Set(); // open share comment threads survive the Feed poll
+const shareDrafts = new Map(); // share id -> unsent comment text
 let incognitoOn = false;      // the account-wide toggle, owned by the server
 let incognitoSaving = false;
 
@@ -98,6 +100,7 @@ function actLine(item){
     case "playlist_edit": return `${who} edited the playlist <b>${esc(item.playlist || item.detail)}</b>`;
     case "playlist_delete": return `${who} deleted the playlist <b>${esc(item.detail)}</b>`;
     case "boost": return `${who} boosted ${track} to the top of the Feed`;
+    case "share": return `${who} shared ${track}`;
     // Every kind above is handled; this only catches an event added later, and says
     // so instead of a shrug.
     default: return `${who} was active`;
@@ -181,7 +184,107 @@ function actDayCard(item){
   </div>`;
 }
 
+// ---- Share cards: a lasting post, with reactions and its own comment thread ------
+function shareTrackLine(item){
+  const track = item.track || {};
+  const title = `<b>${esc(track.title || "a song")}</b>`;
+  return track.artist_name ? `${title} — ${esc(track.artist_name)}` : title;
+}
+
+function shareLeft(seconds){
+  const s = Math.max(0, Number(seconds) || 0);
+  return s >= 3600 ? `${Math.ceil(s / 3600)}h left` : `${Math.ceil(s / 60)}m left`;
+}
+
+function shareWhen(item, now){
+  const until = Number(item.pinned_until || 0);
+  if (item.pinned && until > now) return `Pinned at the top · ${shareLeft(until - now)}`;
+  return ago(item.ts);
+}
+
+// Keep the header in step with a vote or a comment count, in place: the feed is not reloaded.
+function paintShareCard(card, summary){
+  if (!card || !summary) return;
+  const score = card.querySelector(".actshare-score");
+  if (score && summary.score != null) score.textContent = String(Number(summary.score) || 0);
+  const vote = Number(summary.vote || 0);
+  card.querySelectorAll("[data-share-vote]").forEach(button => {
+    const value = Number(button.dataset.shareVote);
+    if (value === 0) { button.hidden = vote === 0; return; }
+    button.classList.toggle("on", vote === value);
+    button.setAttribute("aria-pressed", String(vote === value));
+  });
+  if (summary.comments != null) {
+    const label = card.querySelector(".actshare-thread summary");
+    if (label) label.textContent = `Comments (${Number(summary.comments) || 0})`;
+  }
+}
+
+function actShareCard(item){
+  const id = Number(item.id);
+  const s = item.summary || {};
+  const vote = Number(s.vote || 0);
+  const score = Number(s.score || 0);
+  const comments = Number(s.comments || 0);
+  const when = shareWhen(item, Date.now() / 1000);
+  return `<div class="actrow actshare" data-share-id="${id}" data-ts="${Number(item.ts || 0)}"
+      data-pinned-until="${Number(item.pinned_until || 0)}" data-pinned="${item.pinned ? "true" : "false"}">
+    <div class="actline">${actWho(item)} shared ${shareTrackLine(item)}</div>
+    <div class="actshare-meta">
+      <span class="acttime">${esc(when)}</span>
+      <span class="actshare-actions" role="group" aria-label="Share reactions">
+        <button type="button" class="actshare-vote up${vote === 1 ? " on" : ""}" data-share-vote="1"
+          aria-pressed="${vote === 1}" aria-label="Vote up" title="Vote up">▲</button>
+        <b class="actshare-score">${score}</b>
+        <button type="button" class="actshare-vote down${vote === -1 ? " on" : ""}" data-share-vote="-1"
+          aria-pressed="${vote === -1}" aria-label="Vote down" title="Vote down">▼</button>
+        <button type="button" class="actshare-clear" data-share-vote="0"${vote === 0 ? " hidden" : ""}
+          title="Clear your vote">Clear</button>
+      </span>
+    </div>
+    <details class="social actshare-thread" data-social="/api/social/share/${id}" data-share-id="${id}"
+      onclick="event.stopPropagation()">
+      <summary onclick="event.preventDefault();event.stopPropagation();shareToggle(this)">Comments (${comments})</summary>
+      <div class="social-body"></div>
+    </details>
+  </div>`;
+}
+
+async function shareToggle(summary){
+  const box = summary.parentElement;
+  const id = String(box.dataset.shareId || "");
+  box.open = !box.open;
+  if (box.open) { if (id) openShares.add(id); await socialLoad(box); }
+  else if (id) openShares.delete(id);
+}
+
+// Snapshot the open threads and any unsent comment text just before a poll repaints the list.
+function captureShareThreads(list){
+  list.querySelectorAll(".actshare-thread").forEach(box => {
+    const id = String(box.dataset.shareId || "");
+    if (!id) return;
+    if (box.open) openShares.add(id); else openShares.delete(id);
+    const input = box.querySelector("textarea");
+    if (input) {
+      if (input.value) shareDrafts.set(id, input.value);
+      else shareDrafts.delete(id);
+    }
+  });
+}
+
+async function restoreShareThreads(list){
+  for (const box of list.querySelectorAll(".actshare-thread")) {
+    const id = String(box.dataset.shareId || "");
+    if (!id || !openShares.has(id)) continue;
+    box.open = true;
+    await socialLoad(box);
+    const input = box.querySelector("textarea");
+    if (input && shareDrafts.has(id)) input.value = shareDrafts.get(id);
+  }
+}
+
 function actCard(item){
+  if (item.kind === "share") return actShareCard(item);
   if (item.kind === "boost") {
     const seconds = Math.max(0, Number(item.expires_at || 0) - Date.now()/1000);
     const left = seconds >= 3600 ? `${Math.ceil(seconds/3600)}h left` : `${Math.ceil(seconds/60)}m left`;
@@ -223,7 +326,25 @@ function bindActivityCards(list){
     const rest = button.previousElementSibling;
     if (rest) rest.hidden = false;
     button.remove();
-  });}
+  });
+  list.querySelectorAll(".actshare").forEach(card => {
+    const id = Number(card.dataset.shareId);
+    card.querySelectorAll("[data-share-vote]").forEach(button => {
+      button.onclick = async event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const value = Number(button.dataset.shareVote);
+        const actions = card.querySelector(".actshare-actions");
+        if (actions) actions.querySelectorAll("button").forEach(b => b.disabled = true);
+        try {
+          const summary = await api(`/api/social/share/${id}/vote`, {value});
+          paintShareCard(card, summary);
+        } catch (e) { showToast(e.message || "Could not save that vote"); }
+        finally { if (actions) actions.querySelectorAll("button").forEach(b => b.disabled = false); }
+      };
+    });
+  });
+}
 
 // ---- Feed sections: Activity | Popular --------------------------------------
 // One play log, two readings: Activity is the log itself, Popular is the chart built
@@ -348,31 +469,34 @@ async function loadActivity(){
   const err = $("#acterr");
   loadIncognito();
   try {
-    const r = await fetch("/api/activity?limit=80", {cache: "no-store"});
+    const r = await fetch("/api/activity?limit=80&shares=1", {cache: "no-store"});
     const data = await r.json();
     if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
     err.textContent = "";
+    const list = $("#activitylist");
+    captureShareThreads(list);
     // actCard escapes every database-derived name/title before returning this HTML.
-    $("#activitylist").innerHTML = (data.items || []).length
+    list.innerHTML = (data.items || []).length
       ? data.items.map(actCard).join("")
       : `<div class="empty">Nothing yet — plays, additions and playlist edits land here.</div>`;
     clearTimeout(activityExpiryTimer);
-    const nearestExpiry = (data.items || []).filter(i => i.kind === 'boost').reduce((min, i) => Math.min(min, Number(i.expires_at) || min), Infinity);
+    const now = Date.now() / 1000;
+    const expiries = (data.items || []).map(item =>
+      item.kind === "share" && item.pinned ? Number(item.pinned_until || 0) :
+      item.kind === "boost" ? Number(item.expires_at || 0) : NaN
+    ).filter(at => Number.isFinite(at) && at > now);
+    const nearestExpiry = expiries.length ? Math.min(...expiries) : Infinity;
     if (Number.isFinite(nearestExpiry)) activityExpiryTimer = setTimeout(() => loadActivity(), Math.max(50, nearestExpiry*1000-Date.now()+100));
-    const list = $("#activitylist");
     bindActivityCards(list);
-    bindActivityCards(list);
+    await restoreShareThreads(list);
   } catch (e) { err.textContent = e.message; }
 }
 
-async function boostTrack(trackId){
+async function shareTrack(trackId){
   try {
-    const result = await api('/api/boost', {track_id:Number(trackId)});
+    await api('/api/share', {track_id:Number(trackId)});
     await loadActivity();
-    const status = result.boost?.swapped ? 'Boost switched; its original 24-hour expiry stays.'
-      : result.boost?.already_active ? 'That song already has your active boost; its expiry is unchanged.'
-      : 'Song boosted to the top of the Feed for 24 hours.';
-    showToast(status);
+    showToast('Shared to Activity · pinned for 24 hours.');
   } catch(e) { showToast(e.message); }
 }
 

@@ -34,7 +34,7 @@
     selected?: boolean;
     selectionMode?: boolean;
     onselect?: () => void;
-    onaction?: (opener: HTMLElement) => void;
+    onaction?: (opener: HTMLElement, point?: { x: number; y: number }) => void;
     /** Present where this row can be dropped from the list it is shown in. */
     onremove?: () => void;
   }
@@ -59,12 +59,13 @@
     if (!onaction || event.button !== 0 || (event.pointerType !== "touch" && event.pointerType !== "pen")) return;
     if ((event.target as HTMLElement).closest("button, input, a")) return;
     const opener = event.currentTarget as HTMLElement;
-    pointerStart = { x: event.clientX, y: event.clientY, id: event.pointerId, type: event.pointerType };
+    const point = { x: event.clientX, y: event.clientY };
+    pointerStart = { x: point.x, y: point.y, id: event.pointerId, type: event.pointerType };
     cancelPress();
     pressTimer = setTimeout(() => {
       pressTimer = null;
       suppressClick = true;
-      onaction(opener);
+      onaction(opener, point);
     }, 480);
   }
 
@@ -188,20 +189,6 @@
   </button>
 {/snippet}
 
-{#snippet menuButton()}
-  {#if onaction}
-    <button
-      type="button"
-      class="rowmore song-action-trigger"
-      class:snext={card}
-      class:card-more={card}
-      aria-label={`Actions for ${song.title}`}
-      title="Song actions"
-      onclick={(event) => { event.stopPropagation(); onaction?.(event.currentTarget as HTMLElement); }}
-    >⋯</button>
-  {/if}
-{/snippet}
-
 {#if card && compact}
   <div class="compact-card-host" class:expanded style:height={expanded ? `${compactHeight}px` : "auto"}>
     {@render rowContent()}
@@ -232,7 +219,10 @@
   onpointerup={pointerEnd}
   onpointercancel={pointerEnd}
   oncontextmenu={(event) => {
-    if (onaction) { event.preventDefault(); onaction(event.currentTarget as HTMLElement); }
+    if (onaction) {
+      event.preventDefault();
+      onaction(event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });
+    }
   }}
   onkeydown={keyboard}
 >
@@ -252,7 +242,6 @@
     {/if}
     {#if card}
       {@render nextButton()}
-      {@render menuButton()}
       {#if current}<span class="nowbars" aria-hidden="true"><i></i><i></i><i></i></span>{/if}
     {/if}
   </div>
@@ -270,9 +259,7 @@
     <div class="rowacts">
       {@render downloadButton()}
       {@render likeButton()}
-      {#if onaction}
-        {@render menuButton()}
-      {:else}
+      {#if !onaction}
         {@render playButton()}
         {@render nextButton()}
       {/if}
@@ -318,7 +305,6 @@
     border: 0;
     background: transparent;
   }
-  .songrow .rowacts > :global(.rowmore) { font-size: 20px; }
   .songcard .sdl { padding: 0 3px; }
   .compact-card-host { position: relative; min-width: 0; }
   .compact-card-host.expanded > .songcard { position: absolute; inset: 0 0 auto; width: 100%; z-index: 6; }
@@ -330,13 +316,6 @@
   .songrow .sdl.on { color: var(--accent); opacity: 1; }
   .songrow .sdl.failed { color: var(--err); }
 
-  /* Menu in the opposite corner from the website's play-next chip. */
-  .songcard .thumb .card-more {
-    left: auto;
-    right: var(--chip);
-    font-size: 20px;
-    line-height: 1;
-  }
   .songrow:not(.songcard) .thumb .kept-badge.cardmark {
     position: absolute;
     top: 2px;

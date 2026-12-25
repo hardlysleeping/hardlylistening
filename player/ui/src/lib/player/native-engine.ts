@@ -66,10 +66,24 @@ export class NativeAudioEngine implements AudioEngine {
     }
   }
 
-  /** The queue, as ids in the order they will play. A repeat change does not pass through here. */
+  /**
+   * The queue, as ids in order plus plain display metadata. No stream or cover address is sent:
+   * `artwork` is the server's cover id, which Rust resolves only inside the native player.
+   */
   setQueue(songs: readonly Song[], order: readonly number[], repeat: Repeat): void {
-    const ids = order.map((at) => songs[at]?.id).filter((id): id is string => typeof id === "string");
-    void this.#invoke("native_audio_queue", { ids, repeat });
+    const entries = order
+      .map((at) => songs[at])
+      .filter((song): song is Song => typeof song?.id === "string");
+    const tracks = entries.map((song) => ({
+      id: song.id,
+      title: song.title ?? "",
+      artist: song.artist ?? "",
+      album: song.album ?? "",
+      albumArtist: song.albumArtist ?? "",
+      duration: typeof song.duration === "number" && Number.isFinite(song.duration) ? song.duration : null,
+      artwork: song.coverArt ?? null,
+    }));
+    void this.#invoke("native_audio_queue", { ids: entries.map((song) => song.id), repeat, tracks });
   }
 
   playAt(index: number): void {

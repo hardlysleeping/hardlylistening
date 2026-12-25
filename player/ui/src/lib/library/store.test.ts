@@ -9,9 +9,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Library, HISTORY_CHANGED_MESSAGE, HISTORY_FRESH_MS } from "./store.svelte";
 import type { Album, Artist, MusicServer, Playlist, SearchResults } from "../subsonic";
-import { SubsonicError } from "../subsonic";
+import { SubsonicError, TransportError } from "../subsonic";
 import { HISTORY_REASONS, type PlayHistory } from "../hardly/history";
 import { INCOGNITO_UPDATE_MESSAGE } from "../hardly/incognito";
+import { SHARE_UPDATE_MESSAGE } from "../hardly/social";
 import { filterUnheard } from "../hardly/shuffleRules";
 
 function album(id: string): Album {
@@ -859,14 +860,269 @@ describe("play history cache", () => {
     expect(loaded.history.lastPlayed).toEqual({ "1": AS_OF - 100 });
   });
 
-  it("does nothing when there is no cached history to patch", async () => {
+  it("records a play on this device even before any history was read", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
     const history = vi.fn(async () => historyOf({ "1": 900 }));
     const server = fake({ history, historySupport: () => "available" });
     const library = new Library();
     library.attach(server, { refresh: false });
-    expect(() => library.noteScrobble("s-new")).not.toThrow();
+
+    library.noteScrobble("s-new");
+    expect(library.historyAvailability(true)).toEqual({ state: "available", reason: "" });
+    const offline = await library.loadHistory(true);
+    expect(offline.history.lastPlayed).toEqual({ "s-new": AS_OF });
+    expect(history).not.toHaveBeenCalled();
+  });
+
+  it("does not enable shuffle rules on a server with no history extension", () => {
+    const library = new Library();
+    library.attach(fake({ historySupport: () => "plain" }), { refresh: false });
+    library.noteScrobble("s-new");
+    expect(library.historyAvailability()).toEqual({ state: "plain", reason: HISTORY_REASONS.plain });
+    expect(library.snapshot().history).toBeUndefined();
+  });
+
+  it("writes history into the snapshot and restores it for an offline launch", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
+    let stored: string | null = null;
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "cache_get") return stored;
+      if (command === "cache_put") stored = String(args?.["value"] ?? "");
+      return null;
+    });
+    const server = fake({ history: vi.fn(async () => historyOf({ "1": AS_OF - 100 })), historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
     await library.loadHistory();
-    expect(history).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date(1_000_000_000 + 60_000));
+    library.noteScrobble("s-new");
+    await library.save();
+    expect(library.snapshot().history).toMatchObject({ fetchedAt: 1_000_000_000, lastPlayed: { "s-new": AS_OF + 60 } });
+    library.detach();
+
+    vi.setSystemTime(new Date(1_000_000_000 + 120_000));
+    const offline = new Library();
+    offline.attach(fake({ history: vi.fn(async () => null), historySupport: () => "available" }), { accountId: "acc_1", invoke, refresh: false });
+    await offline.restore();
+    expect(offline.historyAvailability(true)).toEqual({ state: "available", reason: "" });
+    const restored = await offline.loadHistory(true);
+    expect(restored.history.lastPlayed).toEqual({ "1": AS_OF - 100, "s-new": AS_OF + 60 });
+    expect(restored.now).toBe(AS_OF + 120);
+  });
+});
+
+describe("writes accepted on this device", () => {
+  it("keeps a like when the network drops, coalesces toggles, and replays it on reconnect", async () => {
+    let offline = true;
+    const serverStars = new Set<string>();
+    const star = vi.fn(async (id: string) => {
+      if (offline) throw new TransportError("The server is unreachable");
+      serverStars.add(id);
+    });
+    const unstar = vi.fn(async (id: string) => {
+      if (offline) throw new TransportError("The server is unreachable");
+      serverStars.delete(id);
+    });
+    const starred = vi.fn(async () => ({
+      artists: [],
+      albums: [],
+      songs: [...serverStars].map((id) => ({ id, title: `Song ${id}` })),
+    }));
+    const server = fake({ star, unstar, starred });
+    const { invoke } = device(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+
+    expect(await library.toggleStar("song", "s1")).toBe(true);
+    expect(await library.toggleStar("song", "s1")).toBe(false);
+    expect(await library.toggleStar("song", "s1")).toBe(true);
+    expect(library.starredIds.has("s1")).toBe(true);
+    expect(library.pendingCount).toBe(1);
+    expect(library.pending).toEqual([{ type: "star", target: "song", id: "s1", on: true }]);
+    expect(library.error).toBeNull();
+
+    offline = false;
+    await library.flushPending();
+    expect(star).toHaveBeenLastCalledWith("s1");
+    expect(library.pendingCount).toBe(0);
+    expect(library.starredIds.has("s1")).toBe(true);
+    expect(library.error).toBeNull();
+  });
+
+  it("restores a queued like from the device snapshot", async () => {
+    let stored: string | null = null;
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "cache_get") return stored;
+      if (command === "cache_put") stored = String(args?.["value"] ?? "");
+      return null;
+    });
+    const server = fake({
+      star: vi.fn(async () => { throw new TransportError("The server is unreachable"); }),
+      starred: vi.fn(async () => EMPTY_RESULTS),
+    });
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    await library.toggleStar("song", "s1");
+    await library.save();
+    library.detach();
+
+    const restored = new Library();
+    restored.attach(fake({ starred: vi.fn(async () => EMPTY_RESULTS) }), { accountId: "acc_1", invoke, refresh: false });
+    await restored.restore();
+    expect(restored.pendingCount).toBe(1);
+    expect(restored.starredIds.has("s1")).toBe(true);
+    expect(restored.snapshot().pending).toEqual([{ type: "star", target: "song", id: "s1", on: true }]);
+  });
+
+  it("drops and reverts a queued like when the server refuses it", async () => {
+    let offline = true;
+    const server = fake({
+      star: vi.fn(async () => {
+        if (offline) throw new TransportError("The server is unreachable");
+        throw new SubsonicError(70, "That song is gone");
+      }),
+      starred: vi.fn(async () => EMPTY_RESULTS),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    await library.toggleStar("song", "s1");
+    expect(library.pendingCount).toBe(1);
+    offline = false;
+    await library.flushPending();
+    expect(library.pendingCount).toBe(0);
+    expect(library.error).toBe("That song is gone");
+    expect(library.starredIds.has("s1")).toBe(false);
+  });
+
+  it("keeps a new playlist and its songs on this device, then replays both in order", async () => {
+    let offline = true;
+    const updatePlaylist = vi.fn(async () => {
+      if (offline) throw new TransportError("The server is unreachable");
+    });
+    const server = fake({
+      createPlaylist: vi.fn(async (name: string) => {
+        if (offline) throw new TransportError("The server is unreachable");
+        return { id: "real1", name, entry: [] };
+      }),
+      updatePlaylist,
+      playlist: vi.fn(async (id: string) => ({
+        id, name: "Road trip", entry: [{ id: "s1", title: "Song 1" }], songCount: 1,
+      })),
+      playlists: vi.fn(async () => [{ id: "real1", name: "Road trip", songCount: 1 }]),
+    });
+    const { invoke } = device(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    library.songs = [{ id: "s1", title: "Song 1" }];
+
+    const made = await library.createPlaylist("Road trip");
+    expect(made?.id).toMatch(/^pending-playlist-/);
+    expect(library.playlist?.id).toBe(made?.id);
+    expect(library.pendingCount).toBe(1);
+
+    expect(await library.editPlaylistById(made!.id, { add: "s1" })).toBe(true);
+    expect(updatePlaylist).not.toHaveBeenCalled();
+    expect(library.playlist?.entry?.map((song) => song.id)).toEqual(["s1"]);
+    expect(library.pendingCount).toBe(2);
+
+    // A server list refresh while offline keeps the locally-made playlist, and opening it or
+    // refreshing its detail does not ask the server for an id it cannot know.
+    await library.loadPlaylists(true);
+    expect(library.playlists.some((entry) => entry.id === made!.id)).toBe(true);
+    expect(await library.openPlaylist(made!.id)).toMatchObject({ id: made!.id });
+    await library.refreshPlaylist(made!.id);
+    expect(library.error).toBeNull();
+    expect(library.playlist?.entry?.map((song) => song.id)).toEqual(["s1"]);
+
+    offline = false;
+    await library.flushPending();
+    expect(server.createPlaylist).toHaveBeenCalledWith("Road trip");
+    expect(updatePlaylist).toHaveBeenCalledWith("real1", { add: "s1" });
+    expect(library.pendingCount).toBe(0);
+    expect(library.playlist?.id).toBe("real1");
+    expect(library.playlist?.entry?.map((song) => song.id)).toEqual(["s1"]);
+    expect(library.error).toBeNull();
+  });
+
+  it("keeps a queued like painted when the liked list refreshes", async () => {
+    const server = fake({
+      star: vi.fn(async () => { throw new TransportError("The server is unreachable"); }),
+      starred: vi.fn(async () => EMPTY_RESULTS),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    library.songs = [{ id: "s1", title: "Song 1" }];
+
+    expect(await library.toggleStar("song", "s1")).toBe(true);
+    expect(library.pendingCount).toBe(1);
+    await library.loadStarred(true);
+    expect(library.starredIds.has("s1")).toBe(true);
+    expect(library.starred.songs.map((song) => song.id)).toEqual(["s1"]);
+  });
+
+  it("keeps queued playlist edits on a refreshed list and reopened detail", async () => {
+    let offline = true;
+    const server = fake({
+      updatePlaylist: vi.fn(async () => {
+        if (offline) throw new TransportError("The server is unreachable");
+      }),
+      playlist: vi.fn(async (id: string) => ({ id, name: "List p1", entry: [], songCount: 0 })),
+      playlists: vi.fn(async () => [{ id: "p1", name: "List p1", songCount: 0 }]),
+    });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    library.songs = [{ id: "s2", title: "Song 2" }];
+    await library.openPlaylist("p1");
+
+    expect(await library.editPlaylistById("p1", { name: "Renamed" })).toBe(true);
+    expect(await library.editPlaylistById("p1", { add: "s2" })).toBe(true);
+    expect(library.pendingCount).toBe(2);
+
+    await library.loadPlaylists(true);
+    expect(library.playlists.find((entry) => entry.id === "p1")).toMatchObject({
+      name: "Renamed", songCount: 1,
+    });
+    await library.openPlaylist("p1");
+    expect(library.playlist).toMatchObject({ name: "Renamed" });
+    expect(library.playlist?.entry?.map((song) => song.id)).toEqual(["s2"]);
+
+    offline = false;
+    await library.flushPending();
+    expect(library.pendingCount).toBe(0);
+  });
+
+  it("applies and replays an edit to an existing playlist while offline", async () => {
+    let offline = true;
+    const updatePlaylist = vi.fn(async () => {
+      if (offline) throw new TransportError("The server is unreachable");
+    });
+    const server = fake({
+      updatePlaylist,
+      playlist: vi.fn(async (id: string) => ({
+        id, name: "List p1",
+        entry: offline ? [{ id: "s1", title: "Song 1" }] : [{ id: "s1", title: "Song 1" }, { id: "s2", title: "Song 2" }],
+      })),
+      playlists: vi.fn(async () => [{ id: "p1", name: "List p1", songCount: 2 }]),
+    });
+    const { invoke } = device(null);
+    const library = new Library();
+    library.attach(server, { accountId: "acc_1", invoke, refresh: false });
+    library.songs = [{ id: "s2", title: "Song 2" }];
+    await library.openPlaylist("p1");
+
+    expect(await library.editPlaylist({ add: "s2" })).toBe(true);
+    expect(library.pendingCount).toBe(1);
+    expect(library.playlist?.entry?.map((song) => song.id)).toEqual(["s1", "s2"]);
+    expect(library.error).toBeNull();
+
+    offline = false;
+    await library.flushPending();
+    expect(updatePlaylist).toHaveBeenLastCalledWith("p1", { add: "s2" });
+    expect(library.pendingCount).toBe(0);
+    expect(library.playlist?.entry?.map((song) => song.id)).toEqual(["s1", "s2"]);
   });
 });
 
@@ -1019,5 +1275,103 @@ describe("incognito setting", () => {
     expect(library.incognito).toMatchObject({
       available: false, support: "plain", enabled: false, busy: false, error: "",
     });
+  });
+});
+
+describe("activity shares", () => {
+  const summary = { score: 2, up: 3, down: 1, vote: 1, comments: 4 };
+  const receipt = {
+    id: 5,
+    ts: 10,
+    pinnedUntil: 20,
+    track: { id: 9, title: "Song", artist: "Art" },
+    summary,
+  };
+  const thread = { id: 5, summary, items: [], nextAfter: null };
+  const answer = { id: 5, summary };
+  const capable = (overrides: Partial<MusicServer> = {}) =>
+    fake({
+      shareSupport: vi.fn(() => "available" as const),
+      shareSong: vi.fn(async () => receipt),
+      share: vi.fn(async () => thread),
+      reactToShare: vi.fn(async () => answer),
+      shareComments: vi.fn(async () => thread),
+      commentOnShare: vi.fn(async () => answer),
+      likeShareComment: vi.fn(async () => answer),
+      ...overrides,
+    });
+
+  it("forwards every share read and write to the server", async () => {
+    const server = capable();
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    expect(library.shareSupport()).toBe("available");
+
+    expect(await library.shareSong("abc")).toEqual(receipt);
+    expect(server.shareSong).toHaveBeenCalledWith("abc");
+    expect(await library.share(5)).toEqual(thread);
+    expect(server.share).toHaveBeenCalledWith(5);
+    expect(await library.reactToShare(5, -1)).toEqual(answer);
+    expect(server.reactToShare).toHaveBeenCalledWith(5, -1);
+    expect(await library.shareComments(5, 11)).toEqual(thread);
+    expect(server.shareComments).toHaveBeenCalledWith(5, 11);
+    expect(await library.commentOnShare(5, "hi", 11, true)).toEqual(answer);
+    expect(server.commentOnShare).toHaveBeenCalledWith(5, "hi", 11, true);
+    expect(await library.likeShareComment(5, 11)).toEqual(answer);
+    expect(server.likeShareComment).toHaveBeenCalledWith(5, 11);
+  });
+
+  it("drops a stale share answer after the account changed", async () => {
+    let resolveOld!: (value: typeof receipt) => void;
+    const old = capable({
+      shareSong: vi.fn(() => new Promise<typeof receipt>((done) => { resolveOld = done; })),
+    });
+    const fresh = capable();
+    const library = new Library();
+    library.attach(old, { refresh: false });
+    const pending = library.shareSong("1");
+
+    library.attach(fresh, { refresh: false });
+    resolveOld(receipt);
+    expect(await pending).toBeNull();
+    expect(await library.shareSong("1")).toEqual(receipt);
+    expect(fresh.shareSong).toHaveBeenCalledTimes(1);
+  });
+
+  it("swallows a stale failure after the account changed", async () => {
+    let rejectOld!: (error: Error) => void;
+    const old = capable({
+      share: vi.fn(() => new Promise<typeof thread>((_, fail) => { rejectOld = fail; })),
+    });
+    const library = new Library();
+    library.attach(old, { refresh: false });
+    const pending = library.share(5);
+
+    library.attach(capable(), { refresh: false });
+    rejectOld(new Error("late refusal"));
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it("hides share commands on servers without hardlyShare", async () => {
+    const plain = fake();
+    const library = new Library();
+    library.attach(plain, { refresh: false });
+    expect(library.shareSupport()).toBe("plain");
+    expect(await library.shareSong("1")).toBeNull();
+    expect(await library.share(5)).toBeNull();
+    expect(await library.reactToShare(5, 1)).toBeNull();
+    expect(await library.shareComments(5, 0)).toBeNull();
+    expect(await library.commentOnShare(5, "hi")).toBeNull();
+    expect(await library.likeShareComment(5, 11)).toBeNull();
+    library.detach();
+    expect(library.shareSupport()).toBe("plain");
+
+    const outdated = capable({
+      shareSupport: vi.fn(() => "outdated" as const),
+      shareSong: vi.fn(async () => { throw new Error(SHARE_UPDATE_MESSAGE); }),
+    });
+    library.attach(outdated, { refresh: false });
+    expect(library.shareSupport()).toBe("outdated");
+    await expect(library.shareSong("1")).rejects.toThrow(SHARE_UPDATE_MESSAGE);
   });
 });

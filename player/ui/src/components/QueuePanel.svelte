@@ -1,17 +1,16 @@
 <script lang="ts">
-  /* Up next: the host's `#playback-panel`, in the fullscreen player's queue slot.
+  /* Queue: the host's `#playback-panel`, in the fullscreen player's queue slot.
    *
-   * The heading, the count, the broom, the "now" row and the row itself are the host's markup
-   * and classes; `playback-queue.css` is imported by the app's stylesheet entry point. What is
-   * gone is the "recently played" drawer, which is a host listening history, and the drag handle,
-   * because a reorder that is not wired is a control that lies.
+   * One scrollable list holds the whole order: already-passed songs first, the current song
+   * inline as a marked read-only row, then Up next. The panel opens and jumps anchored at the
+   * current song, so scrolling up reveals passed entries and tapping any row plays that absolute
+   * order position. The heading, count, broom, now row and row classes are the host's markup;
+   * `playback-queue.css` is imported by the app's stylesheet entry point. What is gone is the
+   * "recently played" drawer, which is a host listening history.
    *
-   * The host's per-row Remove panel is also gone: it is revealed by a horizontal swipe, and this
-   * client carries no swipe controller, so the 92 px red panel stayed parked just inside each
-   * row's clipped edge — a red sliver at the right of every queued song, reading as an error on
-   * rows that were fine. Removal is now a `×` of its own, which is a control a mouse and a thumb
-   * can both reach, and it calls the same `removeUpNext(position)`.
-   *
+   * Only upcoming rows are editable — the passed rows and the current song have no handle, no
+   * × and no Alt+arrow handler — so a reorder can never cross the playhead. Removal is a `×` of its
+   * own, which a mouse and a thumb can both reach, and it calls `removeUpNext(position)`.
    * Reordering has two paths, as it does on the host. Alt with Up/Down moves a row one place and
    * Alt with Home/End sends it to either end (`queueHost`'s own keydown in
    * `web/js/playback-queue.js`) — the path that works without a pointer, and the only one
@@ -22,8 +21,8 @@
    * alone. A cancelled gesture puts the row back; only a released drag writes an order.
    *
    * `in-full` is the class the host adds when it moves this panel into the column; here the panel
-   * has no other home, so it is always on. That class is what drops the floating card's border,
-   * radius and shadow and lets the page, not an overlay, make room for it.
+   * has no other home, so it is always on. `data-player-queue` lets the shared stylesheet style
+   * this unified layout without changing the website's own queue panel.
    */
   import { flushSync, tick } from "svelte";
   import type { PlayerStore } from "../lib/player/store.svelte";
@@ -44,6 +43,7 @@
    * `#qgrip` opened both surfaces, the sheet's listener ran first, so the player's read the queue
    * as already shut and closed the player too. */
 
+  const past = $derived(player.queuePast);
   const upNext = $derived(player.upNext);
   /** A sentence the list has to say. Empty means the paragraph is hidden, as in the host. */
   let status = $state("");
@@ -64,7 +64,7 @@
     await tick();
     /* Rows are patched by position, so without this the focus stays on the slot the song left
        behind and the next Alt+Arrow would move the wrong one. */
-    document.querySelectorAll<HTMLElement>("#playback-items .pq-row .pq-play")[target]?.focus();
+    document.querySelectorAll<HTMLElement>("#playback-items .pq-up-next .pq-play")[target]?.focus();
   }
 
   async function remove(position: number): Promise<void> {
@@ -76,7 +76,7 @@
        refocuses the same control after a queue edit; here that is whichever button took the
        removed row's place, or the one above it when the last row went, or the broom, or the
        sheet's own close button when there is nothing left to remove. */
-    const drops = document.querySelectorAll<HTMLButtonElement>("#playback-items .pq-drop");
+    const drops = document.querySelectorAll<HTMLButtonElement>("#playback-items .pq-up-next .pq-drop");
     const next =
       drops[Math.min(position, drops.length - 1)] ??
       document.querySelector<HTMLElement>("#pqclear:not([disabled])") ??
@@ -91,7 +91,7 @@
   async function clear(from: HTMLElement | null): Promise<void> {
     const keyboard = from !== null && document.activeElement === from;
     player.clearUpcoming();
-    status = "Queue cleared. Current audio is unchanged.";
+    status = "Up next cleared. Current audio is unchanged.";
     if (!keyboard) return;
     await tick();
     document.querySelector<HTMLElement>("#playback-panel .pq-close")?.focus();
@@ -111,6 +111,12 @@
     const openNow = open;
     const wasOpen = opened;
     opened = openNow;
+    if (!wasOpen && openNow) {
+      void tick().then(() => {
+        if (open) anchorCurrent();
+      });
+      return;
+    }
     if (!wasOpen || openNow) return;
     const caret = document.activeElement;
     const inside = caret === null || caret === document.body || !!caret.closest?.("#playback-panel");
@@ -134,9 +140,10 @@
    * `from`/`to` are positions in Up next, which is what the rows are — the store's `moveUpNext`
    * takes the same two numbers the keyboard path passes. */
   function rows(): HTMLElement[] {
-    return host ? [...host.querySelectorAll<HTMLElement>(".pq-row")] : [];
+    return host ? [...host.querySelectorAll<HTMLElement>(".pq-row.pq-up-next")] : [];
   }
 
+  /* One drag start for any editable row: a passed or current row has no handle and never lifts. */
   $effect(() => {
     const el = host;
     if (!el) return;
@@ -244,7 +251,7 @@
          begin a drag. The play target is a button, so it cannot be excluded by tag: it *is* the
          row's surface now, and a drag that could not start on it could not start at all. */
       if (!grip && (event.target as Element | null)?.closest(".pq-drop")) return;
-      const row = (grip ?? (event.target as Element | null))?.closest<HTMLElement>(".pq-row");
+      const row = (grip ?? (event.target as Element | null))?.closest<HTMLElement>(".pq-row.pq-up-next");
       if (!row || row.parentElement !== el) return;
       // A stale flag would swallow the next genuine tap after a drop that produced no click.
       delete el.dataset.justDragged;
@@ -281,7 +288,7 @@
     };
     // A long press belongs to the lift, not to the browser's copy/share sheet.
     const onContextMenu = (event: Event): void => {
-      if ((event.target as Element | null)?.closest(".pq-row")) event.preventDefault();
+      if ((event.target as Element | null)?.closest(".pq-row.pq-up-next")) event.preventDefault();
     };
 
     el.addEventListener("pointerdown", onDown);
@@ -298,36 +305,45 @@
     };
   });
 
+  /** Put the current row at the top of the list; the browser clamps at the scroll limits. */
+  function anchorCurrent(): void {
+    if (!host) return;
+    const now = host.querySelector<HTMLElement>("#playback-now");
+    if (!now) return;
+    const nowBox = now.getBoundingClientRect();
+    const listBox = host.getBoundingClientRect();
+    host.scrollTop += nowBox.top - listBox.top;
+  }
+
   /** A row's click, unless the click is the tail of a drag that just ended. */
-  async function play(position: number, from: HTMLElement | null): Promise<void> {
+  async function play(orderIndex: number, from: HTMLElement | null): Promise<void> {
     if (host?.dataset.justDragged === "1") {
       delete host.dataset.justDragged;
       return;
     }
-    /* A keyboard press is the case that needs a hand-off. The row plays, which takes it out of Up
-       next, so its button leaves the document and the browser drops focus to `body` — measured:
-       Enter on the second row left `document.activeElement` as BODY, outside the sheet and inside
-       the `inert` shell's shadow, so the next Tab restarted at the top of the page. The same
-       hand-off as `remove()` above: whichever button took the row's place, or the sheet's close
-       when nothing is left.
-
+    /* A keyboard press is the case that needs a hand-off. The row plays, and the acted-on
+       position becomes the inline read-only current row, so its own button leaves the document
+       and the browser drops focus to `body` — measured: Enter on a row left
+       `document.activeElement` as BODY, outside the sheet and inside the `inert` shell's shadow,
+       so the next Tab restarted at the top of the page. Focus moves to `#playback-now` (which
+       takes programmatic focus with `tabindex="-1"`), falling back to the sheet's close button.
        Chromium focuses a button on mousedown, so a pointer press arrives here with the same
-       `document.activeElement` and takes the same hand-off — measured, and it paints no ring
-       because `:focus-visible` stays false after a click. Safari does not focus a button on tap,
-       so there the test is false and nothing moves. */
-    const keyboard = from !== null && document.activeElement === from;
-    await player.playUpNext(position);
-    if (!keyboard) return;
+       `document.activeElement`; measured, and it paints no ring because `:focus-visible` stays
+       false after a click. Safari does not focus a button on tap, so there the test is false and
+       nothing moves. */
+    const focused = from !== null && document.activeElement === from;
+    await player.playQueueAt(orderIndex);
     await tick();
-    const plays = document.querySelectorAll<HTMLButtonElement>("#playback-items .pq-row .pq-play");
+    anchorCurrent();
+    if (!focused) return;
     const next =
-      plays[Math.min(position, plays.length - 1)] ??
+      document.querySelector<HTMLElement>("#playback-now") ??
       document.querySelector<HTMLElement>("#playback-panel .pq-close");
-    next?.focus();
+    next?.focus({ preventScroll: true });
   }
 </script>
 
-<aside id="playback-panel" class:open={open} class:in-full={true} aria-label="Playback queue">
+<aside id="playback-panel" data-player-queue class:open={open} class:in-full={true} aria-label="Playback queue">
   <!-- A plain header, not `<details><summary>`. The host's panel is a disclosure, and this one
        never discloses: it has no other home, so it is always open, and the two buttons beside the
        heading lived inside the summary — a summary being a control, its buttons were controls
@@ -336,15 +352,15 @@
        there is no summary left to carry it. -->
   <div id="playback-details">
     <div class="pq-head">
-      <span class="pq-heading">Up next <span id="playback-count">{upNext.length}</span></span>
+      <span class="pq-heading">Queue <span id="playback-count">{player.queue.length}</span></span>
       <span class="vh">Reordering: Alt with Up or Down moves a row one place, Alt with Home or End
         sends it to either end, or hold a row and drag it.</span>
       <button
         type="button"
         class="pq-clear"
         id="pqclear"
-        title="Clear queue"
-        aria-label="Clear queue"
+        title="Clear up next"
+        aria-label="Clear up next"
         disabled={upNext.length === 0}
         onclick={(event) => {
           event.preventDefault();
@@ -363,22 +379,40 @@
         aria-label="Close playback queue">×</button>
     </div>
 
-    <!-- The "now" line belongs to the queue, not to the title: it is the head of the play
-         order. `index` is what says a playhead exists, which is the host's own test. -->
-    {#if player.track && player.index >= 0}
-      <div id="playback-now" class="pq-now">
-        <span class="pq-live" aria-hidden="true"></span>
-        <span class="pq-name">{player.track.title}<small>{player.track.artist ?? ""}</small></span>
-        <span class="pq-tag now">now</span>
-      </div>
-    {/if}
-
     <div id="playback-items" bind:this={host}>
+      <!-- Passed entries: already heard or skipped, in order. They remain playable to jump back,
+           but are read-only otherwise — no handle, no remove and no reorder keys. Keyed by
+           absolute order position, like Up next, so a duplicate song still gets its own row. -->
+      {#each past as song, orderIndex}
+        <div class="pq-row pq-passed" data-id={song.id}>
+          <div class="pq-body">
+            <button
+              type="button"
+              class="pq-play"
+              aria-label="Play {song.title}{song.artist ? `, ${song.artist}` : ""}"
+              onclick={(event) => void play(orderIndex, event.currentTarget as HTMLElement | null)}
+            ></button>
+            <span class="pq-name">{song.title}<small>{song.artist ?? ""}</small></span>
+          </div>
+        </div>
+      {/each}
+
+      <!-- The "now" line belongs to the queue, not to the title: it is the head of the play
+           order, inline between passed and upcoming rows. `index` is what says a playhead
+           exists, which is the host's own test. Display-only: not a `.pq-row`, no controls. -->
+      {#if player.track && player.index >= 0}
+        <div id="playback-now" class="pq-now" aria-current="true" tabindex="-1">
+          <span class="pq-live" aria-hidden="true"></span>
+          <span class="pq-name">{player.track.title}<small>{player.track.artist ?? ""}</small></span>
+          <span class="pq-tag now">now</span>
+        </div>
+      {/if}
+
       <!-- Keyed by position, not by song: a queue may legitimately hold the same song twice
            ("queue next" on a song that is already up next), and a keyed each with duplicate
            keys silently drops the extra rows — the count said four while two were drawn. -->
       {#each upNext as song, position}
-        <div class="pq-row" data-id={song.id}>
+        <div class="pq-row pq-up-next" data-id={song.id}>
           <div class="pq-body">
             <!-- The row's play target, under its contents: the same box the whole row used to be,
                  and now a button rather than a `role="button"` around the grip and the `×`. A
@@ -390,7 +424,7 @@
               type="button"
               class="pq-play"
               aria-label="Play {song.title}{song.artist ? `, ${song.artist}` : ""}"
-              onclick={(event) => void play(position, event.currentTarget as HTMLElement | null)}
+              onclick={(event) => void play(player.index + 1 + position, event.currentTarget as HTMLElement | null)}
               onkeydown={(event) => {
                 if (!event.altKey) return;
                 const moves: Record<string, number> = {
@@ -428,9 +462,11 @@
               }}>×</button>
           </div>
         </div>
-      {:else}
-        <p class="hint pq-empty">Nothing up next — the queue is empty.</p>
       {/each}
+
+      {#if player.queue.length === 0}
+        <p class="hint pq-empty">Nothing up next — the queue is empty.</p>
+      {/if}
     </div>
     <p id="playback-status" role="status" aria-live="polite">{status}</p>
   </div>

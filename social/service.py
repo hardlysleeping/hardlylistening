@@ -21,6 +21,7 @@ import importlib
 
 import profiles as _profiles
 import social.activity as _activity
+import social.activity_shares as _activity_shares
 import social.boosts as _boosts
 import social.likes as _likes
 
@@ -62,11 +63,15 @@ def record(store, kind: str, member_id: str = "", track_id: int = 0, playlist_id
 
 
 def feed(store, limit: int = 80, now: float | None = None,
-         viewer: str | None = None) -> list[dict]:
-    """Active boosts first, then one collapsed card per member per day."""
-    if viewer is None:
+         viewer: str | None = None, include_shares: bool = False) -> list[dict]:
+    """Active boosts (or live share pins) first, then one collapsed day card per member."""
+    if viewer is None and not include_shares:
         return _activity.feed(store, limit, now)
-    return _activity.feed(store, limit, now, viewer)
+    if viewer is None:
+        return _activity.feed(store, limit, now, include_shares=True)
+    if not include_shares:
+        return _activity.feed(store, limit, now, viewer)
+    return _activity.feed(store, limit, now, viewer, include_shares=True)
 
 
 def listen(store, member: dict | None, track_id: int) -> None:
@@ -87,6 +92,28 @@ def current_boost(store, member_id: str, now: float | None = None) -> dict | Non
 
 def active_boosts(store, limit: int = 80, now: float | None = None) -> list[dict]:
     return _boosts.active_boosts(store, limit, now)
+
+
+# -- shares ---------------------------------------------------------------------------------------
+
+def share(store, member_id: str, track_id: int, now: float | None = None) -> dict:
+    """Create one lasting share post; the newest share holds the member's 24-hour pin."""
+    return _activity_shares.share(store, member_id, track_id, now)
+
+
+def pins(store, limit: int = 80, now: float | None = None) -> list[dict]:
+    """Every member's live share pin, newest first."""
+    return _activity_shares.pins(store, limit, now)
+
+
+def share_summaries(store, ids, viewer: str | None = None) -> dict:
+    """One batch call for the shares' scores and comment counts."""
+    return _activity_shares.share_summaries(store, ids, viewer)
+
+
+def current_pin(store, member_id: str, now: float | None = None) -> dict | None:
+    """A member's live pin in the legacy Boost shape, or None."""
+    return _activity_shares.current_pin(store, member_id, now)
 
 
 # -- discussion -----------------------------------------------------------------------------------

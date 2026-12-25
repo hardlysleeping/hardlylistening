@@ -182,6 +182,20 @@
     if (bar) return bindCompactDrag(bar, onopen);
   });
 
+  let failedSrc = $state<string | null>(null);
+  const coverUrl = $derived(player.cover && player.cover !== failedSrc ? player.cover : null);
+
+  function coverFailed() {
+    if (player.cover) failedSrc = player.cover;
+  }
+  function coverLoaded(event: Event) {
+    /* A server with no artwork can answer a 1×1 placeholder with status 200; one pixel is
+       not a cover, so hide it exactly like a failed request rather than painting an empty
+       square or letting Safari draw its broken-image glyph. */
+    const img = event.currentTarget as HTMLImageElement;
+    if (img.naturalWidth <= 1 || img.naturalHeight <= 1) failedSrc = player.cover ?? "";
+  }
+
   const repeatLabel = $derived(
     player.repeat === "one" ? "Repeat one" : player.repeat === "all" ? "Repeat queue" : "Repeat off",
   );
@@ -193,7 +207,7 @@
   class:on={!!player.track}
   class:queue-shown={queueOpen}
   class:native-volume-hidden={hideVolume}
-  class:has-art={!!player.cover}
+  class:has-art={!!coverUrl}
   class:loading={player.loading}
 >
   <button
@@ -222,7 +236,7 @@
     </span>
   {/if}
   <button class="plartwrap" id="plartwrap" title="Open album" aria-label="Open album" onclick={() => player.track?.albumId && onalbum ? onalbum(player.track.albumId, album) : onopen()}>
-    <img id="plart" alt="" src={player.cover ?? ""} style:visibility={player.cover ? "visible" : "hidden"} />
+    <img id="plart" alt="" src={coverUrl ?? ""} style:visibility={coverUrl ? "visible" : "hidden"} onerror={coverFailed} onload={coverLoaded} />
   </button>
   <div class="pmeta" id="plmeta" title="Open fullscreen player">
     <button type="button" class="ptitle" id="pltitle" aria-label="Open fullscreen player" onclick={() => onopen()} bind:this={titleEl}></button>

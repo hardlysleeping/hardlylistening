@@ -2,6 +2,11 @@
 
 Status: approved (2026-12-20, Q26 A); Q24 A and Q25 A incorporated
 
+> **Superseded in part (2026-12-24):** history now persists in the per-account device snapshot
+> (revision 1 optional `history` / `pending`), offline plays record locally whether or not the
+> server scrobble succeeds, and offline likes/playlist edits replay on reconnect. See
+> `docs/player.md` under "Play history and waiting writes live in the device snapshot".
+
 ## Intent
 
 Give the HardlyListening iPhone player a long-press on the header Shuffle button that opens a

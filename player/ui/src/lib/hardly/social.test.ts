@@ -10,10 +10,14 @@ import type { FetchLike } from "../subsonic";
 import {
   ACTIVITY_PATH,
   CAPABILITIES_PATH,
+  SHARE_INVALID_MESSAGE,
   SocialDenied,
   SocialError,
   SocialUnavailable,
   normalizeActivity,
+  normalizeShareAnswer,
+  normalizeShareReceipt,
+  normalizeShareThread,
   probeSocial,
   readActivity,
 } from "./social";
@@ -312,5 +316,103 @@ describe("reading the feed", () => {
     const failure = readActivity("https://music.example.com", available(), { fetch: stub.fetch });
     await expect(failure).rejects.toBeInstanceOf(SocialError);
     await expect(failure).rejects.toBeInstanceOf(SocialDenied);
+  });
+});
+describe("share rows and envelopes", () => {
+  it("normalizes a share row with its pin window, member, track and summary", () => {
+    const items = normalizeActivity([
+      {
+        kind: "share",
+        id: 7,
+        ts: 100.5,
+        pinned: true,
+        pinned_until: 200.5,
+        member_id: "m1",
+        member: "Alex",
+        member_icon: "star",
+        track: { id: 9, title: "Song", artist_name: "Art" },
+        summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+      },
+    ]);
+    expect(items[0]).toEqual({
+      kind: "share",
+      id: 7,
+      ts: 100.5,
+      pinned: true,
+      pinnedUntil: 200.5,
+      member: { id: "m1", name: "Alex", icon: "star" },
+      track: { id: 9, title: "Song", artist: "Art" },
+      summary: { score: 2, up: 3, down: 1, vote: 1, comments: 4 },
+    });
+  });
+
+  it("normalizes a receipt, a comment thread and a summary answer", () => {
+    const summary = { score: 1, up: 1, down: 0, vote: 1, comments: 2, voters: [] };
+    expect(
+      normalizeShareReceipt({
+        id: 5,
+        ts: 10,
+        pinned_until: 20,
+        track: { id: 1, title: "T", artist_name: "A" },
+        summary,
+      }),
+    ).toEqual({
+      id: 5,
+      ts: 10,
+      pinnedUntil: 20,
+      track: { id: 1, title: "T", artist: "A" },
+      summary: { score: 1, up: 1, down: 0, vote: 1, comments: 2 },
+    });
+
+    expect(
+      normalizeShareThread({
+        id: 5,
+        summary,
+        items: [
+          {
+            id: 11,
+            member_id: "m1",
+            name: "Alex",
+            icon: "star",
+            body: "hi",
+            created_at: "2026-01-01",
+            updated_at: "2026-01-02",
+            likes: 2,
+            liked: true,
+            can_edit: true,
+          },
+        ],
+        next_after: 11,
+      }),
+    ).toEqual({
+      id: 5,
+      summary: { score: 1, up: 1, down: 0, vote: 1, comments: 2 },
+      items: [
+        {
+          id: 11,
+          member: { id: "m1", name: "Alex", icon: "star" },
+          body: "hi",
+          createdAt: "2026-01-01",
+          updatedAt: "2026-01-02",
+          likes: 2,
+          liked: true,
+          canEdit: true,
+        },
+      ],
+      nextAfter: 11,
+    });
+
+    expect(normalizeShareAnswer({ id: 5, summary })).toEqual({
+      id: 5,
+      summary: { score: 1, up: 1, down: 0, vote: 1, comments: 2 },
+    });
+  });
+
+  it("rejects malformed share payloads and still names an unknown feed kind", () => {
+    expect(() => normalizeShareReceipt({})).toThrow(SHARE_INVALID_MESSAGE);
+    expect(() => normalizeShareThread({ id: 5 })).toThrow(SHARE_INVALID_MESSAGE);
+    expect(() => normalizeShareAnswer({ id: 0, summary: {} })).toThrow(SHARE_INVALID_MESSAGE);
+    expect(() => normalizeActivity([{ kind: "share" }])).toThrow(SHARE_INVALID_MESSAGE);
+    expect(() => normalizeActivity([{ kind: "shout" }])).toThrow(SocialError);
   });
 });

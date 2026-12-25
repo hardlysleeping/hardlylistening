@@ -20,6 +20,7 @@
 
 import { equalizerSettings, type EqualizerSettings } from "./equalizer";
 import type { Lyrics, MusicServer, Song } from "../subsonic";
+import { isLocalId } from "../local/types";
 import { WebAudioEngine, type AudioEngine, type EngineEvents, type MediaMilestone } from "./engine";
 
 export type RepeatMode = "off" | "all" | "one";
@@ -40,6 +41,8 @@ export const LYRICS_ENABLED = false;
 /* The queue, as it was left. Scoped to the server that issued the ids, because a song id is only
  * a name on the server that gave it out; the record is cleared on sign-out for the same reason. */
 const QUEUE_KEY = "hl.player.queue.v1";
+/** The saved queue a standalone session owns: no server issued these ids. */
+const STANDALONE_ORIGIN = "local";
 
 /* Shuffle and repeat, as states rather than as actions. The host's page persists both and hands
  * them in at boot for exactly this reason: adopting `shuffle = true` must not re-shuffle the
@@ -147,14 +150,17 @@ export class PlayerStore {
       time: (position, duration) => {
         this.position = position;
         this.duration = duration;
-        if (position > 0 && this.playing && this.track && this.#server?.scrobble &&
+        if (position > 0 && this.playing && this.track && !isLocalId(this.track.id) &&
             this.#startedPresentation === this.#presentationSeq &&
             this.#reportedPresentation !== this.#presentationSeq) {
           // Like the website, report one play for each track that actually starts.
           // A resume, seek or buffering event cannot send another report for the same play.
           this.#reportedPresentation = this.#presentationSeq;
           const songId = this.track.id;
-          void this.#server.scrobble(songId).then(() => this.#scrobbleHandler?.(songId)).catch(() => {});
+          // The device's own play history is true whether or not the server can answer, so
+          // shuffle rules stay accurate offline; the server report is attempted alongside it.
+          this.#scrobbleHandler?.(songId);
+          if (this.#server?.scrobble) void this.#server.scrobble(songId).catch(() => {});
         }
       },
       ended: () => void this.advance(),
@@ -239,6 +245,13 @@ export class PlayerStore {
   attach(server: MusicServer, origin = ""): void {
     this.#server = server;
     this.#origin = origin;
+    this.restoreQueue();
+  }
+
+  /** Start a queue that belongs to this device alone, with no server account. */
+  attachStandalone(): void {
+    this.#server = null;
+    this.#origin = STANDALONE_ORIGIN;
     this.restoreQueue();
   }
 
@@ -383,8 +396,8 @@ export class PlayerStore {
    * (`playQueue`) builds a queue."
    *
    * A song already in the order plays where it sits, so the songs after it stay up next. One
-   * that is not queued becomes the current item and the queue as it stood becomes what follows —
-   * `libIndex = -1` in the host, which is the same statement.
+   * that is not queued slides in at the current spot: the history before it is untouched, the
+   * song that was playing becomes the next one, and everything still waiting stays in order.
    */
   async playSong(song: Song): Promise<void> {
     const at = this.#order.findIndex((position) => this.queue[position]?.id === song.id);
@@ -392,13 +405,12 @@ export class PlayerStore {
       await this.#start(at);
       return;
     }
-    // Queued from the start, not from the playhead: the host restarts the queue here, and a
-    // copy that skipped everything already played would be a different queue, not this one.
     const base = this.queue.length;
     this.queue.push(song);
-    this.#order = [base, ...this.#order];
+    const spot = this.index < 0 ? 0 : Math.min(this.index, this.#order.length);
+    this.#order.splice(spot, 0, base);
     this.#pushQueue();
-    await this.#start(0);
+    await this.#start(spot);
   }
 
   /** Add to the end without disturbing what is playing. */
@@ -430,6 +442,15 @@ export class PlayerStore {
     this.#pushQueue();
   }
 
+  /** The songs before the current one, in order; skipped entries count as passed. */
+  get queuePast(): Song[] {
+    if (this.index < 0) return [];
+    return this.#order
+      .slice(0, this.index)
+      .map((at) => this.queue[at])
+      .filter((song): song is Song => song !== undefined);
+  }
+
   /** The songs after the current one, with their position in the up-next list. */
   get upNext(): Song[] {
     if (this.index < 0) return this.queue.slice();
@@ -441,11 +462,17 @@ export class PlayerStore {
 
   /* ---- editing the queue ---------------------------------------------------------------- */
 
-  async playUpNext(position: number): Promise<void> {
-    const orderAt = this.index + 1 + position;
-    if (this.#order[orderAt] === undefined) return;
+  /** Play the absolute order position, forward or backward, without rebuilding the queue. */
+  async playQueueAt(orderIndex: number): Promise<void> {
+    if (!Number.isInteger(orderIndex)) return;
+    if (orderIndex < 0 || orderIndex >= this.#order.length) return;
+    if (this.#order[orderIndex] === undefined) return;
     // One path for both engines: `#start` is where "the order is the player's" is decided.
-    await this.#start(orderAt);
+    await this.#start(orderIndex);
+  }
+
+  async playUpNext(position: number): Promise<void> {
+    await this.playQueueAt(this.index + 1 + position);
   }
 
   /**
@@ -652,6 +679,8 @@ export class PlayerStore {
     const isStillCurrent = () => this.track?.id === song.id;
     const nextLiked = !this.liked;
     this.liked = nextLiked;
+    // A local song has no server row to change; its heart is this session's alone.
+    if (isLocalId(song.id)) return;
     if (this.#likeHandler) {
       const result = await this.#likeHandler(song.id);
       if (isStillCurrent()) this.liked = result;
@@ -727,21 +756,24 @@ export class PlayerStore {
     this.#persist();
 
     const server = this.#server;
-    if (!server) return;
-
     if (!this.cover && coverId) {
       // The disc label is the largest artwork on screen, so it asks for the tighter render
       // the site asks a provider for; the device falls back to its 300 px copy when that
-      // one cannot be had.
+      // one cannot be had. A local file's cover comes from the local cache and needs no server.
       const big = 640;
-      void (this.#coverSource ? this.#coverSource(coverId, big) : server.cover(coverId, big))
-        .then((url) => {
-          if (seq === this.#presentationSeq) this.cover = url;
-        })
-        .catch(() => {
-          if (seq === this.#presentationSeq) this.cover = null;
-        });
+      const loader = this.#coverSource
+        ?? (server ? (id: string | undefined, size?: number) => server.cover(id ?? "", size) : null);
+      if (loader) {
+        void loader(coverId, big)
+          .then((url) => {
+            if (seq === this.#presentationSeq) this.cover = url;
+          })
+          .catch(() => {
+            if (seq === this.#presentationSeq) this.cover = null;
+          });
+      }
     }
+    if (!server) return;
 
     // Lyrics are not part of playing: a server that will not answer still plays the song. Off
     // entirely while `LYRICS_ENABLED` is false — no request, no field to paint.
@@ -779,12 +811,9 @@ export class PlayerStore {
       return;
     }
 
-    const server = this.#server;
-    if (!server) return;
-
     /* The address is already on this device, in the standby element. Hand it over without a
        single `await`: the next song's bytes were fetched ahead of time by `#preloadNext`, with
-       the kept copy preferred exactly as below, so nothing is skipped — and a handover that
+       the local copy preferred exactly as below, so nothing is skipped — and a handover that
        suspends in the middle is a queue that stops at the end of a song. */
     const warm = this.#warm;
     if (warm && warm.id === song.id) {
@@ -800,8 +829,8 @@ export class PlayerStore {
     }
 
     try {
-      // A kept copy first: it is the same song, already on this device, and it is the only
-      // source that works with no network at all.
+      // A local track (or a kept copy) first: it is already on this device, and it is the only
+      // source that works with no server or network at all.
       const local = this.#local
         ? await this.#local(song.id).catch(() => null)
         : null;
@@ -816,6 +845,13 @@ export class PlayerStore {
         this.#preloadNext();
         return;
       }
+      // A local id belongs to this device alone: never ask a server to stream it.
+      if (isLocalId(song.id)) {
+        this.error = "That file is not available on this device";
+        return;
+      }
+      const server = this.#server;
+      if (!server) return;
       const source = await server.source(song.id);
       if (seq !== this.#presentationSeq) return;
       this.#loaded = true;
@@ -872,6 +908,11 @@ export class PlayerStore {
       if (local) {
         this.#warm = { id: song.id, url: local };
         engine.preload?.(local);
+        return;
+      }
+      if (isLocalId(song.id)) {
+        this.#warm = null;
+        engine.preload?.(null);
         return;
       }
       const server = this.#server;

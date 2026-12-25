@@ -8,7 +8,19 @@
  * Ids are opaque strings, passed through unchanged.
  */
 
-import { normalizeActivity, type SocialItem } from "../hardly/social";
+import {
+  SHARE_INVALID_MESSAGE,
+  SHARE_UPDATE_MESSAGE,
+  normalizeActivity,
+  normalizeShareAnswer,
+  normalizeShareReceipt,
+  normalizeShareThread,
+  type ShareAnswer,
+  type ShareReceipt,
+  type ShareSupport,
+  type ShareThread,
+  type SocialItem,
+} from "../hardly/social";
 import { normalizeMemberProfile, type MemberProfile, type ProfilePeriod } from "../hardly/member";
 import {
   HISTORY_UPDATE_MESSAGE,
@@ -71,6 +83,14 @@ export interface MusicServer {
   incognito?(): Promise<boolean | null>;
   setIncognito?(on: boolean): Promise<boolean | null>;
   incognitoSupport?(): IncognitoSupport;
+  /** Whether this server can share tracks to Activity, and its share commands. */
+  shareSupport?(): ShareSupport;
+  shareSong?(trackId: number | string): Promise<ShareReceipt | null>;
+  share?(id: number): Promise<ShareThread | null>;
+  reactToShare?(id: number, value: -1 | 0 | 1): Promise<ShareAnswer | null>;
+  shareComments?(id: number, after?: number): Promise<ShareThread | null>;
+  commentOnShare?(id: number, body: string, commentId?: number, del?: boolean): Promise<ShareAnswer | null>;
+  likeShareComment?(id: number, commentId: number): Promise<ShareAnswer | null>;
   song?(id: Id): Promise<Song>;
   nowPlaying?(): Promise<ListeningActivity[]>;
   scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
@@ -261,7 +281,7 @@ export class SubsonicClient implements MusicServer {
       }
       return null;
     }
-    const envelope = await this.#call("getHardlyActivity", { limit: 80 });
+    const envelope = await this.#call("getHardlyActivity", { limit: 80, version: 2 });
     const feed = envelope["hardlyActivity"];
     if (!isBag(feed) || !Array.isArray(feed["entry"])) {
       throw new Error("The activity feed returned an invalid response.");
@@ -315,6 +335,73 @@ export class SubsonicClient implements MusicServer {
     }
     const envelope = await this.#call("setHardlyIncognito", { incognito: on ? "true" : "false" });
     return incognitoFrom(envelope);
+  }
+
+  shareSupport(): ShareSupport {
+    if (this.#capabilities?.has("hardlyShare")) return "available";
+    if (this.#info?.type.toLowerCase() === "hardlylistening") return "outdated";
+    return "plain";
+  }
+
+  /** Share capability gates every share command before the wire; plain is a quiet `null`. */
+  async #shareReady(): Promise<boolean> {
+    const capabilities = await this.ensureCapabilities();
+    if (capabilities.has("hardlyShare")) return true;
+    if (this.#info?.type.toLowerCase() === "hardlylistening") throw new Error(SHARE_UPDATE_MESSAGE);
+    return false;
+  }
+
+  #sharePayload(envelope: Bag): unknown {
+    const payload = envelope["hardlyShare"];
+    if (!isBag(payload)) throw new Error(SHARE_INVALID_MESSAGE);
+    return payload;
+  }
+
+  async shareSong(trackId: number | string): Promise<ShareReceipt | null> {
+    if (!(await this.#shareReady())) return null;
+    const envelope = await this.#call("createHardlyShare", { id: trackId });
+    return normalizeShareReceipt(this.#sharePayload(envelope));
+  }
+
+  async share(id: number): Promise<ShareThread | null> {
+    if (!(await this.#shareReady())) return null;
+    const envelope = await this.#call("getHardlyShare", { id });
+    return normalizeShareThread(this.#sharePayload(envelope));
+  }
+
+  async reactToShare(id: number, value: -1 | 0 | 1): Promise<ShareAnswer | null> {
+    if (!(await this.#shareReady())) return null;
+    const envelope = await this.#call("voteHardlyShare", { id, value });
+    return normalizeShareAnswer(this.#sharePayload(envelope));
+  }
+
+  async shareComments(id: number, after = 0): Promise<ShareThread | null> {
+    if (!(await this.#shareReady())) return null;
+    const envelope = await this.#call("getHardlyShare", { id, after });
+    return normalizeShareThread(this.#sharePayload(envelope));
+  }
+
+  async commentOnShare(
+    id: number,
+    body: string,
+    commentId?: number,
+    del = false,
+  ): Promise<ShareAnswer | null> {
+    if (!(await this.#shareReady())) return null;
+    const params: Record<string, string | number | undefined> = { id, body };
+    if (commentId !== undefined) params["commentId"] = commentId;
+    if (del) {
+      params["delete"] = "true";
+      delete params["body"];
+    }
+    const envelope = await this.#call("commentHardlyShare", params);
+    return normalizeShareAnswer(this.#sharePayload(envelope));
+  }
+
+  async likeShareComment(id: number, commentId: number): Promise<ShareAnswer | null> {
+    if (!(await this.#shareReady())) return null;
+    const envelope = await this.#call("likeHardlyShareComment", { id, commentId });
+    return normalizeShareAnswer(this.#sharePayload(envelope));
   }
 
   async memberProfile(id: string, period: ProfilePeriod): Promise<MemberProfile> {

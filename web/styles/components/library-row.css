@@ -1078,14 +1078,6 @@ html[data-gridstyle="hex"] .covercell .marks{
   display:none
 }
 
-.songtable.grabable .songrow.absent .rowmore{
-  display:none
-}
-
-.songtable .songrow .rowmore:hover{
-  color:var(--text)
-}
-
 .songtable .songrow{
   display:grid;
   grid-template-columns:44px minmax(0,1fr) auto;
@@ -1127,24 +1119,6 @@ html[data-gridstyle="hex"] .covercell .marks{
   color:var(--dim);
   white-space:nowrap;
   display:none
-}
-
-.songtable .songrow .rowmore{
-  grid-area:more;
-  display:grid;
-  place-items:center;
-  width:40px;
-  height:40px;
-  min-width:40px;
-  min-height:40px;
-  padding:0;
-  border:0;
-  background:none;
-  color:var(--dim);
-  font-size:20px;
-  line-height:1;
-  cursor:pointer;
-  justify-self:end
 }
 
 .qrowmenu{
@@ -1211,14 +1185,6 @@ html[data-gridstyle="hex"] .covercell .marks{
   min-height:0
 }
 
-.songtable .songrow:not(.songcard) .rowmore{
-  height:26px;
-  min-height:0;
-  width:26px;
-  padding:0;
-  font-size:15px
-}
-
 .songtable .songrow:not(.songcard) .st, .songtable .songrow:not(.songcard) .st b{
   line-height:1.12
 }
@@ -1279,13 +1245,21 @@ html[data-gridstyle="hex"] .covercell .marks{
   grid-template-rows:auto auto;
   position:relative;
   padding-left:19px;
+  grid-template-columns:44px minmax(0,1fr);
+  grid-template-areas:"art st" "art sartist"
+}
+
+/* Rows that carry a single trailing button (an album's download grabber, a feed album
+   row's send control) keep the third column and the `more` area it lives in. */
+.songtable.grabable .songrow.absent,
+.fapalbumtable.songtable .songrow{
   grid-template-columns:44px minmax(0,1fr) auto;
   grid-template-areas:"art st more" "art sartist more"
 }
 
 .songtable .songrow:not(.songcard) .listtags{
   position:absolute;
-  right:34px;
+  right:8px;
   top:50%;
   transform:translateY(-50%);
   display:flex;

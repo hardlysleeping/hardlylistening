@@ -291,6 +291,38 @@ pub fn stop_scope(dir: &Path) {
     PlatformAccess.stop_access(dir);
 }
 
+/// Resolve a stored security-scoped bookmark and open its scope. Returns the resolved folder
+/// and whether the stored bookmark should be refreshed.
+#[cfg(not(target_os = "ios"))]
+pub fn resolve_bookmark(_bookmark: &[u8]) -> Result<(PathBuf, bool), String> {
+    Err(PICKER_UNAVAILABLE.to_string())
+}
+
+#[cfg(target_os = "ios")]
+pub fn resolve_bookmark(bookmark: &[u8]) -> Result<(PathBuf, bool), String> {
+    let resolved = PlatformAccess.resolve_open(bookmark)?;
+    Ok((resolved.dir, resolved.stale))
+}
+
+/// Ask the open scope for a fresh bookmark covering the same access.
+#[cfg(not(target_os = "ios"))]
+pub fn refresh_bookmark(_dir: &Path, _previous: &[u8]) -> Result<Vec<u8>, String> {
+    Err(PICKER_UNAVAILABLE.to_string())
+}
+
+#[cfg(target_os = "ios")]
+pub fn refresh_bookmark(dir: &Path, previous: &[u8]) -> Result<Vec<u8>, String> {
+    PlatformAccess.refresh(previous, dir)
+}
+
+/// The top view controller a native picker can present from.
+#[cfg(target_os = "ios")]
+pub(crate) fn root_view_controller(
+    mtm: objc2::MainThreadMarker,
+) -> Option<objc2::rc::Retained<objc2_ui_kit::UIViewController>> {
+    ios::top_view_controller(mtm)
+}
+
 /// Ask the system picker for a folder. Cancellation is `Ok(None)`; a refusal is a `Failure`.
 #[cfg(target_os = "ios")]
 pub async fn choose_folder(app: &tauri::AppHandle) -> Result<Option<FolderChoice>, Failure> {
@@ -519,6 +551,43 @@ pub fn exists(path: &Path) -> bool {
 #[cfg(not(target_os = "ios"))]
 pub fn materialize_file(path: &Path) -> bool {
     path.is_file()
+}
+
+/// Whether a file is an iCloud placeholder that is not downloaded yet. Refresh asks this before
+/// reading so listing a folder never triggers a download.
+#[cfg(not(target_os = "ios"))]
+pub fn is_cloud_placeholder(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(target_os = "ios")]
+pub fn is_cloud_placeholder(path: &Path) -> bool {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2_foundation::{
+        NSString, NSURLUbiquitousItemDownloadingStatusKey,
+        NSURLUbiquitousItemDownloadingStatusNotDownloaded,
+    };
+
+    let url = url_of_path(path);
+    let manager = objc2_foundation::NSFileManager::defaultManager();
+    if !manager.isUbiquitousItemAtURL(&url) {
+        return false;
+    }
+    let mut value: Option<Retained<AnyObject>> = None;
+    let looked_up = unsafe {
+        url.getResourceValue_forKey_error(&mut value, NSURLUbiquitousItemDownloadingStatusKey)
+    };
+    if looked_up.is_err() {
+        return false;
+    }
+    let Some(value) = value else {
+        return false;
+    };
+    match value.downcast::<NSString>() {
+        Ok(status) => status.isEqualToString(NSURLUbiquitousItemDownloadingStatusNotDownloaded),
+        Err(_) => false,
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -781,7 +850,7 @@ mod ios {
     }
 
     #[allow(deprecated)]
-    fn top_view_controller(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
+    pub(super) fn top_view_controller(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
         let application = UIApplication::sharedApplication(mtm);
         let mut controller = application
             .keyWindow()

@@ -542,9 +542,23 @@ member's own play history through the server's `hardlyHistory` extension and fil
 shuffle pool locally (a song heard in the window is left out; one never played stays in). Older
 HardlyListening servers, plain Subsonic servers, and an offline launch with no history read yet
 show the rule rows disabled with the reason while plain Shuffle stays available — never a silent
-fallback to plain shuffle. Offline, the last history read in this session is used regardless of
-its age; a successful local scrobble patches that cached history for the song at the effective
-time while a failed scrobble changes nothing.
+fallback to plain shuffle. A server without the `hardlyHistory` extension never unlocks the
+rules by playing a song locally.
+
+**Play history and waiting writes live in the device snapshot.** Revision 1 of the per-account
+snapshot gains two optional fields, so old snapshots still load: `history` (the last server read
+plus its `fetchedAt`, and the songs this device has played since) and `pending` (favourites and
+playlist writes accepted while the server could not answer). Offline, the last history read is
+used regardless of its age and every started non-local track is recorded locally at the effective
+time, whether or not the server scrobble succeeds; a later online read merges server history with
+local plays, keeping the newest time per song. Star changes are painted immediately and coalesced
+per id/target when the network is down; creating a playlist offline makes a local playlist with a
+pending id, and renaming, adding or removing rows applies optimistically to it or an existing
+list. `sync()` and the browser `online` event replay the queue in order, remapping a local
+playlist id to the id the server returns and keeping locally-created playlists visible through
+list refreshes until then. A transport, plain-server or rate-limit failure leaves the write
+queued; a definitive server refusal removes it and reverts that paint. While anything remains
+queued, the shell prints a one-line count of changes saved on this device and waiting to sync.
 
 **The fullscreen player takes the keyboard with it.** It declares `role="dialog"
 aria-modal="true"`, and behaved as though the declaration were decoration: opening it left focus on

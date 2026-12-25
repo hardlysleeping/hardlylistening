@@ -10,7 +10,8 @@
  * this version writes. Half a catalogue is worse than none.
  */
 
-import type { Album, AlbumListType, Artist, Playlist, SearchResults, Song } from "../subsonic";
+import type { Album, AlbumListType, Artist, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
+import type { PlayHistory } from "../hardly/history";
 
 /**
  * One thing that was opened, with its contents.
@@ -61,6 +62,17 @@ export function rememberDetail<T>(
   return out;
 }
 
+/** Play history as the snapshot keeps it: the server's reading and when this device read it. */
+export interface StoredHistory extends PlayHistory {
+  fetchedAt: number;
+}
+
+/** Writes made while the server could not answer, replayed in order on the next sync. */
+export type PendingMutation =
+  | { type: "star"; target: "song" | "album"; id: string; on: boolean }
+  | { type: "playlist-create"; localId: string; name: string }
+  | { type: "playlist-update"; playlistId: string; change: PlaylistChange };
+
 /** The shape written to disk. `version` is the contract: an unknown version is discarded. */
 export interface Snapshot {
   version: 1;
@@ -77,6 +89,10 @@ export interface Snapshot {
    *  existed, which is why it is optional rather than version 2: discarding a snapshot would
    *  throw away a catalogue that an offline launch has no way to fetch again. */
   details?: Details;
+  /** The last play history read, so "not heard" shuffle rules keep working with no network. */
+  history?: StoredHistory;
+  /** Favourites and playlist edits accepted on this device and still waiting for the server. */
+  pending?: PendingMutation[];
 }
 
 /** The one command surface this needs, so a test can pass a fake. */
@@ -97,6 +113,64 @@ function catalogRows<T extends { id: string }>(value: unknown): T[] {
     seen.add(row.id);
     return true;
   });
+}
+
+/** A persisted play history, rejecting entries that are not finite epoch seconds. */
+export function readHistory(raw: unknown): StoredHistory | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  const asOf = value["asOf"];
+  const fetchedAt = value["fetchedAt"];
+  const played = value["lastPlayed"];
+  if (typeof asOf !== "number" || !Number.isFinite(asOf)) return null;
+  if (typeof fetchedAt !== "number" || !Number.isFinite(fetchedAt)) return null;
+  if (typeof played !== "object" || played === null || Array.isArray(played)) return null;
+  const lastPlayed: Record<string, number> = {};
+  for (const [id, at] of Object.entries(played as Record<string, unknown>)) {
+    if (id && typeof at === "number" && Number.isFinite(at)) lastPlayed[id] = at;
+  }
+  return { asOf, lastPlayed, fetchedAt };
+}
+
+function readPlaylistChange(raw: unknown): PlaylistChange | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value["name"] === "string") return { name: value["name"] };
+  if (typeof value["add"] === "string" && value["add"]) return { add: value["add"] };
+  const index = value["removeIndex"];
+  if (typeof index === "number" && Number.isInteger(index) && index >= 0) return { removeIndex: index };
+  return null;
+}
+
+/** Parse queued writes, dropping anything whose shape this version does not recognise. */
+export function readPendingMutations(raw: unknown): PendingMutation[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PendingMutation[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const value = entry as Record<string, unknown>;
+    if (value["type"] === "star") {
+      const target = value["target"];
+      const id = value["id"];
+      const on = value["on"];
+      if ((target === "song" || target === "album") && typeof id === "string" && id && typeof on === "boolean") {
+        out.push({ type: "star", target, id, on });
+      }
+    } else if (value["type"] === "playlist-create") {
+      const localId = value["localId"];
+      const name = value["name"];
+      if (typeof localId === "string" && localId && typeof name === "string" && name.trim()) {
+        out.push({ type: "playlist-create", localId, name });
+      }
+    } else if (value["type"] === "playlist-update") {
+      const playlistId = value["playlistId"];
+      const change = readPlaylistChange(value["change"]);
+      if (typeof playlistId === "string" && playlistId && change) {
+        out.push({ type: "playlist-update", playlistId, change });
+      }
+    }
+  }
+  return out;
 }
 
 /** Read one snapshot out of whatever was in the file. `null` means "nothing usable here". */
@@ -134,6 +208,8 @@ export function readSnapshot(raw: string | null): Snapshot | null {
   const starredIds = Array.isArray(value["starredIds"])
     ? (value["starredIds"] as unknown[]).filter((id): id is string => typeof id === "string")
     : starred.songs.map((song) => song.id);
+  const history = readHistory(value["history"]);
+  const pending = readPendingMutations(value["pending"]);
 
   return {
     version: 1,
@@ -147,6 +223,8 @@ export function readSnapshot(raw: string | null): Snapshot | null {
     starred,
     starredIds,
     details: readDetails(value["details"]),
+    ...(history ? { history } : {}),
+    ...(pending.length ? { pending } : {}),
   };
 }
 

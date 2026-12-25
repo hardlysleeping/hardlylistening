@@ -134,6 +134,8 @@ export class NowPlaying {
   #publishedAt = -POSITION_INTERVAL_MS;
   #publishedValue = 0;
   #claimed = false;
+  /** True once a queue-owning native player has taken over the platform's media session. */
+  #handedOff = false;
 
   constructor(options: NowPlayingOptions) {
     this.#source = options.source;
@@ -154,6 +156,7 @@ export class NowPlaying {
    * screen then falls back to the platform's own layout.
    */
   claim(): void {
+    if (this.#handedOff) return;
     const session = this.#session;
     if (!session || typeof session.setActionHandler !== "function") return;
     for (const action of REFUSED_ACTIONS) set(session, action, null);
@@ -175,6 +178,7 @@ export class NowPlaying {
 
   /** Publish whatever has changed. Safe to call on every store update. */
   publish(): void {
+    if (this.#handedOff) return;
     const session = this.#session;
     if (!session) return;
     if (!this.#claimed) this.claim();
@@ -193,6 +197,7 @@ export class NowPlaying {
    * published timeline keeps its high-water mark rather than restarting from zero.
    */
   retag(): void {
+    if (this.#handedOff) return;
     const session = this.#session;
     if (!session) return;
     const state = this.#source();
@@ -213,7 +218,7 @@ export class NowPlaying {
     this.#publishedAt = -POSITION_INTERVAL_MS;
     this.#publishedValue = 0;
     this.#claimed = false;
-    if (!session) return;
+    if (!session || this.#handedOff) return;
     try {
       session.metadata = null;
       session.playbackState = "none";
@@ -232,7 +237,7 @@ export class NowPlaying {
    * paused stays paused; only an unfinished, interrupted play is resumed by the engine.
    */
   resume(): void {
-    if (!this.#session) return;
+    if (!this.#session || this.#handedOff) return;
     if (!this.#source().track) {
       this.clear();
       return;
@@ -242,6 +247,17 @@ export class NowPlaying {
     this.#state = null;
     this.#publishedAt = -POSITION_INTERVAL_MS;
     this.publish();
+  }
+
+  /**
+   * Hand the platform session to the native player. A queue-owning app must let one owner
+   * publish `MPNowPlayingInfoCenter` / `MediaSession`; once handed off, this object never sets
+   * metadata, state or handlers again for the rest of the run.
+   */
+  handOff(): void {
+    if (this.#handedOff) return;
+    this.clear();
+    this.#handedOff = true;
   }
 
   #publishTag(state: MediaSnapshot, force = false): void {

@@ -86,7 +86,68 @@ export interface DayItem {
   groups: Record<string, SocialEntry[]>;
 }
 
-export type SocialItem = BoostItem | DayItem;
+export type ShareSupport = "available" | "plain" | "outdated";
+
+export const SHARE_REASONS = {
+  plain: "Sharing to Activity is not available on this server.",
+  outdated: "Update the HardlyListening server to share to Activity.",
+  invalid: "The share response was invalid.",
+} as const;
+
+export const SHARE_UPDATE_MESSAGE = SHARE_REASONS.outdated;
+export const SHARE_INVALID_MESSAGE = SHARE_REASONS.invalid;
+
+export interface ShareSummary {
+  score: number;
+  up: number;
+  down: number;
+  vote: number;
+  comments: number;
+}
+
+export interface ShareItem {
+  kind: "share";
+  id: number;
+  ts: number;
+  pinned: boolean;
+  pinnedUntil: number;
+  member: SocialMember | null;
+  track: SocialTrack | null;
+  summary: ShareSummary;
+}
+
+export interface ShareComment {
+  id: number;
+  member: SocialMember;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  likes: number;
+  liked: boolean;
+  canEdit: boolean;
+}
+
+export interface ShareThread {
+  id: number;
+  summary: ShareSummary;
+  items: ShareComment[];
+  nextAfter: number | null;
+}
+
+export interface ShareReceipt {
+  id: number;
+  ts: number;
+  pinnedUntil: number;
+  track: SocialTrack | null;
+  summary: ShareSummary;
+}
+
+export interface ShareAnswer {
+  id: number;
+  summary: ShareSummary;
+}
+
+export type SocialItem = BoostItem | ShareItem | DayItem;
 
 /** A refusal this module decided itself, or an answer it could not read. */
 export class SocialError extends Error {
@@ -347,6 +408,7 @@ function toItem(row: unknown): SocialItem {
   const bag = isBag(row) ? row : {};
   const kind = text(bag["kind"]);
   if (kind === "boost") return toBoost(bag);
+  if (kind === "share") return toShare(bag);
   if (kind === "day") return toDay(bag);
   // Named rather than dropped: a silently shorter feed is the failure this message prevents.
   throw new SocialError(`the activity feed named a kind this player does not know: ${kind || "none"}`);
@@ -363,6 +425,77 @@ function toBoost(row: Bag): BoostItem {
     track,
     member: text(row["member_id"]) ? toMember(row) : null,
   };
+}
+
+function shareId(value: unknown): number {
+  const asNumber = Number(value);
+  if (!Number.isInteger(asNumber) || asNumber < 1) throw new SocialError(SHARE_INVALID_MESSAGE);
+  return asNumber;
+}
+
+function toShareSummary(value: unknown): ShareSummary {
+  if (!isBag(value)) throw new SocialError(SHARE_INVALID_MESSAGE);
+  return {
+    score: number(value["score"]),
+    up: number(value["up"]),
+    down: number(value["down"]),
+    vote: number(value["vote"]),
+    comments: number(value["comments"]),
+  };
+}
+
+function toShare(row: Bag): ShareItem {
+  return {
+    kind: "share",
+    id: shareId(row["id"]),
+    ts: number(row["ts"] ?? row["shared_at"]),
+    pinned: row["pinned"] === true,
+    pinnedUntil: number(row["pinned_until"]),
+    member: text(row["member_id"]) || text(row["member"]) ? toMember(row) : null,
+    track: isBag(row["track"]) ? toTrack(row["track"]) : null,
+    summary: toShareSummary(row["summary"]),
+  };
+}
+
+export function normalizeShareReceipt(raw: unknown): ShareReceipt {
+  if (!isBag(raw)) throw new SocialError(SHARE_INVALID_MESSAGE);
+  return {
+    id: shareId(raw["id"]),
+    ts: number(raw["ts"]),
+    pinnedUntil: number(raw["pinned_until"]),
+    track: isBag(raw["track"]) ? toTrack(raw["track"]) : null,
+    summary: toShareSummary(raw["summary"]),
+  };
+}
+
+function toShareComment(raw: unknown): ShareComment {
+  if (!isBag(raw)) throw new SocialError(SHARE_INVALID_MESSAGE);
+  return {
+    id: shareId(raw["id"]),
+    member: { id: text(raw["member_id"]), name: text(raw["name"]), icon: text(raw["icon"]) },
+    body: text(raw["body"]),
+    createdAt: text(raw["created_at"]),
+    updatedAt: text(raw["updated_at"]),
+    likes: count(raw["likes"]),
+    liked: raw["liked"] === true,
+    canEdit: raw["can_edit"] === true,
+  };
+}
+
+export function normalizeShareThread(raw: unknown): ShareThread {
+  if (!isBag(raw) || !Array.isArray(raw["items"])) throw new SocialError(SHARE_INVALID_MESSAGE);
+  const next = raw["next_after"];
+  return {
+    id: shareId(raw["id"]),
+    summary: toShareSummary(raw["summary"]),
+    items: raw["items"].map(toShareComment),
+    nextAfter: next === null || next === undefined ? null : count(next),
+  };
+}
+
+export function normalizeShareAnswer(raw: unknown): ShareAnswer {
+  if (!isBag(raw)) throw new SocialError(SHARE_INVALID_MESSAGE);
+  return { id: shareId(raw["id"]), summary: toShareSummary(raw["summary"]) };
 }
 
 function toEntry(group: string, row: unknown): SocialEntry {

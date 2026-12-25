@@ -65,3 +65,14 @@ export function historyNow(history: PlayHistory, fetchedAtMs: number, nowMs: num
 export function applyHistoryPlay(history: PlayHistory, songId: string, atSeconds: number): PlayHistory {
   return { asOf: history.asOf, lastPlayed: { ...history.lastPlayed, [songId]: atSeconds } };
 }
+
+/** Combine a server read with plays this device recorded, keeping the newest time per song. */
+export function mergeHistory(base: PlayHistory, local: PlayHistory | null): PlayHistory {
+  if (!local) return base;
+  const lastPlayed: Record<string, number> = { ...base.lastPlayed };
+  for (const [id, at] of Object.entries(local.lastPlayed)) {
+    const held = lastPlayed[id];
+    if (held === undefined || at > held) lastPlayed[id] = at;
+  }
+  return { asOf: base.asOf, lastPlayed };
+}

@@ -65,12 +65,24 @@ describe("the native audio engine", () => {
     const recorded: Array<[string, Record<string, unknown>]> = [];
     const { native } = engine(recorded);
 
-    const queue = [song("a"), song("b"), song("c")];
+    const queue: Song[] = [
+      { id: "a", title: "A", artist: "Artist A", album: "Album A", albumArtist: "Album Artist A", duration: 180, coverArt: "cover-a" },
+      song("b"),
+      { id: "c", title: "C", artist: "Artist C", duration: 200.5 },
+    ];
     native.setQueue(queue, [2, 0, 1], "all");
     native.playAt(1);
 
     expect(recorded.map(([command]) => command)).toEqual(["native_audio_queue", "native_audio_play"]);
-    expect(recorded[0]?.[1]).toEqual({ ids: ["c", "a", "b"], repeat: "all" });
+    expect(recorded[0]?.[1]).toEqual({
+      ids: ["c", "a", "b"],
+      repeat: "all",
+      tracks: [
+        { id: "c", title: "C", artist: "Artist C", album: "", albumArtist: "", duration: 200.5, artwork: null },
+        { id: "a", title: "A", artist: "Artist A", album: "Album A", albumArtist: "Album Artist A", duration: 180, artwork: "cover-a" },
+        { id: "b", title: "Song b", artist: "", album: "", albumArtist: "", duration: null, artwork: null },
+      ],
+    });
     expect(recorded[1]?.[1]).toEqual({ index: 1 });
     // Nothing that could be a stream address or a credential is in the message.
     expect(JSON.stringify(recorded)).not.toContain("://");

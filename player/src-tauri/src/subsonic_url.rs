@@ -184,22 +184,28 @@ impl Bound {
 /// exactly as long as the session that made it.
 pub struct Registry {
     bound: Mutex<HashMap<String, Bound>>,
+    active: Mutex<Option<String>>,
 }
 
 impl Registry {
     pub fn new() -> Registry {
         Registry {
             bound: Mutex::new(HashMap::new()),
+            active: Mutex::new(None),
         }
     }
 
     /// Bind (or rebind) one account. Rebinding is how a server that refused token authentication
-    /// gets the same account with the password form; there is still one address per id.
+    /// gets the same account with the password form; there is still one address per id. The most
+    /// recently bound account is the one native playback resolves streams for.
     pub fn bind(&self, account: &str, bound: Bound) -> Result<(), String> {
         self.bound
             .lock()
             .map_err(|_| "the bound-account table is unusable".to_string())?
             .insert(account.to_string(), bound);
+        if let Ok(mut active) = self.active.lock() {
+            *active = Some(account.to_string());
+        }
         Ok(())
     }
 
@@ -207,10 +213,21 @@ impl Registry {
         self.bound.lock().ok()?.get(account).cloned()
     }
 
-    /// Forget an account. An id that was never bound is the state the caller asked for.
+    /// The account a native queue resolves streams through: the last one signed in.
+    pub fn active(&self) -> Option<String> {
+        self.active.lock().ok()?.clone()
+    }
+
+    /// Forget an account. An id that was never bound is the state the caller asked for. If the
+    /// forgotten account was active, native playback falls back to no account until a new bind.
     pub fn forget(&self, account: &str) {
         if let Ok(mut map) = self.bound.lock() {
             map.remove(account);
+        }
+        if let Ok(mut active) = self.active.lock() {
+            if active.as_deref() == Some(account) {
+                *active = None;
+            }
         }
     }
 }
@@ -591,5 +608,33 @@ mod tests {
             public_url(&sub, "capabilities", None).unwrap(),
             "https://example.com/music/api/v1/capabilities"
         );
+    }
+
+    #[test]
+    fn the_most_recently_bound_account_is_the_one_native_playback_uses() {
+        let registry = Registry::new();
+        assert!(registry.active().is_none());
+        registry
+            .bind(
+                "acc-1",
+                Bound::new("https://one.example.com", "alex", "token").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(registry.active().as_deref(), Some("acc-1"));
+
+        registry
+            .bind(
+                "acc-2",
+                Bound::new("https://two.example.com", "sam", "token").unwrap(),
+            )
+            .unwrap();
+        assert_eq!(registry.active().as_deref(), Some("acc-2"));
+
+        // Forgetting a different account does not drop the active one.
+        registry.forget("acc-1");
+        assert_eq!(registry.active().as_deref(), Some("acc-2"));
+        // Forgetting the active account leaves no account to resolve streams against.
+        registry.forget("acc-2");
+        assert!(registry.active().is_none());
     }
 }

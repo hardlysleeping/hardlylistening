@@ -44,7 +44,7 @@ const contextScript='// Song context actions:' + html.split('// Song context act
  const page=await browser.newPage({viewport:{width,height:900}});
  await page.route('**/*',r=>r.abort());
  await page.setContent(`${require('./_css.cjs').styleTag()}<main>${fixture}</main>`);
- await page.evaluate(()=>{window.calls=[];window.playTrackNow=id=>calls.push(['now',id]);window.queueSong=(id,next=false)=>calls.push(['queue',id,next]);window.toggleSongPlayback=id=>calls.push(['play',id]);window.toggleListeningSave=(kind,id)=>calls.push(['save',id]);window.castVote=()=>calls.push(['vote']);window.openDiscussion=()=>calls.push(['comment']);window.listeningSaves={folders:[{id:9,parent_id:null,name:'Practice'}],folder_tracks:[]};window.libraryScope='mine';window.activeFolderId=null;window.folderPath=id=>'Practice';window.addTrackToPersonalFolder=(id,folder)=>calls.push(['folder',id,folder]);window.boostTrack=id=>calls.push(['boost',id]);HTMLMediaElement.prototype.play=()=>{throw Error('Media forbidden')};
+ await page.evaluate(()=>{window.calls=[];window.playTrackNow=id=>calls.push(['now',id]);window.queueSong=(id,next=false)=>calls.push(['queue',id,next]);window.toggleSongPlayback=id=>calls.push(['play',id]);window.toggleListeningSave=(kind,id)=>calls.push(['save',id]);window.castVote=()=>calls.push(['vote']);window.openDiscussion=()=>calls.push(['comment']);window.listeningSaves={folders:[{id:9,parent_id:null,name:'Practice'}],folder_tracks:[]};window.libraryScope='mine';window.activeFolderId=null;window.folderPath=id=>'Practice';window.addTrackToPersonalFolder=(id,folder)=>calls.push(['folder',id,folder]);window.shareTrack=id=>calls.push(['share',id]);HTMLMediaElement.prototype.play=()=>{throw Error('Media forbidden')};
  // The context menu reads the rendered rows; without them menuFor throws and no menu opens.
  window.currentRows=[{id:1,title:'Song 1',artist_name:'Artist',album:'Album',playable:true,status:'queued',duration:180,playlists:[]},{id:2,title:'Song 2',artist_name:'Artist',album:'Album',playable:true,status:'queued',duration:180,playlists:[]},{id:3,title:'Song 3',artist_name:'Artist',album:'Album',playable:false,status:'queued',duration:180,playlists:[]}];
  window.libAll=currentRows;});
@@ -56,8 +56,8 @@ const contextScript='// Song context actions:' + html.split('// Song context act
  // The folder entry left the card menu with 0.12 (addTrackToPersonalFolder has no caller
  // left in the page); what the menu must still offer is the owner playlist editor.
  assert.equal(await page.getByRole('menuitem',{name:'Add to playlist…',exact:true}).count(),1);
- const boostItem=page.getByRole('menuitem',{name:'Boost to top of Feed (24h)',exact:true});assert.equal(await boostItem.count(),1);await boostItem.click();
- assert.deepEqual(await page.evaluate(()=>calls),[['boost',1]]);await page.evaluate(()=>calls=[]);
+ const shareItem=page.getByRole('menuitem',{name:'Share to Activity',exact:true});assert.equal(await shareItem.count(),1);await shareItem.click();
+ assert.deepEqual(await page.evaluate(()=>calls),[['share',1]]);await page.evaluate(()=>calls=[]);
  await row.locator('.st b').click({button:'right'});assert.equal(await page.locator('[role=menu]').count(),1);
  await page.keyboard.press('Escape');assert.equal(await page.locator('[role=menu]').count(),0);
  await row.focus();await page.keyboard.press('Shift+F10');// A card already prints its own play button, so its menu carries only the queue actions.

@@ -151,6 +151,30 @@ impl Queue {
         }
     }
 
+    pub fn current_id(&self) -> Option<&str> {
+        self.at.and_then(|at| self.ids.get(at).map(String::as_str))
+    }
+
+    pub fn id_at(&self, index: usize) -> Option<&str> {
+        self.ids.get(index).map(String::as_str)
+    }
+
+    /// Replace the order (and repeat mode) while keeping the current song if it is still in the
+    /// order. The playhead moves with the song, not with the old index.
+    pub fn replace(&mut self, ids: Vec<String>, repeat: Repeat) -> bool {
+        self.repeat = repeat;
+        let current = self.current_id().map(|id| id.to_string());
+        self.ids = ids;
+        self.at = current
+            .as_deref()
+            .and_then(|id| self.ids.iter().position(|candidate| candidate == id));
+        self.at.is_some()
+    }
+
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
     /// Every item's address, in order.
     ///
     /// A queue is built before it plays, so one song the server will not name is a reason to say
@@ -194,6 +218,30 @@ pub enum Event {
 
 /* ---- the argument contract the commands apply ----------------------------------- */
 
+/// A song id the page may hand over. Opaque server ids are allowed, and so are local-library
+/// ids (`ll:…`), but anything shaped like a URL, filesystem path, query string or whitespace is
+/// refused: the page sends ids, never addresses.
+pub fn valid_song_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > 128 {
+        return false;
+    }
+    if id.starts_with("ll:") {
+        let rest = &id[3..];
+        return !rest.is_empty()
+            && rest
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':');
+    }
+    if id.contains(':') {
+        return false;
+    }
+    id.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && id != "."
+        && id != ".."
+        && !id.contains("..")
+}
+
 /// A queue as handed over by the page: ids in playing order, and what to do at the end.
 pub fn checked_queue(ids: Vec<String>, repeat: &str) -> Result<Queue, String> {
     if ids.is_empty() {
@@ -201,6 +249,9 @@ pub fn checked_queue(ids: Vec<String>, repeat: &str) -> Result<Queue, String> {
     }
     if ids.iter().any(|id| id.trim().is_empty()) {
         return Err("A queue cannot hold an empty song id".to_string());
+    }
+    if ids.iter().any(|id| !valid_song_id(id)) {
+        return Err("A queue holds song ids only, never an address or path".to_string());
     }
     let mode = Repeat::parse(repeat)?;
     Ok(Queue::new(ids, mode))
@@ -239,6 +290,250 @@ pub fn checked_direction(direction: i32) -> Result<bool, String> {
         1 => Ok(true),
         -1 => Ok(false),
         other => Err(format!("{other} is not a direction; use 1 or -1")),
+    }
+}
+
+/// At most this many upcoming items are prepared ahead of the current one.
+pub const PRELOAD_LIMIT: usize = 3;
+
+/// Indices that should be prepared ahead of the current playhead. Repeat-one never looks past
+/// the current song; repeat-all wraps, capped by `limit` (never more than `PRELOAD_LIMIT`).
+pub fn preload_targets(queue: &Queue, limit: usize) -> Vec<usize> {
+    let Some(at) = queue.at() else {
+        return Vec::new();
+    };
+    let len = queue.len();
+    let cap = limit.min(PRELOAD_LIMIT);
+    if len == 0 || cap == 0 || queue.repeat() == Repeat::One {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(cap);
+    for step in 1..=cap {
+        let index = at + step;
+        match queue.repeat() {
+            Repeat::All => out.push(index % len),
+            Repeat::Off => {
+                if index < len {
+                    out.push(index);
+                } else {
+                    break;
+                }
+            }
+            Repeat::One => break,
+        }
+    }
+    out
+}
+
+/// What the platform player should hold for the current song and the upcoming window.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PlannedItem {
+    pub index: usize,
+    pub id: String,
+    pub slot: u64,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct PreloadWindow {
+    pub generation: u64,
+    pub current: Option<PlannedItem>,
+    pub upcoming: Vec<PlannedItem>,
+}
+
+/// Allocates a fresh generation per queue refresh so in-flight preload results from an older
+/// queue/repeat/order cannot be applied to the new window.
+pub struct WindowPlanner {
+    generation: u64,
+    current_slot: u64,
+    current_key: Option<String>,
+    next_slot: u64,
+}
+
+impl WindowPlanner {
+    pub fn new() -> WindowPlanner {
+        WindowPlanner {
+            generation: 0,
+            current_slot: 0,
+            current_key: None,
+            next_slot: 0,
+        }
+    }
+
+    fn allocate_slot(&mut self) -> u64 {
+        self.next_slot += 1;
+        self.next_slot
+    }
+
+    /// `keep_current` is true when the same song keeps playing across a queue edit (repeat
+    /// change, reorder, shuffle). Otherwise the playhead moved and gets a new slot.
+    pub fn refresh(&mut self, queue: &Queue, keep_current: bool) -> PreloadWindow {
+        self.generation += 1;
+        let current = queue.at().and_then(|index| {
+            let id = queue.id_at(index)?.to_string();
+            let key = format!("{index}:{id}");
+            let same = keep_current && self.current_key.as_deref() == Some(key.as_str());
+            if !same {
+                let slot = self.allocate_slot();
+                self.current_slot = slot;
+                self.current_key = Some(key);
+            }
+            Some(PlannedItem {
+                index,
+                id,
+                slot: self.current_slot,
+            })
+        });
+        if current.is_none() {
+            self.current_key = None;
+        }
+        let upcoming = preload_targets(queue, PRELOAD_LIMIT)
+            .into_iter()
+            .filter_map(|index| {
+                let id = queue.id_at(index)?.to_string();
+                Some(PlannedItem {
+                    index,
+                    id,
+                    slot: self.allocate_slot(),
+                })
+            })
+            .collect();
+        PreloadWindow {
+            generation: self.generation,
+            current,
+            upcoming,
+        }
+    }
+
+    pub fn accepts(&self, generation: u64) -> bool {
+        generation == self.generation
+    }
+}
+
+/// Display metadata the platform player publishes to Now Playing. No source address or
+/// credential belongs in this struct.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TrackInfo {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub duration: Option<f64>,
+    pub artwork: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct NowPlaying {
+    /// Stable content id, for the platform's external-content identifier.
+    pub id: String,
+    pub index: usize,
+    /// Total songs in the queue, so the platform can report `index + 1 of count`.
+    pub queue_count: usize,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub duration: Option<f64>,
+    pub artwork: Option<String>,
+    pub playing: bool,
+    pub position: f64,
+}
+
+/// Now Playing metadata for the current song. When metadata for a different id is supplied,
+/// the id itself stands in as the title rather than showing the wrong song.
+pub fn now_playing(
+    queue: &Queue,
+    info: Option<&TrackInfo>,
+    playing: bool,
+    position: f64,
+) -> Option<NowPlaying> {
+    let index = queue.at()?;
+    let id = queue.id_at(index)?;
+    let matching = info.filter(|entry| entry.id == id);
+    Some(match matching {
+        Some(entry) => NowPlaying {
+            id: id.to_string(),
+            index,
+            queue_count: queue.len(),
+            title: entry.title.clone(),
+            artist: Some(entry.artist.clone()).filter(|value| !value.trim().is_empty()),
+            album: Some(entry.album.clone()).filter(|value| !value.trim().is_empty()),
+            album_artist: Some(entry.album_artist.clone()).filter(|value| !value.trim().is_empty()),
+            duration: entry.duration,
+            artwork: entry.artwork.clone(),
+            playing,
+            position,
+        },
+        None => NowPlaying {
+            id: id.to_string(),
+            index,
+            queue_count: queue.len(),
+            title: id.to_string(),
+            artist: None,
+            album: None,
+            album_artist: None,
+            duration: None,
+            artwork: None,
+            playing,
+            position,
+        },
+    })
+}
+
+/// A transport action arriving from the lock screen, headset or CarPlay transport.
+#[derive(Clone, PartialEq, Debug)]
+pub enum RemoteCommand {
+    Next,
+    Previous,
+    Seek(f64),
+    Play,
+    Pause,
+    TogglePlayPause,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum RemoteEffect {
+    Skip(Step),
+    Seek(f64),
+    Play,
+    Pause,
+    Toggle,
+}
+
+/// Parse a platform remote-command name into the shared action vocabulary. Names outside the
+/// supported set are refused, never silently mapped.
+pub fn parse_remote_command(name: &str, position: Option<f64>) -> Result<RemoteCommand, String> {
+    match name {
+        "nextTrack" => Ok(RemoteCommand::Next),
+        "previousTrack" => Ok(RemoteCommand::Previous),
+        "play" => Ok(RemoteCommand::Play),
+        "pause" => Ok(RemoteCommand::Pause),
+        "togglePlayPause" => Ok(RemoteCommand::TogglePlayPause),
+        "changePlaybackPosition" => {
+            let seconds = position.ok_or_else(|| {
+                "\"changePlaybackPosition\" needs a position on the track".to_string()
+            })?;
+            checked_seconds(seconds).map(RemoteCommand::Seek)
+        }
+        other => Err(format!("\"{other}\" is not a remote command")),
+    }
+}
+
+/// Apply a remote command to the shared queue rules.
+pub fn apply_remote(queue: &mut Queue, command: &RemoteCommand) -> Result<RemoteEffect, String> {
+    match command {
+        RemoteCommand::Next => Ok(RemoteEffect::Skip(queue.skip(true))),
+        RemoteCommand::Previous => Ok(RemoteEffect::Skip(queue.skip(false))),
+        RemoteCommand::Seek(seconds) => {
+            if queue.at().is_none() {
+                return Err("Nothing is playing".to_string());
+            }
+            let seconds = checked_seconds(*seconds)?;
+            Ok(RemoteEffect::Seek(seconds))
+        }
+        RemoteCommand::Play => Ok(RemoteEffect::Play),
+        RemoteCommand::Pause => Ok(RemoteEffect::Pause),
+        RemoteCommand::TogglePlayPause => Ok(RemoteEffect::Toggle),
     }
 }
 
@@ -399,6 +694,17 @@ mod tests {
         assert!(checked_queue(ids(&["a", "  "]), "off").is_err());
         let error = checked_queue(ids(&["a"]), "forever").unwrap_err();
         assert!(error.contains("forever"), "{error}");
+
+        // Addresses never enter the queue: the page sends ids only, and the refusal does not
+        // echo a URL or credential back.
+        let error = checked_queue(
+            ids(&["https://alex:hunter2@music.example/rest/stream?id=a"]),
+            "off",
+        )
+        .unwrap_err();
+        assert!(error.contains("song ids only"), "{error}");
+        assert!(!error.contains("hunter2"), "{error}");
+        assert!(checked_queue(ids(&["ll:abc123"]), "off").is_ok());
     }
 
     #[test]
@@ -462,5 +768,226 @@ mod tests {
             }),
             serde_json::json!({ "kind": "error", "message": "the file is gone" })
         );
+    }
+}
+
+/* ---- native playback planning (mode, metadata, remote commands, preload) ------- */
+
+#[cfg(test)]
+mod planning_tests {
+    use super::*;
+
+    fn ids(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn queue(values: &[&str], repeat: Repeat) -> Queue {
+        Queue::new(ids(values), repeat)
+    }
+
+    #[test]
+    fn a_queue_edit_keeps_the_current_song_when_it_is_still_in_the_order() {
+        let mut list = queue(&["a", "b", "c"], Repeat::Off);
+        list.play(1);
+
+        assert!(list.replace(ids(&["c", "a", "b"]), Repeat::All));
+        assert_eq!(list.at(), Some(2));
+        assert_eq!(list.current_id(), Some("b"));
+        assert_eq!(list.repeat(), Repeat::All);
+
+        assert!(!list.replace(ids(&["x", "y"]), Repeat::Off));
+        assert_eq!(list.at(), None);
+        assert_eq!(list.current_id(), None);
+    }
+
+    #[test]
+    fn preload_targets_are_at_most_three_following_slots() {
+        let mut list = queue(&["a", "b", "c", "d", "e"], Repeat::Off);
+        list.play(1);
+        assert_eq!(preload_targets(&list, PRELOAD_LIMIT), vec![2, 3, 4]);
+
+        list.play(4);
+        assert_eq!(preload_targets(&list, PRELOAD_LIMIT), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn preload_targets_wrap_on_repeat_all_but_not_on_repeat_one() {
+        let mut all = queue(&["a", "b", "c"], Repeat::All);
+        all.play(2);
+        assert_eq!(preload_targets(&all, PRELOAD_LIMIT), vec![0, 1, 2]);
+
+        let mut one = queue(&["a", "b", "c"], Repeat::One);
+        one.play(1);
+        assert!(preload_targets(&one, PRELOAD_LIMIT).is_empty());
+    }
+
+    #[test]
+    fn a_window_plan_bounds_preloads_and_rejects_a_stale_generation() {
+        let mut list = queue(&["a", "b", "c", "d"], Repeat::Off);
+        list.play(0);
+        let mut planner = WindowPlanner::new();
+        let first = planner.refresh(&list, false);
+        assert_eq!(first.generation, 1);
+        assert_eq!(first.current.as_ref().unwrap().index, 0);
+        assert_eq!(
+            first
+                .upcoming
+                .iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert!(first.upcoming.len() <= PRELOAD_LIMIT);
+        assert!(planner.accepts(first.generation));
+
+        assert_eq!(list.skip(true), Step::Next(1));
+        let second = planner.refresh(&list, false);
+        assert_eq!(second.generation, 2);
+        assert!(second.generation > first.generation);
+        assert!(!planner.accepts(first.generation));
+        assert!(planner.accepts(second.generation));
+        // A skipped item starts a new current slot, and the upcoming window rolls forward.
+        assert_ne!(
+            second.current.as_ref().unwrap().slot,
+            first.current.as_ref().unwrap().slot
+        );
+        assert_eq!(
+            second
+                .upcoming
+                .iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+    }
+
+    #[test]
+    fn queue_reorder_and_repeat_changes_refresh_the_window_without_reusing_stale_results() {
+        let mut list = queue(&["a", "b", "c", "d"], Repeat::All);
+        list.play(2);
+        let mut planner = WindowPlanner::new();
+        let wrapped = planner.refresh(&list, false);
+        assert_eq!(
+            wrapped
+                .upcoming
+                .iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>(),
+            vec![3, 0, 1]
+        );
+
+        // Repeat change keeps the current slot but changes the upcoming plan and generation.
+        list.set_repeat(Repeat::One);
+        let one = planner.refresh(&list, true);
+        assert_eq!(
+            one.current.as_ref().unwrap().slot,
+            wrapped.current.as_ref().unwrap().slot
+        );
+        assert!(one.upcoming.is_empty());
+        assert!(!planner.accepts(wrapped.generation));
+
+        // Reordering while keeping the current id keeps playing it but refreshes preloads.
+        assert!(list.replace(ids(&["a", "b", "c", "d"]), Repeat::Off));
+        let reordered = planner.refresh(&list, true);
+        assert_eq!(
+            reordered.current.as_ref().unwrap().slot,
+            one.current.as_ref().unwrap().slot
+        );
+        assert_eq!(
+            reordered
+                .upcoming
+                .iter()
+                .map(|entry| entry.index)
+                .collect::<Vec<_>>(),
+            vec![3]
+        );
+        assert!(planner.accepts(reordered.generation));
+        assert!(!planner.accepts(one.generation));
+    }
+
+    #[test]
+    fn now_playing_publishes_display_metadata_for_the_current_song() {
+        let mut list = queue(&["a", "b"], Repeat::Off);
+        list.play(1);
+        let info = TrackInfo {
+            id: "b".to_string(),
+            title: "Second Song".to_string(),
+            artist: "The Artist".to_string(),
+            album: "The Album".to_string(),
+            album_artist: "The Album Artist".to_string(),
+            duration: Some(203.5),
+            artwork: Some("cover-b".to_string()),
+        };
+        let np = now_playing(&list, Some(&info), true, 12.0).expect("a current song");
+        assert_eq!(np.id, "b");
+        assert_eq!(np.index, 1);
+        assert_eq!(np.queue_count, 2);
+        assert_eq!(np.title, "Second Song");
+        assert_eq!(np.artist.as_deref(), Some("The Artist"));
+        assert_eq!(np.album.as_deref(), Some("The Album"));
+        assert_eq!(np.album_artist.as_deref(), Some("The Album Artist"));
+        assert_eq!(np.duration, Some(203.5));
+        assert_eq!(np.artwork.as_deref(), Some("cover-b"));
+        assert!(np.playing);
+        assert_eq!(np.position, 12.0);
+
+        let missing = now_playing(&list, None, false, 0.0).expect("still a current song");
+        assert_eq!(missing.id, "b");
+        assert_eq!(missing.title, "b");
+        assert_eq!(missing.artist, None);
+        assert_eq!(missing.album_artist, None);
+        assert_eq!(missing.index, 1);
+        assert_eq!(missing.queue_count, 2);
+    }
+
+    #[test]
+    fn remote_commands_route_to_the_same_queue_rules_as_the_page() {
+        let mut one = queue(&["a", "b"], Repeat::One);
+        one.play(0);
+
+        assert_eq!(
+            parse_remote_command("nextTrack", None).unwrap(),
+            RemoteCommand::Next
+        );
+        assert!(matches!(
+            apply_remote(&mut one, &RemoteCommand::Next).unwrap(),
+            RemoteEffect::Skip(Step::Next(1))
+        ));
+        // A headset next press moves on even under repeat-one, exactly like the on-screen button.
+        assert_eq!(one.at(), Some(1));
+
+        let mut off = queue(&["a", "b"], Repeat::Off);
+        off.play(0);
+        assert!(matches!(
+            apply_remote(&mut off, &RemoteCommand::Previous).unwrap(),
+            RemoteEffect::Skip(Step::Repeat(0))
+        ));
+        assert_eq!(off.at(), Some(0));
+
+        assert_eq!(
+            parse_remote_command("changePlaybackPosition", Some(15.0)).unwrap(),
+            RemoteCommand::Seek(15.0)
+        );
+        assert_eq!(
+            apply_remote(&mut off, &RemoteCommand::Play).unwrap(),
+            RemoteEffect::Play
+        );
+        assert_eq!(
+            apply_remote(&mut off, &RemoteCommand::Pause).unwrap(),
+            RemoteEffect::Pause
+        );
+        assert_eq!(
+            apply_remote(&mut off, &RemoteCommand::TogglePlayPause).unwrap(),
+            RemoteEffect::Toggle
+        );
+    }
+
+    #[test]
+    fn remote_commands_refuse_bad_names_and_positions() {
+        assert!(parse_remote_command("skipToEnd", None).is_err());
+        assert!(parse_remote_command("play", None).is_ok());
+        assert!(parse_remote_command("changePlaybackPosition", None).is_err());
+        assert!(parse_remote_command("changePlaybackPosition", Some(-3.0)).is_err());
+        assert!(parse_remote_command("changePlaybackPosition", Some(f64::NAN)).is_err());
     }
 }

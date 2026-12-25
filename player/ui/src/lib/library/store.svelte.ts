@@ -11,12 +11,13 @@
  */
 
 import type { Album, AlbumListType, Artist, ListeningActivity, MusicServer, Playlist, PlaylistChange, SearchResults, Song } from "../subsonic";
-import { SubsonicError } from "../subsonic";
+import { NotSubsonicError, SubsonicError, TransportError } from "../subsonic";
 import {
   HISTORY_REASONS,
   applyHistoryPlay,
   historyAvailability as resolveHistoryAvailability,
   historyNow,
+  mergeHistory,
   type HistoryAvailability,
   type PlayHistory,
 } from "../hardly/history";
@@ -27,6 +28,12 @@ import {
   type IncognitoState,
   type IncognitoSupport,
 } from "../hardly/incognito";
+import type {
+  ShareAnswer,
+  ShareReceipt,
+  ShareSupport,
+  ShareThread,
+} from "../hardly/social";
 import {
   applyAlbumPages,
   clearSnapshot,
@@ -37,6 +44,7 @@ import {
   saveSnapshot,
   type Details,
   type Invoke,
+  type PendingMutation,
   type Snapshot,
 } from "./cache";
 
@@ -54,6 +62,13 @@ const OFFLINE_SAVE_ERROR = "This device could not save the library for offline u
 /** How long a history read is reused before asking the server again. */
 export const HISTORY_FRESH_MS = 600_000;
 export const HISTORY_CHANGED_MESSAGE = "The account changed before the play history arrived.";
+
+/** A write that never reached a server answer may be retried; a refusal is final. */
+function isTransient(error: unknown): boolean {
+  return error instanceof TransportError ||
+    error instanceof NotSubsonicError ||
+    (error instanceof SubsonicError && error.isRateLimit);
+}
 
 export type LibraryView = "albums" | "artists" | "playlists" | "favorites" | "search";
 
@@ -118,9 +133,13 @@ export class Library {
 
   /** The account-wide incognito switch, read on Activity open and never cached across accounts. */
   incognito = $state<IncognitoState>(incognitoIconState());
+  /** Writes accepted on this device that the server has not answered yet. */
+  pending = $state<PendingMutation[]>([]);
 
   #server: MusicServer | null = null;
   #generation = 0;
+  #flushing: Promise<void> | null = null;
+  #localPlaylistSeq = 0;
   #detailRequest = 0;
   #incognitoRequest = 0;
   #coverRequests = new Map<string, Promise<string | null>>();
@@ -131,7 +150,7 @@ export class Library {
   #artWaiting: (() => void)[] = [];
   #songsRequest: Promise<boolean> | null = null;
   #playlistsRequest: Promise<void> | null = null;
-  /** The member's own play history, plus when it was read. Session only, never snapshotted. */
+  /** The member's own play history, plus when it was read. Written to the device snapshot. */
   #history: { data: PlayHistory; fetchedAt: number } | null = null;
   #historyRequest: { generation: number; promise: Promise<PlayHistory> } | null = null;
   #invoke: Invoke | null = null;
@@ -158,6 +177,10 @@ export class Library {
 
   get ready(): boolean {
     return this.#server !== null;
+  }
+
+  get pendingCount(): number {
+    return this.pending.length;
   }
 
   /** Sign-out. `attach` is the only way in, so this is the only way back out. */
@@ -189,8 +212,9 @@ export class Library {
   async loadHistory(offline = false): Promise<{ history: PlayHistory; now: number }> {
     const availability = this.historyAvailability(offline);
     if (availability.state !== "available") throw new Error(availability.reason);
+    const support = this.#server?.historySupport?.() ?? (this.#server?.history ? "available" : "plain");
     const current = Date.now();
-    if (this.#history && (offline || current - this.#history.fetchedAt < HISTORY_FRESH_MS)) {
+    if (this.#history && (offline || support !== "available" || current - this.#history.fetchedAt < HISTORY_FRESH_MS)) {
       return {
         history: this.#history.data,
         now: historyNow(this.#history.data, this.#history.fetchedAt, current),
@@ -219,22 +243,40 @@ export class Library {
     if (generation !== this.#generation) throw new Error(HISTORY_CHANGED_MESSAGE);
     if (this.#historyRequest === request) this.#historyRequest = null;
     const fetchedAt = Date.now();
-    this.#history = { data, fetchedAt };
-    return { history: data, now: historyNow(data, fetchedAt, fetchedAt) };
+    // Plays recorded on this device while it was offline stay in the history when the server
+    // read arrives later: the newest time for each song wins.
+    const merged = mergeHistory(data, this.#history?.data ?? null);
+    this.#history = { data: merged, fetchedAt };
+    this.#queueSave();
+    return { history: merged, now: historyNow(merged, fetchedAt, fetchedAt) };
   }
 
-  /** A local scrobble that the server accepted counts as a play at the effective local time. */
+  /** A play that started on this device counts at the effective local time, online or not. */
   noteScrobble(songId: string): void {
-    if (!this.#history) return;
-    const now = historyNow(this.#history.data, this.#history.fetchedAt, Date.now());
-    this.#history = {
-      data: applyHistoryPlay(this.#history.data, songId, now),
-      fetchedAt: this.#history.fetchedAt,
-    };
+    if (!this.#history) {
+      // A server without the history extension has no shuffle rules to keep accurate; playing
+      // a song there must not turn the feature on with a one-song history.
+      const support = this.#server?.historySupport?.() ?? (this.#server?.history ? "available" : "plain");
+      if (support !== "available") return;
+      const nowMs = Date.now();
+      const asOf = Math.floor(nowMs / 1000);
+      this.#history = {
+        data: { asOf, lastPlayed: { [songId]: asOf } },
+        fetchedAt: nowMs,
+      };
+    } else {
+      const now = historyNow(this.#history.data, this.#history.fetchedAt, Date.now());
+      this.#history = {
+        data: applyHistoryPlay(this.#history.data, songId, now),
+        fetchedAt: this.#history.fetchedAt,
+      };
+    }
+    this.#queueSave();
   }
 
   #reset(): void {
     this.#generation++;
+    this.#flushing = null;
     const incognitoSupport = this.incognitoSupport();
     this.#incognitoRequest++;
     this.incognito = {
@@ -253,6 +295,7 @@ export class Library {
     this.#playlistsRequest = null;
     this.#history = null;
     this.#historyRequest = null;
+    this.pending = [];
     this.#details = emptyDetails();
     this.#previewedPlaylists = new WeakSet();
     this.#playlistPreviewQueue = Promise.resolve();
@@ -321,6 +364,13 @@ export class Library {
     this.savedAt = snapshot.savedAt;
     // What was open before is openable again without a single request.
     this.#details = readDetails(snapshot.details);
+    if (snapshot.history) {
+      this.#history = {
+        data: { asOf: snapshot.history.asOf, lastPlayed: snapshot.history.lastPlayed },
+        fetchedAt: snapshot.history.fetchedAt,
+      };
+    }
+    this.pending = snapshot.pending ? [...snapshot.pending] : [];
     // The wall's own covers come from the disk copy where there is one.
     void this.rememberCovers(this.albums.slice(0, 12).map((album) => album.coverArt));
     return true;
@@ -339,6 +389,10 @@ export class Library {
     this.syncing = true;
     this.error = null;
     try {
+      // Pending favourites and playlist edits go to the server before the walls are read, so
+      // the refresh below sees the state those writes produced.
+      await this.flushPending();
+      if (generation !== this.#generation) return;
       // Playlists and the shuffle pool must not wait behind hundreds of album pages,
       // or disappear because one album request failed.
       const results = await Promise.allSettled([this.#syncAlbums(), this.#syncSides()]);
@@ -414,9 +468,11 @@ export class Library {
     if (generation !== this.#generation) return;
     if (artists) this.artists = artists;
     if (starred) {
+      const previous = this.starred;
       this.starred = starred;
       this.starredIds = new Set(starred.songs.map((song) => song.id));
       this.starredLoaded = true;
+      this.#applyPendingStars(previous);
     }
   }
 
@@ -434,6 +490,10 @@ export class Library {
       starred: this.starred,
       starredIds: [...this.starredIds],
       details: this.#details,
+      ...(this.#history
+        ? { history: { ...this.#history.data, fetchedAt: this.#history.fetchedAt } }
+        : {}),
+      ...(this.pending.length ? { pending: this.pending } : {}),
     };
   }
 
@@ -633,6 +693,45 @@ export class Library {
     for (const id of wanted.slice(0, 120)) await this.rememberCover(id, size);
   }
 
+  /** Paint one like or unlike across every list that shows it, without asking the server. */
+  #paintStar(kind: "song" | "album", id: string, on: boolean): void {
+    const timestamp = on ? new Date().toISOString() : undefined;
+    if (kind === "song") {
+      const next = new Set(this.starredIds);
+      if (on) next.add(id);
+      else next.delete(id);
+      this.starredIds = next;
+      this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: timestamp } : song);
+      const matching = this.songs.find((song) => song.id === id) ?? this.#songById(id) ?? this.starred.songs.find((song) => song.id === id);
+      this.starred = {
+        ...this.starred,
+        songs: on && matching
+          ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: timestamp }]
+          : this.starred.songs.filter((song) => song.id !== id),
+      };
+      return;
+    }
+    const record = [this.album, ...this.albums, ...this.results.albums, ...this.starred.albums]
+      .find((album) => album?.id === id) ?? null;
+    if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
+    this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
+    this.results = {
+      ...this.results,
+      albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album),
+    };
+    if (on && record) {
+      this.starred = {
+        ...this.starred,
+        albums: [...this.starred.albums.filter((album) => album.id !== id), { ...record, starred: timestamp }],
+      };
+    } else {
+      this.starred = {
+        ...this.starred,
+        albums: this.starred.albums.filter((album) => album.id !== id),
+      };
+    }
+  }
+
   /** Like or unlike one thing, then paint the answer immediately. */
   async toggleStar(kind: "song" | "album", id: string): Promise<boolean> {
     const albumRecord = kind === "album"
@@ -641,60 +740,25 @@ export class Library {
     const on = kind === "song" ? this.starredIds.has(id) : Boolean(albumRecord?.starred);
     if (!this.#server) return on;
     const nextOn = !on;
-    const timestamp = nextOn ? new Date().toISOString() : undefined;
-    if (kind === "song") {
-      const next = new Set(this.starredIds);
-      if (nextOn) next.add(id);
-      else next.delete(id);
-      this.starredIds = next;
-      this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: timestamp } : song);
-      const matching = this.songs.find((song) => song.id === id) ?? this.starred.songs.find((song) => song.id === id);
-      this.starred = {
-        ...this.starred,
-        songs: nextOn && matching
-          ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: timestamp }]
-          : this.starred.songs.filter((song) => song.id !== id),
-      };
-    } else {
-      if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
-      this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
-      this.results = { ...this.results, albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album) };
-      if (nextOn && albumRecord) {
-        this.starred = { ...this.starred, albums: [...this.starred.albums.filter((album) => album.id !== id), { ...albumRecord, starred: timestamp }] };
-      } else {
-        this.starred = { ...this.starred, albums: this.starred.albums.filter((album) => album.id !== id) };
-      }
-    }
+    this.#paintStar(kind, id, nextOn);
     try {
       if (on) await this.#server.unstar(id);
       else await this.#server.star(id);
-      await this.loadStarred(true);
+      const dropped = this.#dropPendingStar(kind, id);
+      if (dropped) void this.save();
+      if (this.pending.length) await this.flushPending();
+      if (!this.pending.some((entry) => entry.type === "star")) await this.loadStarred(true);
       return nextOn;
     } catch (error) {
-      if (kind === "song") {
-        const next = new Set(this.starredIds);
-        if (on) next.add(id);
-        else next.delete(id);
-        this.starredIds = next;
-        this.songs = this.songs.map((song) => song.id === id ? { ...song, starred: on ? new Date().toISOString() : undefined } : song);
-        const matching = this.songs.find((song) => song.id === id) ?? this.starred.songs.find((song) => song.id === id);
-        this.starred = {
-          ...this.starred,
-          songs: on && matching
-            ? [...this.starred.songs.filter((song) => song.id !== id), { ...matching, starred: new Date().toISOString() }]
-            : this.starred.songs.filter((song) => song.id !== id),
-        };
-      } else {
-        const timestamp = on ? new Date().toISOString() : undefined;
-        if (this.album?.id === id) this.album = { ...this.album, starred: timestamp };
-        this.albums = this.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album);
-        this.results = { ...this.results, albums: this.results.albums.map((album) => album.id === id ? { ...album, starred: timestamp } : album) };
-        if (on && albumRecord) {
-          this.starred = { ...this.starred, albums: [...this.starred.albums.filter((album) => album.id !== id), { ...albumRecord, starred: timestamp }] };
-        } else {
-          this.starred = { ...this.starred, albums: this.starred.albums.filter((album) => album.id !== id) };
-        }
+      // No answer from the server means the like is kept on this device and replayed later.
+      // A refusal is the server saying no, so the paint goes back to what it was.
+      if (isTransient(error)) {
+        this.#queueMutation({ type: "star", target: kind, id, on: nextOn });
+        this.error = null;
+        void this.save();
+        return nextOn;
       }
+      this.#paintStar(kind, id, on);
       this.error = error instanceof Error ? error.message : "That like did not save";
       return on;
     }
@@ -721,7 +785,7 @@ export class Library {
     this.loadingPlaylists = true;
     this.playlistsError = null;
     const request = Promise.resolve().then(() => server.playlists())
-      .then((playlists) => { if (this.#playlistsRequest === request) { this.playlists = playlists; this.#queueSave(); } })
+      .then((playlists) => { if (this.#playlistsRequest === request) { this.playlists = this.#withPendingPlaylists(playlists); this.#queueSave(); } })
       .catch((error: unknown) => {
         if (this.#playlistsRequest === request)
           this.playlistsError = error instanceof Error ? error.message : "Playlists could not be refreshed";
@@ -889,13 +953,37 @@ export class Library {
 
   async openPlaylist(id: string): Promise<Playlist | null> {
     if (!this.#server) return null;
+    const localPending = this.pending.some(
+      (entry) => entry.type === "playlist-create" && entry.localId === id,
+    );
+    if (localPending) {
+      // A playlist waiting for its server id exists only here; asking the server for it would
+      // be a guaranteed refusal.
+      const held = this.playlist?.id === id
+        ? this.playlist
+        : this.playlists.find((entry) => entry.id === id) ?? this.#details.playlists[id] ??
+          { id, name: "", entry: [], songCount: 0 };
+      this.cancelDetailRequest();
+      this.playlist = held;
+      this.album = null;
+      this.artist = null;
+      this.detailFromDevice = false;
+      this.failedDetail = null;
+      this.error = null;
+      this.#remember("playlists", id, held);
+      return held;
+    }
     const request = ++this.#detailRequest;
     const generation = this.#generation;
     this.loadingDetail = true;
     this.error = null;
     try {
-      const playlist = await this.#server.playlist(id);
+      let playlist = await this.#server.playlist(id);
       if (request !== this.#detailRequest || generation !== this.#generation) return null;
+      for (const entry of this.pending) {
+        if (entry.type === "playlist-update" && entry.playlistId === id)
+          playlist = this.#patchPlaylist(playlist, entry.change);
+      }
       this.playlist = playlist;
       this.album = null;
       this.artist = null;
@@ -1010,6 +1098,23 @@ export class Library {
       await this.openPlaylist(playlist.id);
       return playlist;
     } catch (error) {
+      if (isTransient(error)) {
+        // The server could not answer. The playlist exists on this device now and its creation
+        // is replayed before the next library refresh.
+        const localId = `pending-playlist-${Date.now().toString(36)}-${this.#localPlaylistSeq++}`;
+        const local: Playlist = { id: localId, name: trimmed, entry: [], songCount: 0 };
+        this.playlists = [...this.playlists, local];
+        this.playlist = local;
+        this.album = null;
+        this.artist = null;
+        this.detailFromDevice = false;
+        this.failedDetail = null;
+        this.#remember("playlists", localId, local);
+        this.#queueMutation({ type: "playlist-create", localId, name: trimmed });
+        this.error = null;
+        void this.save();
+        return local;
+      }
       this.error = error instanceof Error ? error.message : "The playlist was not made";
       return null;
     }
@@ -1024,10 +1129,29 @@ export class Library {
   /** Edit any playlist for a bulk action, even when its detail page is not open. */
   async editPlaylistById(id: string, change: PlaylistChange, refresh = true): Promise<boolean> {
     if (!this.#server) return false;
+    const queuedBefore = this.pending.some(
+      (entry) =>
+        (entry.type === "playlist-update" && entry.playlistId === id) ||
+        (entry.type === "playlist-create" && entry.localId === id),
+    );
+    if (queuedBefore) {
+      // Keep the order of queued edits: the server must see the earlier write first.
+      this.#applyPlaylistChange(id, change);
+      this.#queueMutation({ type: "playlist-update", playlistId: id, change });
+      void this.save();
+      return true;
+    }
     this.error = null;
     try {
       await this.#server.updatePlaylist(id, change);
     } catch (error) {
+      if (isTransient(error)) {
+        this.#applyPlaylistChange(id, change);
+        this.#queueMutation({ type: "playlist-update", playlistId: id, change });
+        this.error = null;
+        void this.save();
+        return true;
+      }
       this.error = error instanceof Error ? error.message : "The playlist was not changed";
       return false;
     }
@@ -1038,11 +1162,259 @@ export class Library {
     return true;
   }
 
+  #queueMutation(mutation: PendingMutation): void {
+    if (mutation.type === "star") {
+      const index = this.pending.findIndex(
+        (entry) => entry.type === "star" && entry.target === mutation.target && entry.id === mutation.id,
+      );
+      if (index >= 0) {
+        this.pending = this.pending.map((entry, at) => (at === index ? mutation : entry));
+        return;
+      }
+    }
+    this.pending = [...this.pending, mutation];
+  }
+
+  #dropPendingStar(target: "song" | "album", id: string): boolean {
+    const before = this.pending.length;
+    this.pending = this.pending.filter(
+      (entry) => !(entry.type === "star" && entry.target === target && entry.id === id),
+    );
+    return this.pending.length !== before;
+  }
+
+  #songById(id: string): Song | null {
+    const pools: readonly Song[][] = [
+      this.songs,
+      this.starred.songs,
+      this.results.songs,
+      this.album?.song ?? [],
+      this.playlist?.entry ?? [],
+      ...(this.artist?.album ?? []).map((entry) => entry.song ?? []),
+      ...Object.values(this.#details.albums).map((entry) => entry.song ?? []),
+      ...Object.values(this.#details.playlists).map((entry) => entry.entry ?? []),
+    ];
+    for (const pool of pools) {
+      const found = pool.find((song) => song.id === id);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  #patchPlaylist(playlist: Playlist, change: PlaylistChange): Playlist {
+    const next: Playlist = { ...playlist };
+    if ("name" in change) {
+      next.name = change.name;
+    } else if ("add" in change) {
+      if (playlist.entry) {
+        if (!playlist.entry.some((song) => song.id === change.add)) {
+          const song = this.#songById(change.add);
+          if (song) next.entry = [...playlist.entry, song];
+        }
+        if (next.entry) next.songCount = next.entry.length;
+      } else if (typeof playlist.songCount === "number") {
+        next.songCount = playlist.songCount + 1;
+      }
+    } else {
+      const index = change.removeIndex;
+      if (playlist.entry) {
+        if (index >= 0 && index < playlist.entry.length) {
+          const entry = [...playlist.entry];
+          entry.splice(index, 1);
+          next.entry = entry;
+          next.songCount = entry.length;
+        }
+      } else if (typeof playlist.songCount === "number" && index >= 0 && index < playlist.songCount) {
+        next.songCount = playlist.songCount - 1;
+      }
+    }
+    return next;
+  }
+
+  #applyPlaylistChange(id: string, change: PlaylistChange): void {
+    const open = this.playlist;
+    if (open?.id === id) {
+      const patched = this.#patchPlaylist(open, change);
+      this.playlist = patched;
+      this.#remember("playlists", id, patched);
+    }
+    this.playlists = this.playlists.map((entry) => (entry.id === id ? this.#patchPlaylist(entry, change) : entry));
+    const held = this.#details.playlists[id];
+    if (held && open?.id !== id) this.#remember("playlists", id, this.#patchPlaylist(held, change));
+  }
+
+  #remapLocalPlaylist(localId: string, made: Playlist): void {
+    const local = this.playlist?.id === localId
+      ? this.playlist
+      : this.playlists.find((entry) => entry.id === localId) ?? this.#details.playlists[localId] ?? null;
+    const carried: Playlist = {
+      ...made,
+      name: local?.name ?? made.name,
+      ...(local?.entry !== undefined ? { entry: local.entry, songCount: local.entry.length } : {}),
+    };
+    this.playlists = this.playlists.map((entry) => (entry.id === localId ? carried : entry));
+    if (this.playlist?.id === localId) this.playlist = carried;
+    const details = this.#details.playlists;
+    if (details[localId]) {
+      const rest = { ...details };
+      delete rest[localId];
+      this.#details = { ...this.#details, playlists: { ...rest, [made.id]: carried } };
+    }
+    this.pending = this.pending.map((entry) =>
+      entry.type === "playlist-update" && entry.playlistId === localId
+        ? { ...entry, playlistId: made.id }
+        : entry,
+    );
+  }
+
+  #dropLocalPlaylist(localId: string): void {
+    this.playlists = this.playlists.filter((entry) => entry.id !== localId);
+    if (this.playlist?.id === localId) this.playlist = null;
+    const details = this.#details.playlists;
+    if (details[localId]) {
+      const rest = { ...details };
+      delete rest[localId];
+      this.#details = { ...this.#details, playlists: rest };
+    }
+  }
+
+  /** Keep queued playlist writes visible on top of a refreshed server list. */
+  #withPendingPlaylists(lists: Playlist[]): Playlist[] {
+    const pendingCreates = this.pending.filter(
+      (entry): entry is Extract<PendingMutation, { type: "playlist-create" }> =>
+        entry.type === "playlist-create",
+    );
+    if (!this.pending.length) return lists;
+    const out = [...lists];
+    const created = new Set<string>();
+    for (const entry of pendingCreates) {
+      created.add(entry.localId);
+      if (out.some((playlist) => playlist.id === entry.localId)) continue;
+      const local = this.playlists.find((playlist) => playlist.id === entry.localId) ??
+        this.#details.playlists[entry.localId] ??
+        { id: entry.localId, name: entry.name, entry: [], songCount: 0 };
+      out.push(local);
+    }
+    for (const entry of this.pending) {
+      if (entry.type !== "playlist-update" || created.has(entry.playlistId)) continue;
+      const index = out.findIndex((playlist) => playlist.id === entry.playlistId);
+      if (index >= 0) out[index] = this.#patchPlaylist(out[index]!, entry.change);
+    }
+    return out;
+  }
+
+  #revertStarPaint(kind: "song" | "album", id: string, desiredOn: boolean): void {
+    this.#paintStar(kind, id, !desiredOn);
+  }
+
+  /** Re-apply queued likes on top of a fresh server read so a refresh cannot erase them. */
+  #applyPendingStars(previous: SearchResults): void {
+    for (const entry of this.pending) {
+      if (entry.type !== "star" || !entry.on) continue;
+      if (entry.target === "song" && !this.starred.songs.some((song) => song.id === entry.id)) {
+        const held = previous.songs.find((song) => song.id === entry.id);
+        if (held) this.starred = { ...this.starred, songs: [...this.starred.songs, held] };
+      } else if (entry.target === "album" && !this.starred.albums.some((album) => album.id === entry.id)) {
+        const held = previous.albums.find((album) => album.id === entry.id);
+        if (held) this.starred = { ...this.starred, albums: [...this.starred.albums, held] };
+      }
+    }
+    for (const entry of this.pending) {
+      if (entry.type === "star") this.#paintStar(entry.target, entry.id, entry.on);
+    }
+  }
+
+  /** Replay writes accepted while the server was unreachable. Stops on the first retryable failure. */
+  flushPending(): Promise<void> {
+    if (!this.#server || !this.pending.length) return Promise.resolve();
+    if (this.#flushing) return this.#flushing;
+    const run = this.#flushPending();
+    this.#flushing = run;
+    void run.finally(() => { if (this.#flushing === run) this.#flushing = null; });
+    return run;
+  }
+
+  async #flushPending(): Promise<void> {
+    const server = this.#server;
+    if (!server) return;
+    const generation = this.#generation;
+    let changed = false;
+    let starredTouched = false;
+    const playlistsTouched = new Set<string>();
+    while (this.pending.length && this.#server === server && generation === this.#generation) {
+      const mutation = this.pending[0];
+      if (!mutation) break;
+      try {
+        if (mutation.type === "star") {
+          if (mutation.on) await server.star(mutation.id);
+          else await server.unstar(mutation.id);
+          if (generation !== this.#generation) return;
+          this.pending = this.pending.slice(1);
+          starredTouched = true;
+          changed = true;
+        } else if (mutation.type === "playlist-create") {
+          const made = await server.createPlaylist(mutation.name);
+          if (generation !== this.#generation) return;
+          this.pending = this.pending.slice(1);
+          this.#remapLocalPlaylist(mutation.localId, made);
+          playlistsTouched.add(made.id);
+          changed = true;
+        } else {
+          await server.updatePlaylist(mutation.playlistId, mutation.change);
+          if (generation !== this.#generation) return;
+          this.pending = this.pending.slice(1);
+          playlistsTouched.add(mutation.playlistId);
+          changed = true;
+        }
+      } catch (error) {
+        if (generation !== this.#generation) return;
+        if (isTransient(error)) break;
+        this.error = error instanceof Error ? error.message : "A saved change was refused";
+        changed = true;
+        this.pending = this.pending.slice(1);
+        if (mutation.type === "star") {
+          this.#revertStarPaint(mutation.target, mutation.id, mutation.on);
+          starredTouched = true;
+        } else if (mutation.type === "playlist-create") {
+          this.#dropLocalPlaylist(mutation.localId);
+          this.pending = this.pending.filter(
+            (entry) => !(entry.type === "playlist-update" && entry.playlistId === mutation.localId),
+          );
+        } else {
+          // A refused positional edit invalidates later edits on the same list: drop them and
+          // let the re-read below show the server's actual order.
+          this.pending = this.pending.filter(
+            (entry) => !(entry.type === "playlist-update" && entry.playlistId === mutation.playlistId),
+          );
+          playlistsTouched.add(mutation.playlistId);
+        }
+      }
+    }
+    if (!changed || generation !== this.#generation || this.#server !== server) return;
+    await this.save();
+    if (generation !== this.#generation || this.pending.length) return;
+    if (starredTouched) await this.loadStarred(true);
+    if (generation !== this.#generation) return;
+    if (playlistsTouched.size) {
+      await this.loadPlaylists(true);
+      if (generation !== this.#generation) return;
+      if (this.playlist && playlistsTouched.has(this.playlist.id)) await this.refreshPlaylist(this.playlist.id);
+    }
+  }
+
   async refreshPlaylist(id: string): Promise<void> {
     if (!this.#server) return;
+    const pendingHere = this.pending.some(
+      (entry) =>
+        (entry.type === "playlist-update" && entry.playlistId === id) ||
+        (entry.type === "playlist-create" && entry.localId === id),
+    );
+    // The server's copy predates a write still waiting on this device; re-reading it would
+    // overwrite the accepted change with stale state.
+    if (pendingHere) return;
     if (this.playlist?.id === id) await this.#reloadPlaylist(id);
     else {
-      try { this.playlists = await this.#server.playlists(); }
+      try { this.playlists = this.#withPendingPlaylists(await this.#server.playlists()); }
       catch (error) { this.error = error instanceof Error ? error.message : "The playlists did not reload"; }
     }
   }
@@ -1070,7 +1442,7 @@ export class Library {
     try {
       this.playlist = await this.#server.playlist(id);
       this.#remember("playlists", id, this.playlist);
-      this.playlists = await this.#server.playlists();
+      this.playlists = this.#withPendingPlaylists(await this.#server.playlists());
     } catch (error) {
       this.error = error instanceof Error ? error.message : "That playlist did not reload";
     }
@@ -1165,6 +1537,67 @@ export class Library {
     }
   }
 
+  shareSupport(): ShareSupport {
+    const server = this.#server;
+    if (!server) return "plain";
+    return server.shareSupport?.() ?? (server.shareSong ? "available" : "plain");
+  }
+
+  /** Share commands never let a previous account's answer through after a switch. */
+  async #share<T>(call: (server: MusicServer) => Promise<T | null>): Promise<T | null> {
+    const server = this.#server;
+    if (!server) return null;
+    const generation = this.#generation;
+    try {
+      const value = await call(server);
+      return generation === this.#generation ? value : null;
+    } catch (error) {
+      if (generation !== this.#generation) return null;
+      throw error;
+    }
+  }
+
+  async shareSong(songId: string | number): Promise<ShareReceipt | null> {
+    const server = this.#server;
+    if (!server?.shareSong) return null;
+    return this.#share(() => server.shareSong!(songId));
+  }
+
+  async share(id: number): Promise<ShareThread | null> {
+    const server = this.#server;
+    if (!server?.share) return null;
+    return this.#share(() => server.share!(id));
+  }
+
+  async reactToShare(id: number, value: -1 | 0 | 1): Promise<ShareAnswer | null> {
+    const server = this.#server;
+    if (!server?.reactToShare) return null;
+    return this.#share(() => server.reactToShare!(id, value));
+  }
+
+  async shareComments(id: number, after = 0): Promise<ShareThread | null> {
+    const server = this.#server;
+    if (!server?.shareComments) return null;
+    return this.#share(() => server.shareComments!(id, after));
+  }
+
+  async commentOnShare(
+    id: number,
+    body: string,
+    commentId?: number,
+    del = false,
+  ): Promise<ShareAnswer | null> {
+    const server = this.#server;
+    if (!server?.commentOnShare) return null;
+    return this.#share(() => server.commentOnShare!(id, body, commentId, del));
+  }
+
+  async likeShareComment(id: number, commentId: number): Promise<ShareAnswer | null> {
+    const server = this.#server;
+    if (!server?.likeShareComment) return null;
+    return this.#share(() => server.likeShareComment!(id, commentId));
+  }
+
   async memberProfile(id: string, period: import("../hardly/member").ProfilePeriod) {
     if (!this.#server?.memberProfile) throw new Error("This server does not offer member profiles.");
     return this.#server.memberProfile(id, period);
@@ -1205,9 +1638,12 @@ export class Library {
     if (!this.#server) return;
     if (this.starred.songs.length && !refresh) return;
     try {
-      this.starred = await this.#server.starred();
-    this.starredIds = new Set(this.starred.songs.map((song) => song.id));
-    this.starredLoaded = true;
+      const previous = this.starred;
+      const starred = await this.#server.starred();
+      this.starred = starred;
+      this.starredIds = new Set(starred.songs.map((song) => song.id));
+      this.starredLoaded = true;
+      this.#applyPendingStars(previous);
       this.#queueSave();
     } catch (error) {
       this.error = error instanceof Error ? error.message : "Liked songs did not load";

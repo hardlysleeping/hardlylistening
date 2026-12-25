@@ -34,6 +34,7 @@ export interface Song {
   id: Id;
   title: string;
   album?: string;
+  albumArtist?: string;
   albumId?: Id;
   artist?: string;
   artistId?: Id;

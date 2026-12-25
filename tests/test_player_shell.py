@@ -18,6 +18,9 @@ the core needs.
 """
 import json
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -162,6 +165,75 @@ class Independence(unittest.TestCase):
         self.assertIn('ipa-check', packaging)
         self.assertIn('HardlyListeningPlayer-unsigned.ipa',
                       workflows['player-ios-unsigned'].get('artifacts', [''])[0])
+
+    def test_carplay_project_is_opt_in_and_guarded(self):
+        """Phase 2 is a flag, not the default build.
+
+        Without `--carplay` the generated project must stay Phase 1: no CarPlay framework, no
+        scene manifest, no CARPLAY_SCENE compile condition and no scene delegate copied. With the
+        flag, all four appear and the scene delegate is itself wrapped in the condition.
+        """
+        yaml = __import__('yaml')
+        script = TAURI / 'ios' / 'configure-project.py'
+        with tempfile.TemporaryDirectory() as tmp:
+            generated = Path(tmp)
+            spec_path = generated / 'project.yml'
+            spec_path.write_text(yaml.safe_dump({
+                'targets': {
+                    'App_iOS': {
+                        'type': 'application',
+                        'platform': 'iOS',
+                        'info': {'path': 'App_iOS/Info.plist', 'properties': {}},
+                    }
+                }
+            }))
+            run = lambda *extra: subprocess.run(
+                [sys.executable, str(script), '--generated', str(generated),
+                 '--spec-only', *extra],
+                check=True, capture_output=True, text=True)
+
+            def inspect():
+                spec = yaml.safe_load(spec_path.read_text())
+                app = spec['targets']['App_iOS']
+                deps = [entry.get('sdk') for entry in app.get('dependencies', [])]
+                base = app.get('settings', {}).get('base', {})
+                props = app.get('info', {}).get('properties', {})
+                return deps, str(base.get('SWIFT_ACTIVE_COMPILATION_CONDITIONS', '')), props
+
+            run()
+            deps, condition, props = inspect()
+            self.assertIn('AVFoundation.framework', deps)
+            self.assertIn('MediaPlayer.framework', deps)
+            self.assertNotIn('CarPlay.framework', deps)
+            self.assertNotIn('CARPLAY_SCENE', condition)
+            self.assertNotIn('UIApplicationSceneManifest', props)
+            bridge = generated / 'HardlyListeningBridge'
+            self.assertTrue((bridge / 'NativeAudioBridge.swift').is_file())
+            self.assertFalse((bridge / 'CarPlaySceneDelegate.swift').exists())
+
+            run('--carplay')
+            deps, condition, props = inspect()
+            self.assertIn('CarPlay.framework', deps)
+            self.assertIn('CARPLAY_SCENE', condition)
+            manifest = props['UIApplicationSceneManifest']
+            roles = manifest['UISceneConfigurations']
+            self.assertIn('CPTemplateApplicationSceneSessionRoleApplication', roles)
+            delegate = roles['CPTemplateApplicationSceneSessionRoleApplication'][0]
+            self.assertEqual(delegate['UISceneDelegateClassName'],
+                             '$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate')
+            self.assertTrue((bridge / 'CarPlaySceneDelegate.swift').is_file())
+            scene = (TAURI / 'ios' / 'CarPlaySceneDelegate.swift').read_text()
+            self.assertTrue(scene.startswith('#if CARPLAY_SCENE\n'),
+                            'the scene delegate must compile empty without the flag')
+            self.assertIn('CPTemplateApplicationSceneDelegate', scene)
+
+            # Running the default path again returns the generated spec to the Phase 1 shape.
+            run()
+            deps, condition, props = inspect()
+            self.assertNotIn('CarPlay.framework', deps)
+            self.assertNotIn('CARPLAY_SCENE', condition)
+            self.assertNotIn('UIApplicationSceneManifest', props)
+            self.assertFalse((bridge / 'CarPlaySceneDelegate.swift').exists())
 
     def test_the_player_is_a_tree_of_its_own(self):
         self.assertFalse((APP_DIR / 'src-tauri').exists(), 'the core must not gain a host shell')

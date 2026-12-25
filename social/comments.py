@@ -6,6 +6,7 @@ file's `schema`, `validate_target` and `summary`, which is why they are here rat
 imports, and no request object appears in this file (`ARCH-005`, `ARCH-006`).
 """
 import hashlib
+import importlib
 import json
 import re
 import unicodedata
@@ -56,6 +57,15 @@ def validate_target(store, kind, target):
             raise Denied(400, 'Invalid target')
         table = 'tracks' if kind == 'track' else 'playlists'
         exists = store.conn.execute(f'SELECT 1 FROM {table} WHERE id=?', (int(target),)).fetchone()
+    elif kind == 'share':
+        if not re.fullmatch(r'[1-9][0-9]{0,18}', target):
+            raise Denied(400, 'Invalid target')
+        shares = importlib.import_module('social.activity_shares')
+        shares.schema(store)
+        exists = store.conn.execute(
+            'SELECT 1 FROM activity_shares s'
+            ' JOIN tracks t ON t.id=s.track_id AND t.deleted=0 WHERE s.id=?',
+            (int(target),)).fetchone()
     elif kind == 'album' and re.fullmatch(r'[a-f0-9]{64}', target):
         exists = any(album_id(dict(t)) == target for t in store.conn.execute('SELECT artist_name,album FROM tracks'))
     else:
@@ -90,7 +100,7 @@ def batch(store, kind, targets, member, latest: int = 0):
     Unknown targets simply come back as zeroes; the caller already has a
     validated list to render and a summary cannot mutate anything.
     """
-    if kind not in ('track', 'playlist', 'album'):
+    if kind not in ('track', 'playlist', 'album', 'share'):
         raise Denied(400, 'Invalid kind')
     pattern = r'[a-f0-9]{64}' if kind == 'album' else r'[1-9][0-9]{0,18}'
     wanted = []

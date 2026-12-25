@@ -14,6 +14,7 @@ is whoever claimed it directly, else whoever claimed the playlist it came in wit
 from __future__ import annotations
 
 import time
+import importlib
 
 # The boost slot moved to `social/boosts.py` (SOCIAL-001). These names stay here because
 # `activity.boost` is called from the queue, Subsonic and the web routes, and the top-level
@@ -130,7 +131,7 @@ def day_key(ts: float) -> str:
 
 
 def feed(store, limit: int = 80, now: float | None = None,
-         viewer: str | None = None) -> list[dict]:
+         viewer: str | None = None, include_shares: bool = False) -> list[dict]:
     """Active boosts first, then one card per member per day.
 
     A day card bundles everything that member did between midnight and midnight —
@@ -143,8 +144,13 @@ def feed(store, limit: int = 80, now: float | None = None,
     Incognito listens are visible only to their own member: `viewer` is the signed-in
     member id (or `None` for an anonymous reader), and the SQL filter runs before the
     row limit so day counts and ordering match what the viewer can see.
+
+    With `include_shares=True` the feed switches to the share shape: live share pins
+    first (newest first, outside `limit`), then day cards and non-pinned shares merged
+    by `(ts, id)` descending and capped at `limit`. Legacy `song_boosts` rows are
+    ignored in that shape; the default path stays exactly as it was.
     """
-    boosts = active_boosts(store, limit, now)
+    boosts = [] if include_shares else active_boosts(store, limit, now)
     with store.lock:
         rows = [dict(r) for r in store.conn.execute(
             "SELECT a.*, m.display_name AS member_name, m.profile_icon AS member_icon,"
@@ -188,7 +194,22 @@ def feed(store, limit: int = 80, now: float | None = None,
             card["groups"][group].append(entry)
             card["counts"][group] = card["counts"].get(group, 0) + 1
         items = [buckets[k] for k in order][:max(1, int(limit))]
-    return boosts + items
+    if not include_shares:
+        return boosts + items
+    shares = importlib.import_module('social.activity_shares')
+    pinned = shares.pins(store, limit, now)
+    chronological = shares.recent(store, limit, now,
+                                  exclude_ids=[item['id'] for item in pinned])
+    merged = items + chronological
+    merged.sort(key=lambda item: (item.get('ts') or 0, item.get('id') or 0), reverse=True)
+    merged = merged[:max(1, int(limit))]
+    summaries = shares.share_summaries(
+        store, [item['id'] for item in pinned + chronological], viewer)
+    for item in pinned + merged:
+        if item.get('kind') == 'share':
+            item['summary'] = summaries.get(str(item['id']), {
+                'score': 0, 'up': 0, 'down': 0, 'vote': 0, 'comments': 0})
+    return pinned + merged
 
 
 def listen(store, member: dict | None, track_id: int) -> None:

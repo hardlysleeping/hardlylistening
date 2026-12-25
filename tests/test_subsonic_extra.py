@@ -44,6 +44,35 @@ class SubsonicSurface(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(headers.get('Content-Type', '').startswith('image/'))
 
+    def test_embedded_cover_answers_album_and_track_ids(self):
+        """A row whose provider URL is gone still has its cover in `tracks.art_hash`, and a
+        Subsonic client asks for the album id from `song.coverArt` as well as the track id."""
+        track_id = self.ids[0]
+        self.save('track', track_id)
+        with self.store.lock:
+            self.store.conn.execute(
+                'UPDATE tracks SET art_hash=?, art_checked=1 WHERE id=?',
+                ('a' * 32, track_id))
+            self.store.conn.commit()
+        album_id = self.response('getSong', id=track_id)['song']['coverArt']
+        payload = b'\xff\xd8\xff\xe0embedded-cover-bytes'
+        with self.tmp_cover(payload):
+            for identity in (str(track_id), album_id):
+                code, headers, raw = self.rest('getCoverArt', id=identity)
+                self.assertEqual(code, 200)
+                self.assertEqual(headers.get('Content-Type'), 'image/jpeg')
+                self.assertEqual(raw, payload)
+
+    def tmp_cover(self, payload):
+        class Cover:
+            def __enter__(self): return self
+            def __exit__(self, *exc): return False
+        from pathlib import Path
+        from unittest.mock import patch
+        path = Path(self.tmp.name) / 'cover.jpg'
+        path.write_bytes(payload)
+        return patch('library.artwork.for_track', return_value=path)
+
     def test_artist_cover_art_is_its_first_album_cover(self):
         """The site shows a stored artist picture, then that artist's first album cover
         (`web/js/library.js`). A Subsonic client asks for the artist's own `coverArt`, so
