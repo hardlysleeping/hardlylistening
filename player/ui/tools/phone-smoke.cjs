@@ -614,7 +614,14 @@ async function testShuffleRules(browser) {
       await toast(page, "Shuffling 12 songs");
       assert.equal(await sheetOf(page).count(), 0, "a short tap must not open the rules sheet");
       const afterTap = await savedQueue(page);
-      assert.equal(JSON.parse(afterTap).queue.length, 12);
+      const queue = JSON.parse(afterTap).queue;
+      assert.equal(queue.length, 12);
+      // The first random pick is already in local history. Reserve a different
+      // track as the one unheard song, regardless of the shuffle order.
+      const unheard = queue.at(-1).id;
+      await page.evaluate(ids => {
+        window.fixtureHistory = ids.map(id => ({ id, lastPlayed: Date.now() / 1000 - 60 }));
+      }, queue.slice(0, -1).map(song => song.id));
 
       await hold(page);
       const sheet = sheetOf(page);
@@ -648,7 +655,7 @@ async function testShuffleRules(browser) {
       await sheet.getByRole("button", { name: "Not heard in the last week", exact: true }).click();
       await sheet.waitFor({ state: "hidden" });
       await toast(page, "Shuffling 1 song not heard in the last week");
-      assert.deepEqual(await queueIds(page), ["s11"]);
+      assert.deepEqual(await queueIds(page), [unheard]);
       assert.deepEqual(errors, [], "no uncaught browser errors on rules page");
     } finally { await page.close(); }
   }
@@ -698,7 +705,7 @@ async function testShuffleRules(browser) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let browser;
   try {
-    browser = await engine.launch({ headless: true });
+    browser = await engine.launch({ headless: process.env.HL_PHONE_HEADED !== "1" });
     await testRows(browser);
     if (process.argv.includes("--rows")) return;
     for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) await testPhone(browser, width, height);
