@@ -93,6 +93,18 @@ Both volume faders (bar and fullscreen) are painted from the audio element rathe
 from each other, so they cannot disagree: muting empties both fills, and dragging either
 fader clears the mute without losing the level.
 
+## Phone and desktop player
+
+Besides the browser UI there is a Tauri 2 player in `player/` for the desktop and the iPhone:
+the same Svelte front end in the system WebView, speaking Subsonic to any server and nothing
+else — it never runs this app's Python backend and ships no acquisition code. The connect
+screen takes a server address and a device login, and saved servers reconnect without a
+password. A queued song is preloaded into a second audio element so pressing play is near
+instant, and **kept copies** store songs on the device to play from a loopback listener when
+the network is gone (removal lives only in the Kept list). `docs/player.md` covers the shell,
+its CSP and every screen; the unsigned iOS build comes from the `player-ios-unsigned`
+workflow in `codemagic.yaml`.
+
 ## Lyrics and karaoke display
 
 The player's **Lyrics** button opens standard lyrics with current-line LRC
@@ -136,7 +148,9 @@ service restart.
 ```
 
 Needs `yt-dlp` and `ffmpeg` on PATH. The service listens on `0.0.0.0:8470` and
-requires browser sign-in (see Accounts).
+requires browser sign-in (see Accounts). In production it runs from the Docker image in
+`deploy/` (a Coolify application on the VPS and a Cloudflare tunnel to the PC instance);
+`install-service.sh` is the portable path for a bare machine.
 
 ## Accounts
 
@@ -158,6 +172,10 @@ session opened through the login link can set a new password without the old
 one — that link is the recovery path — while password sessions must confirm it.
 Changing a password never revokes the login link. Google and Apple sign-in are
 not implemented.
+
+Subsonic clients, the bundled player included, sign in as a **device**: *Listening connections*
+creates one, and its *Show details* shows the device's username and password again at any
+time until the device is revoked.
 
 ## The queue
 
@@ -269,6 +287,8 @@ web/swipe.js           one Repository card at a time
 subsonic.py            Subsonic / OpenSubsonic surface for phone players
 sdk/                   client library: OpenSubsonic calls and the capability document
                        (`docs/client-sdk.md`)
+player/                Tauri 2 player: Svelte UI in player/ui, Rust in player/src-tauri
+desktop/               Tauri 2 desktop host shell for the server
 ```
 
 `download_jobs` holds the state of every track: `queued`, `resolving`,
