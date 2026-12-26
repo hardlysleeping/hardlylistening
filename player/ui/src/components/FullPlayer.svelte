@@ -14,7 +14,8 @@
   import { tick, untrack } from "svelte";
   import { WebAudioEngine } from "../lib/player/engine";
   import { DiscScratch, DISC_TURN_SECONDS } from "../lib/player/disc-scratch";
-  import { CUE_KEYS, CUE_HOLD_MS, readCues, writeCues, type CueSlots } from "../lib/player/cues";
+  import { CUE_KEYS, CUE_HOLD_MS, readCues, withBookmark, writeCues, type CueSlots } from "../lib/player/cues";
+  import { isLocalId } from "../lib/local/types";
   import { SVG } from "../lib/ui/icons";
   import type { PlayerStore } from "../lib/player/store.svelte";
   import QueuePanel from "./QueuePanel.svelte";
@@ -386,14 +387,15 @@
     finishDiscDrag();
   }
 
-  /* Four hot cues per track and account. This app accepts any Subsonic server, so the pads
-     persist locally with the account's library even when the device is offline. */
+  /* Four hot cues per track and account. Pad A is the member's Subsonic bookmark, so it is
+     read and written there and travels across devices; B–D stay local to this device. */
   let cuesOn = $state(readCuesToggle());
   let cueSlots = $state<CueSlots>([null, null, null, null]);
   const cueStorageKey = $derived(`hl.player.cues.v1:${encodeURIComponent(cueScope)}:${encodeURIComponent(player.track?.id ?? "")}`);
   let cueHold: ReturnType<typeof setTimeout> | undefined;
   let cuePress: { pointer: number; slot: number; key: string; held: boolean } | null = null;
   let pendingCue: AbortController | null = null;
+  let bookmarkSeq = 0;
 
   function readCuesToggle(): boolean {
     try { return localStorage.getItem("hl.cues.on") === "1"; } catch { return false; }
@@ -406,17 +408,35 @@
 
   $effect(() => {
     const key = cueStorageKey;
+    const trackId = player.track?.id;
     cueSlots = readCues(key);
+    if (trackId) void syncBookmark(trackId, key);
     return () => {
       cancelCuePress();
       pendingCue?.abort();
     };
   });
 
+  async function syncBookmark(trackId: string, key: string): Promise<void> {
+    if (isLocalId(trackId)) return;
+    const seq = ++bookmarkSeq;
+    const found = await player.bookmarks();
+    if (found === null || seq !== bookmarkSeq || cueStorageKey !== key || player.track?.id !== trackId) return;
+    const bookmark = found.find((item) => item.song.id === trackId);
+    cueSlots = withBookmark(cueSlots, bookmark?.position ?? null);
+    writeCues(key, cueSlots);
+  }
+
   function setCue(slot: number, position: number | null): void {
     if (!player.track) return;
+    const trackId = player.track.id;
     cueSlots[slot] = position;
     writeCues(cueStorageKey, cueSlots);
+    if (slot === 0) {
+      bookmarkSeq += 1;
+      if (position == null) void player.clearBookmark(trackId);
+      else void player.setBookmark(trackId, position);
+    }
   }
 
   async function jumpToCue(position: number): Promise<void> {
@@ -730,6 +750,7 @@
               onclick={(event) => { if (event.detail === 0) activateCue(slot); }}
               onkeydown={(event) => { if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); setCue(slot, null); } }}>
               <span class="pf-cue-key">{key}</span><span class="pf-cue-time">{at != null ? clock(at) : "—"}</span>
+              {#if slot === 0}<span class="pf-cue-mark" aria-hidden="true">{@html SVG.bookmark(8)}</span>{/if}
             </button>
           {/each}
         </div>

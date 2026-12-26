@@ -19,7 +19,7 @@
  */
 
 import { equalizerSettings, type EqualizerSettings } from "./equalizer";
-import type { Lyrics, MusicServer, Song } from "../subsonic";
+import type { Bookmark, Lyrics, MusicServer, Song } from "../subsonic";
 import { isLocalId } from "../local/types";
 import { WebAudioEngine, type AudioEngine, type EngineEvents, type MediaMilestone } from "./engine";
 
@@ -48,6 +48,13 @@ const STANDALONE_ORIGIN = "local";
  * them in at boot for exactly this reason: adopting `shuffle = true` must not re-shuffle the
  * queue that was restored, which is what calling `toggleShuffle()` would do. */
 const MODES_KEY = "hl.player.modes.v1";
+
+/** Length a play must reach before it counts: a third of the song, or four minutes if unknown. */
+const PLAY_THRESHOLD_FALLBACK = 240;
+
+function playThreshold(duration: number): number {
+  return Number.isFinite(duration) && duration > 0 ? duration / 3 : PLAY_THRESHOLD_FALLBACK;
+}
 
 /** The fields painting needs, and nothing the server would have to be asked for. */
 function songRecord(song: Song): Song {
@@ -150,20 +157,12 @@ export class PlayerStore {
       time: (position, duration) => {
         this.position = position;
         this.duration = duration;
-        if (position > 0 && this.playing && this.track && !isLocalId(this.track.id) &&
-            this.#startedPresentation === this.#presentationSeq &&
-            this.#reportedPresentation !== this.#presentationSeq) {
-          // Like the website, report one play for each track that actually starts.
-          // A resume, seek or buffering event cannot send another report for the same play.
-          this.#reportedPresentation = this.#presentationSeq;
-          const songId = this.track.id;
-          // The device's own play history is true whether or not the server can answer, so
-          // shuffle rules stay accurate offline; the server report is attempted alongside it.
-          this.#scrobbleHandler?.(songId);
-          if (this.#server?.scrobble) void this.#server.scrobble(songId).catch(() => {});
-        }
+        this.#maybeReportPlay(position, duration, false);
       },
-      ended: () => void this.advance(),
+      ended: () => {
+        this.#maybeReportPlay(this.position, this.duration, true);
+        void this.advance();
+      },
       playing: (playing) => {
         this.playing = playing;
       },
@@ -704,6 +703,35 @@ export class PlayerStore {
     }
   }
 
+  /** The member's bookmarks, or null when this server cannot be asked. */
+  async bookmarks(): Promise<Bookmark[] | null> {
+    if (!this.#server?.bookmarks) return null;
+    try {
+      return await this.#server.bookmarks();
+    } catch {
+      return null;
+    }
+  }
+
+  /** Pad A is the member's bookmark: cue seconds become whole milliseconds there. */
+  async setBookmark(songId: string, positionSeconds: number): Promise<void> {
+    if (isLocalId(songId) || !this.#server?.createBookmark) return;
+    try {
+      await this.#server.createBookmark(songId, Math.round(Math.max(0, positionSeconds) * 1000));
+    } catch {
+      // Cues are an extra; the local pad still works offline.
+    }
+  }
+
+  async clearBookmark(songId: string): Promise<void> {
+    if (isLocalId(songId) || !this.#server?.deleteBookmark) return;
+    try {
+      await this.#server.deleteBookmark(songId);
+    } catch {
+      // Cues are an extra; the local pad still works offline.
+    }
+  }
+
   /** Let the app shell route player likes through the same library state as song rows. */
   useLikeHandler(handler: (songId: string) => Promise<boolean>): () => void {
     this.#likeHandler = handler;
@@ -725,6 +753,28 @@ export class PlayerStore {
     return () => {
       if (this.#scrobbleHandler === handler) this.#scrobbleHandler = null;
     };
+  }
+
+  /**
+   * Report one play per presentation, once a third of the song has played through (or it
+   * reached its end). The report carries the time listened so the server stores it, and the
+   * device's own handler runs whether or not the server can answer.
+   */
+  #maybeReportPlay(position: number, duration: number, ended: boolean): void {
+    if (!this.playing || !this.track || isLocalId(this.track.id) ||
+        this.#startedPresentation !== this.#presentationSeq ||
+        this.#reportedPresentation === this.#presentationSeq) return;
+    const length = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    const listened = ended && length > 0 ? Math.max(position, length) : position;
+    if (!(listened > 0)) return;
+    if (!ended && listened < playThreshold(length)) return;
+    // A resume, seek or buffering event cannot send another report for the same play.
+    this.#reportedPresentation = this.#presentationSeq;
+    const songId = this.track.id;
+    this.#scrobbleHandler?.(songId);
+    if (this.#server?.scrobble) {
+      void this.#server.scrobble(songId, { time: Math.round(listened * 1000) }).catch(() => {});
+    }
   }
 
   /* ---- what a song looks like, and what starts it ------------------------------------------ */

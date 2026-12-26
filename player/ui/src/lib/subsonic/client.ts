@@ -58,13 +58,14 @@ import {
   type Capabilities,
 } from "./capabilities";
 import { NotSubsonicError, SubsonicError, SUBSONIC_ERRORS as KNOWN_ERRORS } from "./errors";
-import { flattenArtistIndexes, extensionsFrom, isBag, list, num, text, toSong, toAlbum, toArtist, toPlaylist, toServerInfo, toSongs } from "./normalize";
+import { flattenArtistIndexes, extensionsFrom, isBag, list, num, text, toBookmarks, toSong, toAlbum, toArtist, toPlaylist, toServerInfo, toSongs } from "./normalize";
 import type { SubsonicTransport, StreamOptions } from "./transport";
 import type {
   Album,
   AlbumListOptions,
   AlbumPage,
   Artist,
+  Bookmark,
   Id,
   Lyrics,
   ListeningActivity,
@@ -128,6 +129,10 @@ export interface MusicServer {
   getHardlyPins?(): Promise<HardlyPin[] | null>;
   setHardlyPin?(kind: PinKind, target: string, enabled: boolean): Promise<HardlyPin[] | null>;
   song?(id: Id): Promise<Song>;
+  /** This member's bookmarks; absent on servers without the bookmark API. */
+  bookmarks?(): Promise<Bookmark[]>;
+  createBookmark?(id: Id, positionMs: number, comment?: string): Promise<void>;
+  deleteBookmark?(id: Id): Promise<void>;
   nowPlaying?(): Promise<ListeningActivity[]>;
   scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
   playlist(id: Id): Promise<Playlist>;
@@ -558,6 +563,28 @@ export class SubsonicClient implements MusicServer {
     const song = toSong(envelope["song"]);
     if (!song) throw new SubsonicError(70, "The server could not find this song", "getSong");
     return song;
+  }
+
+  /* ---- bookmarks (cue pad A) --------------------------------------------------------- */
+
+  async bookmarks(): Promise<Bookmark[]> {
+    const envelope = await this.#call("getBookmarks", {});
+    const container = envelope["bookmarks"];
+    if (!isBag(container)) return [];
+    return toBookmarks(container["bookmark"]);
+  }
+
+  async createBookmark(id: Id, positionMs: number, comment?: string): Promise<void> {
+    const params: Record<string, string | number> = {
+      id,
+      position: Math.max(0, Math.round(positionMs)),
+    };
+    if (comment !== undefined && comment !== "") params["comment"] = comment;
+    await this.#call("createBookmark", params);
+  }
+
+  async deleteBookmark(id: Id): Promise<void> {
+    await this.#call("deleteBookmark", { id });
   }
 
   async nowPlaying(): Promise<ListeningActivity[]> {

@@ -252,7 +252,7 @@
     z-index: 24;
     display: grid;
     gap: 10px;
-    padding: calc(env(safe-area-inset-top, 0px) + 8px) 0 8px;
+    padding: calc(env(safe-area-inset-top, 0px) + 2px) 0 6px;
     background: var(--bg);
     box-shadow: 16px 0 var(--bg), -16px 0 var(--bg);
   }

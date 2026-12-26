@@ -480,6 +480,20 @@ async function testPhone(browser, width, height) {
     });
     assert.match(await page.evaluate(() => document.documentElement.style.getPropertyValue("--player-art")), /data:image/);
     await shot("compact");
+    await root();
+    await button("Settings").click();
+    const artToggle = page.getByRole("switch", { name: "Art behind the page" });
+    const wash = () => page.evaluate(() => getComputedStyle(document.body, "::before").backgroundImage);
+    assert.equal(await wash(), "none");
+    await artToggle.check();
+    assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--page-art")), "");
+    assert.match(await wash(), /data:image/);
+    assert.equal(await page.locator(".sheet.inline").evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+    await shot("settings-playing");
+    await artToggle.uncheck();
+    assert.equal(await wash(), "none");
+    await button("Close settings").click();
+    await album();
     // Exercise the ordinary next/previous controls and the real metadata path, not just
     // an injected snapshot. The second track shares the album's artwork.
     await page.locator("#plnext").click();

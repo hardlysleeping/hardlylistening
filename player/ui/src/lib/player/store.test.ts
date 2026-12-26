@@ -138,6 +138,73 @@ describe("player Like requests", () => {
   });
 });
 
+describe("player bookmark requests", () => {
+  const BOOKMARK = { song: SONG, position: 42000, comment: "chorus" };
+
+  it("reads the member's bookmarks and reports unsupported servers as null", async () => {
+    const bookmarks = vi.fn(async () => [BOOKMARK]);
+    const server = {
+      source: vi.fn(async (id: string) => ({ url: `http://stub/${id}` })),
+      cover: vi.fn(async () => null),
+      lyrics: vi.fn(async () => null),
+      bookmarks,
+    } as unknown as MusicServer;
+    const { player } = store(server);
+
+    expect(await player.bookmarks()).toEqual([BOOKMARK]);
+    expect(bookmarks).toHaveBeenCalledTimes(1);
+
+    const { player: plain } = store(okServer());
+    expect(await plain.bookmarks()).toBeNull();
+  });
+
+  it("writes cue seconds as bookmark milliseconds and clears by track id", async () => {
+    const createBookmark = vi.fn(async () => {});
+    const deleteBookmark = vi.fn(async () => {});
+    const server = {
+      source: vi.fn(async (id: string) => ({ url: `http://stub/${id}` })),
+      cover: vi.fn(async () => null),
+      lyrics: vi.fn(async () => null),
+      createBookmark,
+      deleteBookmark,
+    } as unknown as MusicServer;
+    const { player } = store(server);
+
+    await player.setBookmark("song-1", 12.3456);
+    expect(createBookmark).toHaveBeenCalledWith("song-1", 12346);
+    await player.clearBookmark("song-1");
+    expect(deleteBookmark).toHaveBeenCalledWith("song-1");
+
+    // A local song has no server bookmark to change.
+    await player.setBookmark("ll:aaa", 3);
+    await player.clearBookmark("ll:aaa");
+    expect(createBookmark).toHaveBeenCalledTimes(1);
+    expect(deleteBookmark).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps local cues when the bookmark server fails", async () => {
+    const server = {
+      source: vi.fn(async (id: string) => ({ url: `http://stub/${id}` })),
+      cover: vi.fn(async () => null),
+      lyrics: vi.fn(async () => null),
+      bookmarks: vi.fn(async () => {
+        throw new Error("offline");
+      }),
+      createBookmark: vi.fn(async () => {
+        throw new Error("offline");
+      }),
+      deleteBookmark: vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    } as unknown as MusicServer;
+    const { player } = store(server);
+
+    expect(await player.bookmarks()).toBeNull();
+    await expect(player.setBookmark("song-1", 1)).resolves.toBeUndefined();
+    await expect(player.clearBookmark("song-1")).resolves.toBeUndefined();
+  });
+});
+
 describe("cueing without a wait", () => {
   const [a, b, c] = ["a", "b", "c"].map((id) => ({ id, title: id.toUpperCase(), duration: 100 }));
 
@@ -853,7 +920,7 @@ describe("now-playing metadata milestones", () => {
 });
 
 describe("listening activity", () => {
-  it("reports each started track once, and never reports on queue restore or pause/resume", async () => {
+  it("reports each track once, only after a third of its duration has played", async () => {
     const server = okServer();
     server.scrobble = vi.fn(async () => {});
     const { player } = store(server);
@@ -862,20 +929,51 @@ describe("listening activity", () => {
     expect(server.scrobble).not.toHaveBeenCalled();
     player.engineEvents.playing(true);
     player.engineEvents.time(1, 200);
-    player.engineEvents.time(2, 200);
+    player.engineEvents.time(66, 200);
+    expect(server.scrobble).not.toHaveBeenCalled();
+    player.engineEvents.time(70, 200);
+    player.engineEvents.time(80, 200);
     player.engineEvents.playing(false);
     player.engineEvents.playing(true);
-    player.engineEvents.time(3, 200);
+    player.engineEvents.time(90, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
-    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id);
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { time: 70000 });
     await player.next();
     player.engineEvents.playing(true);
     player.engineEvents.time(1, 200);
+    expect(server.scrobble).toHaveBeenCalledTimes(1);
+    player.engineEvents.time(70, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(2);
-    expect(server.scrobble).toHaveBeenLastCalledWith(next.id);
+    expect(server.scrobble).toHaveBeenLastCalledWith(next.id, { time: 70000 });
   });
 
-  it("tells the scrobble handler when the play starts, without waiting for the server", async () => {
+  it("counts a song that reaches its end even before the clock reaches a third", async () => {
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {});
+    const { player } = store(server);
+    await player.playQueue([SONG], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(10, 200);
+    player.engineEvents.ended();
+    expect(server.scrobble).toHaveBeenCalledTimes(1);
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { time: 200000 });
+  });
+
+  it("falls back to four minutes when a song carries no duration", async () => {
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {});
+    const { player } = store(server);
+    const untimed = { id: "untimed", title: "Unknown length", duration: 0 };
+    await player.playQueue([untimed], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(239, 0);
+    expect(server.scrobble).not.toHaveBeenCalled();
+    player.engineEvents.time(240, 0);
+    expect(server.scrobble).toHaveBeenCalledTimes(1);
+    expect(server.scrobble).toHaveBeenLastCalledWith(untimed.id, { time: 240000 });
+  });
+
+  it("tells the scrobble handler once the play qualifies, without waiting for the server", async () => {
     let settle!: () => void;
     const server = okServer();
     server.scrobble = vi.fn(() => new Promise<void>((resolve) => { settle = resolve; }));
@@ -884,7 +982,9 @@ describe("listening activity", () => {
     player.useScrobbleHandler(handler);
     await player.playQueue([SONG], 0);
     player.engineEvents.playing(true);
-    player.engineEvents.time(1, 200);
+    player.engineEvents.time(10, 200);
+    expect(handler).not.toHaveBeenCalled();
+    player.engineEvents.time(70, 200);
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith(SONG.id);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
@@ -901,7 +1001,7 @@ describe("listening activity", () => {
     const stop = player.useScrobbleHandler(handler);
     await player.playQueue([SONG, { ...SONG, id: "song-2", title: "Second" }], 0);
     player.engineEvents.playing(true);
-    player.engineEvents.time(1, 200);
+    player.engineEvents.time(70, 200);
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith(SONG.id);
     await vi.waitFor(() => expect(server.scrobble).toHaveBeenCalledTimes(1));
@@ -910,7 +1010,7 @@ describe("listening activity", () => {
     stop();
     await player.next();
     player.engineEvents.playing(true);
-    player.engineEvents.time(1, 200);
+    player.engineEvents.time(70, 200);
     expect(handler).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(server.scrobble).toHaveBeenCalledTimes(1));
   });
@@ -1124,7 +1224,7 @@ describe("local tracks without a server", () => {
     await player.playQueue([LOCAL_A], 0);
     player.engineEvents.playing(true);
     player.engineEvents.time(1, 100);
-    player.engineEvents.time(2, 100);
+    player.engineEvents.time(50, 100);
     await player.toggleLike();
 
     expect(server.scrobble).not.toHaveBeenCalled();

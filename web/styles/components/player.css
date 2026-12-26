@@ -196,7 +196,7 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 
 #player-full .pf-cues.on{display:flex}
 
-.pf-cue{display:grid;place-items:center;box-sizing:border-box;width:var(--pf-cue);height:var(--pf-cue);
+.pf-cue{position:relative;display:grid;place-items:center;box-sizing:border-box;width:var(--pf-cue);height:var(--pf-cue);
   padding:0;border:1px dashed color-mix(in srgb,var(--line) 85%,transparent);border-radius:12px;
   /* A pad lies on the vinyl, and on the sleeve in art mode, so it carries its own scrim:
      an empty outline over grooves was unreadable. The layer around it takes no events, so
@@ -214,6 +214,13 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   background:color-mix(in srgb,var(--accent) 13%,#15161d);color:var(--text)}
 
 .pf-cue.set .pf-cue-time{color:var(--accent);opacity:1}
+
+/* Pad A is the member's Subsonic bookmark, so it carries the bookmark mark in its
+   top-right corner; B–D stay separate hot cues. The mark is paint, not a control. */
+.pf-cue-mark{position:absolute;top:3px;right:3px;display:block;width:8px;height:8px;
+  line-height:0;color:color-mix(in srgb,var(--dim) 80%,transparent);pointer-events:none}
+.pf-cue-mark svg{display:block;width:8px;height:8px}
+.pf-cue.set .pf-cue-mark{color:var(--accent)}
 
 .pf-cue:active{transform:scale(.94)}
 
@@ -649,23 +656,18 @@ body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-
   background:none;box-shadow:none;
   color:var(--text);font-size:13px;font-weight:600;letter-spacing:.02em;line-height:1}
 
-/* The heart is the row's one stateful control and the library save sits beside it, so the
-   two share the 44 px bordered box the save already draws (`.ghost.lsave` in
-   `library-row.css`) — an unboxed 30 px glyph next to a bordered control read as a size
-   error. 44 px inside the row's 55 px height keeps the row height, and therefore everything
-   above it, exactly where it was. The character is drawn at 22 px so its outline sits at the
-   weight of the save's 14 px drawn plus, not above it. */
+/* The two right-hand controls are bare glyphs: no boxed tile, hollow when off, filled accent
+   when on. 44 px stays as the touch target. */
 #player-full .pf-foot #pflike{
   display:grid;place-items:center;box-sizing:border-box;
   width:44px;height:44px;min-width:44px;min-height:44px;
-  padding:0;margin:0;border:1px solid var(--line);border-radius:12px;
+  padding:0;margin:0;border:0;border-radius:0;
   background:transparent;box-shadow:none;
   color:var(--dim);font-size:22px;line-height:1}
 
-#player-full .pf-foot #pflike:hover{background:var(--panel2);color:var(--text)}
+#player-full .pf-foot #pflike:hover{color:var(--text)}
 
-/* Liked takes the same accent pair the save's on-state uses, so the pair read as one kind. */
-#player-full .pf-foot #pflike.on{color:var(--accent);border-color:#2f6b57;background:#16241f}
+#player-full .pf-foot #pflike.on{color:var(--accent)}
 
 /* The drawn glyph sits at the queue's optical weight: 27 px inside the 55 px box. */
 #player-full .pf-foot #pfeq svg{display:block;width:27px;height:27px}
@@ -1248,10 +1250,10 @@ body #player.on #pltitle .plmqt{display:inline-flex;white-space:nowrap;will-chan
 @media (prefers-reduced-motion:reduce){body #player.on #pltitle .plmqt{animation:none}}
 
 /* ==== Compact bar, variant 2 (`#player.compact-v2`) ========================
-   This is the layout the app ships with (`class="compact-v2"` on `#player` in
-   `web/index.html` and `CompactPlayer.svelte`). Drop that one class to return to the
-   compact layout above. Scope every rule here to `.compact-v2` so the old design keeps
-   working unchanged.
+   Opt-in variant: the shipped bar is the compact layout above (`web/index.html` and
+   `CompactPlayer.svelte` have no `compact-v2` class). Add that one class to opt in;
+   remove it to return to the shipped compact layout. Scope every rule here to
+   `.compact-v2` so the old design keeps working unchanged.
 
    The cover fills the bar's height on the left (a square ~100px visually after the
    bar's scaleY), with its left corners concentric to the floating desktop pill's
@@ -1386,7 +1388,7 @@ body #player.on.compact-v2 .qgrip{left:calc(50% + var(--cb-art-w) / 2)}
    data-playerpos (lib/app/appearance.svelte.ts), so the website keeps its bar. */
 :root[data-playerpos="top"] body #player,
 :root[data-playerpos="top"] body #player.on{
-  top:calc(env(safe-area-inset-top,0px) + 10px);
+  top:calc(env(safe-area-inset-top,0px) + 4px);
   bottom:auto;
   transform-origin:top center;
   border-width:1px;
@@ -1405,7 +1407,7 @@ body #player.on.compact-v2 .qgrip{left:calc(50% + var(--cb-art-w) / 2)}
 :root[data-playerpos="top"] body #player.on.queue-shown .qgrip span{transform:rotate(0deg)}
 
 :root[data-playerpos="top"] body:has(#player.on){
-  padding-top:calc(124px + env(safe-area-inset-top,0px));
+  padding-top:calc(118px + env(safe-area-inset-top,0px));
   padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
 
 :root:is([data-playerpos="left"],[data-playerpos="right"]){
@@ -1841,6 +1843,13 @@ body #player.on .autodj-tab .dot{width:6px;height:6px;border-radius:50%;backgrou
    subtracts 360 px from the panel height, reducing the record to zero while the controls
    overflow the clipped panel. Short windows use the whole available height and a deliberately
    compact column; normal/tall windows keep the centred 75vw × 75vh composition above. */
+/* A normal-height portrait phone has the same problem in the other direction: 75vw x 75vh
+   leaves most of the screen unused, so the panel fills the phone like the short layout. */
+@media (orientation: portrait) and (max-width:760px){
+  #player-full{--pf-panel-w:min(94vw,860px);--pf-panel-h:calc(100dvh - 12px)}
+  #player-full .pf-panel{padding-top:calc(6px + env(safe-area-inset-top,0px));border-radius:18px}
+}
+
 @media (max-height:640px){
   #player-full{--pf-panel-w:min(94vw,860px);--pf-panel-h:calc(100dvh - 12px)}
   #player-full .pf-panel{padding:4px 12px 6px;border-radius:18px}

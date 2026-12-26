@@ -406,10 +406,19 @@
     border: 0;
     border-radius: 0;
     background: var(--bg);
-    padding: calc(env(safe-area-inset-top, 0px) + 8px) 0 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 2px) 0 0;
     box-shadow: none;
   }
   .sheet.inline .sheet-head { top: 0; margin: 0; padding: 0 0 10px; background: var(--bg); }
+  /* Art behind the page: let the current artwork show through Settings instead of
+     painting the flat page colour over it. The sticky heading keeps a light blur so rows
+     scrolling under it stay readable; turning the setting off restores the opaque surface. */
+  :global(:root[data-bgart="on"]) .sheet.inline { background: transparent; }
+  :global(:root[data-bgart="on"]) .sheet.inline .sheet-head {
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
   .sheet.inline .sheet-head h2 { font-size: 32px; letter-spacing: -1px; }
   .sheet-head {
     display: flex;

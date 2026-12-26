@@ -316,7 +316,7 @@
   });
 
   // The wash behind the page: the open cover, exactly where the fullscreen player takes its own.
-  // Only a detail page has one; a list keeps the plain surface so the cards stay the subject.
+  // Clear the detail cover on exit so other pages can follow the playing track.
   const pageArt = $derived.by(() => {
     const art = library.album ? albumArt(library.album)
       : library.artist ? library.covers[library.artist.coverArt ?? ""] ?? ""
@@ -327,8 +327,9 @@
 
   $effect(() => {
     const root = document.documentElement;
-    if (pageArt) root.style.setProperty("--page-art", `url("${pageArt}")`);
+    if (pageArt) root.style.setProperty("--page-art", `url(${JSON.stringify(pageArt)})`);
     else root.style.removeProperty("--page-art");
+    return () => root.style.removeProperty("--page-art");
   });
 
   const title = $derived(
@@ -1797,35 +1798,35 @@
   <nav id="appnav" class="player-destinations" aria-label="Main navigation">
     {#if standalone}
       <button type="button" class:active={!settingsOpen} aria-current={!settingsOpen ? "page" : undefined} onclick={openLocal}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>On this device
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span class="dest-label">On this device</span>
       </button>
       <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg>Settings
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg><span class="dest-label">Settings</span>
       </button>
       {#if onconnect}
         <button type="button" onclick={onconnect}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H4"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>Connect
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 17l5-5-5-5"/><path d="M15 12H4"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg><span class="dest-label">Connect</span>
         </button>
       {/if}
     {:else}
       <button type="button" class:active={!viewLocal && libraryDestination && !settingsOpen && !activityOpen} aria-current={!viewLocal && libraryDestination && !settingsOpen && !activityOpen ? "page" : undefined} onclick={() => open("albums")}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m17 5 4 14"/></svg>Library
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m17 5 4 14"/></svg><span class="dest-label">Library</span>
       </button>
       {#if hasLocal}
         <button type="button" class:active={viewLocal && !settingsOpen && !activityOpen} aria-current={viewLocal && !settingsOpen && !activityOpen ? "page" : undefined} onclick={openLocal}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg>On this device
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span class="dest-label">On this device</span>
         </button>
       {/if}
       {#if socialPreferences.enabled}
       <button type="button" class:active={activityOpen && !settingsOpen} aria-current={activityOpen && !settingsOpen ? "page" : undefined} onclick={openActivity}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="dest-label">Activity</span>
       </button>
       {/if}
       <button type="button" class:active={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal} aria-current={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal ? "page" : undefined} onclick={() => open("kept")}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg>Downloads
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg><span class="dest-label">Downloads</span>
       </button>
       <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg>Settings
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg><span class="dest-label">Settings</span>
       </button>
     {/if}
   </nav>
@@ -2635,14 +2636,14 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
-    padding: calc(env(safe-area-inset-top, 0px) + 8px) 0 8px;
+    padding: calc(env(safe-area-inset-top, 0px) + 2px) 0 6px;
     background: var(--bg);
     box-shadow: 16px 0 var(--bg), -16px 0 var(--bg);
   }
   /* While the compact player is docked at the top, the sticky header parks under it
      instead of sliding behind the bar. */
   :global(:root[data-playerpos="top"] body:has(#player.on)) .library-header {
-    top: calc(124px + env(safe-area-inset-top, 0px));
+    top: calc(118px + env(safe-area-inset-top, 0px));
   }
 
   .library-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -2838,6 +2839,16 @@
   .player-destinations svg { width: 24px; height: 24px; flex: 0 0 24px; }
   .player-destinations .active { color: var(--accent-text, var(--accent)); }
   .header-button:active, .player-destinations button:active { opacity: .65; }
+  /* A phone bar is icons only: shorter than the labelled dock, with the label kept in the
+     accessibility tree so the buttons still announce their destination. */
+  @media (max-width: 760px) {
+    .player-destinations button { gap: 0; }
+    .player-destinations .dest-label {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+      overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+      white-space: nowrap; border: 0;
+    }
+  }
   :global(body.fullplayer) .player-destinations { visibility: hidden; }
   @media (min-width: 761px) and (hover:hover) {
     .player-destinations { position: static; height: 48px; order: -1; padding: 0; border: 0; }

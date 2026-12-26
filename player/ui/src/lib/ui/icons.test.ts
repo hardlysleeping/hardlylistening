@@ -20,6 +20,16 @@ describe("incognito icon", () => {
 });
 
 describe("player glyph map", () => {
+  it("draws a filled bookmark glyph for cue pad A", () => {
+    const markup = SVG.bookmark(8);
+    expect(markup).toContain('width="8"');
+    expect(markup).toContain('height="8"');
+    expect(markup).toContain('data-icon="bookmark"');
+    expect(markup).toContain('fill="currentColor"');
+    expect(markup).toContain('aria-hidden="true"');
+    expect(markup).toContain("M6.2 3.8h11.6");
+  });
+
   it("draws distinct download, downloaded and retry glyphs at the requested size", () => {
     for (const size of [14, 16, 20]) {
       for (const name of ["download", "downloaded", "retry"] as const) {

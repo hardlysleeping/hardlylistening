@@ -1415,28 +1415,28 @@ html[data-gridstyle="hex"] .covercell .marks{
   min-width:44px;
   min-height:44px;
   padding:0;
-  border:1px solid var(--line);
-  border-radius:12px;
+  border:0;
+  border-radius:0;
   background:transparent;
   color:var(--dim)
 }
 
 #player-full .pf-foot .pfsave .ghost.lsave:hover{
-  background:var(--panel2);
+  background:transparent;
   color:var(--text)
 }
 
 #player-full .pf-foot .pfsave .ghost.lsave.on{
   color:var(--accent);
-  border-color:#2f6b57;
-  background:#16241f;
+  border:0;
+  background:transparent;
   opacity:1
 }
 
 #player-full .pf-foot .pfsave .ghost.lsave.armed{
   color:var(--err);
-  border:1px solid #6b2f37;
-  background:#241a1e
+  border:0;
+  background:transparent
 }
 
 body #player.on .plsave .ghost.lsave{

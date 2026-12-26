@@ -203,10 +203,9 @@
   );
 </script>
 
-<!-- compact-v2 selects the new bar layout; remove the class to swap back to the old one. -->
+<!-- The pre-compact-v2 bar layout is the shipped one; add `compact-v2` to swap back. -->
 <div
   id="player"
-  class="compact-v2"
   bind:this={bar}
   class:on={!!player.track}
   class:queue-shown={queueOpen}

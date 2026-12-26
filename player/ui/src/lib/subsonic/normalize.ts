@@ -10,7 +10,7 @@
  *   `NaN`, because `NaN` propagates silently into arithmetic and into the UI.
  */
 
-import type { Album, Artist, Id, Playlist, ServerInfo, Song } from "./types";
+import type { Album, Artist, Bookmark, Id, Playlist, ServerInfo, Song } from "./types";
 
 type Bag = Record<string, unknown>;
 
@@ -91,6 +91,7 @@ export function toSong(raw: unknown): Song | null {
     playCount: num(raw["playCount"]),
     musicBrainzId: optional(text(raw["musicBrainzId"])),
     sortName: optional(text(raw["sortName"])),
+    bookmarkPosition: num(raw["bookmarkPosition"]),
   };
 }
 
@@ -152,6 +153,17 @@ export function toSongs(value: unknown): Song[] {
   return list<unknown>(value)
     .map(toSong)
     .filter((song): song is Song => song !== null);
+}
+
+export function toBookmarks(value: unknown): Bookmark[] {
+  return list<unknown>(value).flatMap((raw) => {
+    if (!isBag(raw)) return [];
+    const song = toSong(raw["entry"]);
+    const position = num(raw["position"]);
+    if (!song || position === undefined || position < 0) return [];
+    const comment = optional(text(raw["comment"]));
+    return [{ song, position, ...(comment === undefined ? {} : { comment }) }];
+  });
 }
 
 export function toAlbums(value: unknown): Album[] {

@@ -732,3 +732,42 @@ describe("activity shares", () => {
     await expect(new SubsonicClient({ transport }).reactToShare(5, 1)).rejects.toThrow(/share/i);
   });
 });
+
+describe("bookmarks", () => {
+  it("reads saved positions in milliseconds and writes them back by track id", async () => {
+    const transport = new FakeTransport({
+      getBookmarks: envelope({
+        bookmarks: {
+          bookmark: [
+            { entry: { id: "7", title: "Chorus", artist: "Band" }, position: "42000", comment: "chorus" },
+            { entry: { id: 9, title: "No position" } },
+          ],
+        },
+      }),
+    });
+    const client = new SubsonicClient({ transport });
+
+    const bookmarks = await client.bookmarks();
+    expect(bookmarks).toHaveLength(1);
+    expect(bookmarks[0]).toMatchObject({
+      song: { id: "7", title: "Chorus", artist: "Band" },
+      position: 42000,
+      comment: "chorus",
+    });
+    expect(transport.calls.at(-1)).toEqual({ endpoint: "getBookmarks", params: {} });
+
+    await client.createBookmark("7", 42123.6, "chorus");
+    expect(transport.calls.at(-1)).toEqual({
+      endpoint: "createBookmark",
+      params: { id: "7", position: 42124, comment: "chorus" },
+    });
+
+    await client.deleteBookmark("7");
+    expect(transport.calls.at(-1)).toEqual({ endpoint: "deleteBookmark", params: { id: "7" } });
+  });
+
+  it("treats a missing bookmark list as empty", async () => {
+    const client = new SubsonicClient({ transport: new FakeTransport() });
+    expect(await client.bookmarks()).toEqual([]);
+  });
+});

@@ -180,12 +180,16 @@
   }
 }
 
+@media (max-width: 760px) {
+  :root { --nav-h: 46px; }
+}
+
 /* ---- art behind the page --------------------------------------------------------------
    The fullscreen player's own treatment, not a copy of the picture: a blurred wash of the
    cover, a brighter screened second pass masked to two corner blooms, and the plain surface
    still on top. `--page-art` is written by the shell when an album, artist or playlist is open
-   and removed when it closes; `data-bgart` is the setting. A list view has no art, so the
-   fallback is `none` and the page looks exactly as it did. */
+   and removed when it closes; `data-bgart` is the setting. Other pages use the playing
+   track’s cover, or the plain surface when neither cover is available. */
 
 :root[data-bgart="on"] body {
   background: transparent;
@@ -197,7 +201,7 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
-  background-image: var(--page-art, none);
+  background-image: var(--page-art, var(--player-art, none));
   background-size: cover;
   background-position: center;
   z-index: -2;
@@ -341,27 +345,27 @@ body #player.on.compact-v2 #plsub.artist-only { justify-content: flex-start; tex
 /* Compact-v2 save and heart controls: match their glyph weight to the transport at each phone
    step and keep them inside their grid slots (20 px at 320, 28 px at 390/430, 34 px on wide
    bars). The host slot geometry is unchanged. */
-body #player.on.compact-v2 #pllike {
+body #player.on #pllike {
   font-size: 23px;
   line-height: 1;
   place-items: center;
   box-sizing: border-box;
 }
-body #player.on.compact-v2 .plsave .keep-control {
+body #player.on .plsave .keep-control {
   color: var(--dim);
   border-color: transparent;
   background: transparent;
   border-radius: 0;
   opacity: .86;
 }
-body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 16px; height: 16px; }
+body #player.on .plsave .keep-control .keep-glyph svg { width: 16px; height: 16px; }
 @media (max-width: 340px) {
-  body #player.on.compact-v2 #pllike { font-size: 18px; }
-  body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 14px; height: 14px; }
+  body #player.on #pllike { font-size: 18px; }
+  body #player.on .plsave .keep-control .keep-glyph svg { width: 14px; height: 14px; }
 }
 @media (min-width: 761px) {
-  body #player.on.compact-v2 #pllike { font-size: 27px; }
-  body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 18px; height: 18px; }
+  body #player.on #pllike { font-size: 27px; }
+  body #player.on .plsave .keep-control .keep-glyph svg { width: 18px; height: 18px; }
 }
 #player-full .pfsave .keep-control .keep-glyph svg { width: 20px; height: 20px; }
 @media (max-width: 760px) {
@@ -397,22 +401,22 @@ body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 16px; 
 
 #player-full .pfsave .keep-control {
   color: var(--dim);
-  border-color: color-mix(in srgb, var(--line) 85%, transparent);
-  background: color-mix(in srgb, var(--panel2) 42%, transparent);
-  border-radius: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 @media (hover: hover) {
-  body #player.on.compact-v2 .plsave .keep-control:hover {
+  body #player.on .plsave .keep-control:hover {
     color: var(--text);
     opacity: 1;
   }
   #player-full .pfsave .keep-control:hover {
     color: var(--text);
-    border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
-    background: color-mix(in srgb, var(--panel2) 80%, transparent);
+    border: 0;
+    background: transparent;
   }
 }
-body #player.on.compact-v2 .plsave .keep-control.on {
+body #player.on .plsave .keep-control.on {
   color: var(--accent);
   border-color: transparent;
   background: transparent;
@@ -420,10 +424,10 @@ body #player.on.compact-v2 .plsave .keep-control.on {
 }
 #player-full .pfsave .keep-control.on {
   color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 48%, #2f6b57);
-  background: color-mix(in srgb, var(--accent) 16%, #16241f);
+  border: 0;
+  background: transparent;
 }
-body #player.on.compact-v2 .plsave .keep-control.armed {
+body #player.on .plsave .keep-control.armed {
   color: var(--err, #ff6b6b);
   border-color: transparent;
   background: transparent;
@@ -431,8 +435,8 @@ body #player.on.compact-v2 .plsave .keep-control.armed {
 }
 #player-full .pfsave .keep-control.armed {
   color: var(--err, #ff6b6b);
-  border-color: color-mix(in srgb, var(--err, #ff6b6b) 48%, #6b2f37);
-  background: color-mix(in srgb, var(--err, #ff6b6b) 14%, #241a1e);
+  border: 0;
+  background: transparent;
 }
 @media (prefers-reduced-motion: reduce) {
   .keep-control[data-phase="downloading"] .keep-glyph svg { animation: none; }
@@ -447,7 +451,7 @@ body #player.on.compact-v2 .plsave .keep-control.armed {
    underneath instead of flattening to an opaque picture.
    `--player-art` is written on the root from `player.cover` by App.svelte. */
 .pl-artwash { display: none; }
-body #player.on.compact-v2.has-art > .pl-artwash {
+body #player.on.has-art > .pl-artwash {
   display: block;
   position: absolute;
   inset: 0;
@@ -456,8 +460,8 @@ body #player.on.compact-v2.has-art > .pl-artwash {
   border-radius: inherit;
   overflow: hidden;
 }
-body #player.on.compact-v2.has-art > .pl-artwash::before,
-body #player.on.compact-v2.has-art > .pl-artwash::after {
+body #player.on.has-art > .pl-artwash::before,
+body #player.on.has-art > .pl-artwash::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -466,12 +470,12 @@ body #player.on.compact-v2.has-art > .pl-artwash::after {
   background-size: cover;
   background-position: center;
 }
-body #player.on.compact-v2.has-art > .pl-artwash::before {
+body #player.on.has-art > .pl-artwash::before {
   filter: blur(26px) saturate(1.5) brightness(.85);
   transform: scale(1.12);
   opacity: .26;
 }
-body #player.on.compact-v2.has-art > .pl-artwash::after {
+body #player.on.has-art > .pl-artwash::after {
   filter: blur(30px) saturate(2) brightness(1.1);
   transform: scale(1.2);
   opacity: .18;
@@ -481,15 +485,15 @@ body #player.on.compact-v2.has-art > .pl-artwash::after {
   mask-image: radial-gradient(58% 60% at 12% 10%, #000 0, transparent 74%),
     radial-gradient(52% 55% at 88% 90%, #000 0, transparent 76%);
 }
-:root[data-theme="light"] body #player.on.compact-v2.has-art > .pl-artwash::before,
-:root[data-theme="light"] body #player.on.compact-v2.has-art > .pl-artwash::after {
+:root[data-theme="light"] body #player.on.has-art > .pl-artwash::before,
+:root[data-theme="light"] body #player.on.has-art > .pl-artwash::after {
   opacity: .1;
 }
-:root[data-theme="light"] body #player.on.compact-v2.has-art > .pl-artwash::after {
+:root[data-theme="light"] body #player.on.has-art > .pl-artwash::after {
   mix-blend-mode: normal;
 }
 @media (prefers-reduced-transparency: reduce) {
-  body #player.on.compact-v2.has-art > .pl-artwash::after { display: none; }
+  body #player.on.has-art > .pl-artwash::after { display: none; }
 }
 
 /* Bar glow: keep a soft accent rim but pull the wide halos back so the compact bar sits on the

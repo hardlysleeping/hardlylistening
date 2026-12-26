@@ -60,6 +60,16 @@ export interface Song {
   musicBrainzId?: string;
   /** OpenSubsonic: the canonical sort title, when the server sends one. */
   sortName?: string;
+  /** This member's bookmark on the track, in milliseconds. */
+  bookmarkPosition?: number;
+}
+
+/** A member's saved playback position on one track. */
+export interface Bookmark {
+  song: Song;
+  /** Milliseconds into the track. */
+  position: number;
+  comment?: string;
 }
 
 /** An album, as a list entry (`getAlbumList2`) or with its tracks (`getAlbum`). */
