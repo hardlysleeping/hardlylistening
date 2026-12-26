@@ -1,6 +1,9 @@
 # HardlyListening
 
-Paste a playlist, get every track on disk.
+HardlyListening turns playlists into a shared music library. Browse and manage it on the
+web, or listen through the standalone Player on iPhone and desktop.
+
+**Start here** · [Current work and next steps](KANBAN.md) · [Long-term direction](PLAN.md) · [Release history](BOARD.md)
 
 Built off the part of [HardlyWatching](../hardlywatching) that already drives
 `yt-dlp` — one SQLite database, one worker thread, one honest pace — with the
@@ -74,10 +77,11 @@ second player to drift out of sync.
   instead of being covered. Rows drag to reorder — press and hold on a phone, grab the
   handle with a mouse — and a lifted row owns the gesture, so the list cannot scroll
   out from under the drag. `⋯` moves a row to the top or the bottom, or removes it.
-* **Saving is a two-step remove.** A song in your library shows a check. The first click
-  turns it into a minus; only the second click removes it, so a stray tap on a card
-  cannot delete a song. The armed minus lets go after four seconds, on Escape, or on a
-  click anywhere else, and only one control is armed at a time.
+* **Saving is a two-step remove.** A song in your library shows a filled bookmark. The
+  first click turns it into a minus; only the second click confirms with a check and
+  removes it, so a stray tap on a card cannot delete a song. The armed minus lets go
+  after four seconds, on Escape, or on a click anywhere else, and only one control is
+  armed at a time.
 * **The visualizer** has five styles with live knobs (bar density, smoothing, mirror,
   glow). It shares a column with the queue, so opening one closes the other.
 * **Where you left off** is remembered — queue, current song and position — and comes
