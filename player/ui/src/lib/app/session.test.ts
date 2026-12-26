@@ -626,18 +626,18 @@ describe("what this device is called", () => {
 
   it("keeps the trimmed name with the account and writes it where a relaunch reads it", () => {
     const { session, written } = withStoredName();
-    session.rename("  Dilroop  ");
+    session.rename("  Alex  ");
 
-    expect(session.active?.name).toBe("Dilroop");
+    expect(session.active?.name).toBe("Alex");
     const saved = JSON.parse(written()) as { accounts: Array<Record<string, unknown>> };
-    expect(saved.accounts[0]?.["name"]).toBe("Dilroop");
+    expect(saved.accounts[0]?.["name"]).toBe("Alex");
     // The username is untouched: this is a label for the person, not a new login.
     expect(saved.accounts[0]?.["username"]).toBe("hl_9f2c4a1b");
   });
 
   it("forgets the name when the field is cleared, rather than saving an empty one", () => {
     const { session, written } = withStoredName();
-    session.rename("Dilroop");
+    session.rename("Alex");
     session.rename("   ");
 
     expect(session.active?.name).toBeUndefined();

@@ -80,7 +80,7 @@ def _fallback_artists(store) -> set[int]:
 
     A flat SoundCloud set has no per-track artist, so an import that failed to
     read each track stamped the account that published the set on every row
-    ("Dilroop S. Gill" for 251 of 255 Favorites tracks). Measured per playlist:
+    (the uploader's name for 251 of 255 Favorites tracks). Measured per playlist:
     an artist owning at least 60% of a playlist of 3+ is the fallback, not a
     coincidence. The repair still only writes when the file's own tag disagrees.
     """

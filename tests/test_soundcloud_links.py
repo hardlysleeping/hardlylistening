@@ -13,8 +13,8 @@ from providers.soundcloud import SoundcloudProvider, _artist_url
 
 FLAT_SET = {
     "title": "Shuffle",
-    "uploader": "Dilroop S. Gill",
-    "uploader_url": "https://soundcloud.com/dilroop-s-gill",
+    "uploader": "Sample Uploader",
+    "uploader_url": "https://soundcloud.com/sample-uploader",
     "id": "2247016790",
     "entries": [
         {"id": "2010751751", "_type": "url_transparent",
@@ -57,20 +57,20 @@ class ShareLinkTest(unittest.TestCase):
 
         handler = mock.MagicMock()
         handler.open.return_value.__enter__.return_value.headers = {
-            "Location": "https://soundcloud.com/dilroop-s-gill/sets/shuffle"
+            "Location": "https://soundcloud.com/sample-uploader/sets/shuffle"
                         "?ref=clipboard&si=abc&utm_source=x"}
         with mock.patch("urllib.request.build_opener", return_value=handler):
             self.assertEqual(canonical_url("https://on.soundcloud.com/tok"),
-                             "https://soundcloud.com/dilroop-s-gill/sets/shuffle")
+                             "https://soundcloud.com/sample-uploader/sets/shuffle")
 
     def test_flat_ids_are_filled_from_the_api(self):
         provider = SoundcloudProvider()
         with mock.patch("providers.soundcloud.ytdlp.json_info", return_value=FLAT_SET), \
              mock.patch("providers.soundcloud._api_tracks", return_value=API_TRACKS):
-            release = provider.resolve("https://soundcloud.com/dilroop-s-gill/sets/shuffle")
+            release = provider.resolve("https://soundcloud.com/sample-uploader/sets/shuffle")
 
         self.assertEqual(release.track_count, 2)
-        self.assertEqual(release.artist_url, "https://soundcloud.com/dilroop-s-gill")
+        self.assertEqual(release.artist_url, "https://soundcloud.com/sample-uploader")
         first, second = release.tracks
         self.assertEqual(first.title, "XXXTentacion - Look At Me! (Flip)")
         self.assertEqual(first.artist, "OVEREAZY")
