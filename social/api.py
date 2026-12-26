@@ -9,7 +9,8 @@ import re
 from urllib.parse import parse_qs, urlparse
 
 from security import Denied
-from social.discussion import batch, comment, comments, like, vote
+from social.discussion import batch, comment, comments, like
+from social.rating_sync import vote
 
 
 def dispatch(handler, store):

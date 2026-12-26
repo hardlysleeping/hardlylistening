@@ -566,9 +566,9 @@ def rest(handler, store, security):
             if result is None:
                 raise Denied(404, 'Not found')
             return dict(result)
-        def page(rows, count='size', offset='offset', default=20):
+        def page(rows, count='size', offset='offset', default=20, cap=500):
             n, start_at = int(params.get(count, default)), int(params.get(offset, 0))
-            if not 0 <= n <= 500 or not 0 <= start_at <= 1000000:
+            if n < 0 or (cap is not None and n > cap) or not 0 <= start_at <= 1000000:
                 raise Denied(400, 'Invalid pagination')
             return rows[start_at:start_at + n]
         def playlist(row, entries):

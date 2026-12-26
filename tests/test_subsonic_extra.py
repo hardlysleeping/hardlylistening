@@ -134,6 +134,39 @@ class SubsonicSurface(unittest.TestCase):
         self.assertEqual(queue['current'], str(self.ids[1]))
         self.assertEqual(queue['position'], 1500)
 
+    def test_subsonic_rating_mirrors_track_vote_and_keeps_exact_rating(self):
+        from library import service as library_service
+        from social import service as social_service
+        member = {'id': self.identity['id'], 'role': 'admin'}
+        social_service.comments(self.store, 'track', str(self.ids[0]), member)
+
+        def rating():
+            return library_service.ratings(self.store, member['id']).get(self.ids[0])
+
+        def vote():
+            return social_service.summary(
+                self.store, 'track', str(self.ids[0]), member)['vote']
+
+        for value, exact, mirrored in ((4, 4, 1), (2, 2, -1), (3, 3, 0),
+                                       (5, 5, 1), (0, None, 0)):
+            answer = self.response('setRating', id=self.ids[0], rating=value)
+            self.assertEqual(answer['status'], 'ok')
+            self.assertEqual((rating(), vote()), (exact, mirrored))
+            if exact is not None:
+                song = self.response('getSong', id=self.ids[0])['song']
+                self.assertEqual(song['userRating'], exact)
+
+    def test_search3_fast_sync_accepts_page_sizes_above_500(self):
+        """Substreamer's library sync asks search3 for 1000 songs and albums.
+
+        The 500-row cap belongs to getAlbumList2, not search3: OpenSubsonic search3 has no
+        such ceiling and clients use large pages for an empty-query library walk.
+        """
+        answer = self.response('search3', query='', songCount='1000',
+                               albumCount='1000', artistCount='1000')
+        self.assertEqual(answer['status'], 'ok', answer)
+        self.assertEqual(len(answer['searchResult3']['song']), len(self.ids))
+
     def test_legacy_search_and_album_lists(self):
         for endpoint, key in (('search2', 'searchResult2'), ('search', 'searchResult')):
             payload = self.response(endpoint, query='Song 1')[key]

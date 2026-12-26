@@ -67,6 +67,22 @@ class SocialHTTP(unittest.TestCase):
         self.assertEqual(self.call()[1]['comments'],0)
         self.assertEqual(self.call('/comments/999',{'delete':True})[0],404)
 
+    def test_track_vote_updates_subsonic_rating_and_other_targets_do_not(self):
+        from library import service as library_service
+
+        def rating():
+            return library_service.ratings(self.store, self.identity['id']).get(1)
+
+        self.assertEqual(self.call('/vote', {'value': 1})[0], 200)
+        self.assertEqual(rating(), 5)
+        self.assertEqual(self.call('/vote', {'value': -1})[0], 200)
+        self.assertEqual(rating(), 1)
+        self.assertEqual(self.call('/vote', {'value': 0})[0], 200)
+        self.assertIsNone(rating())
+
+        self.assertEqual(self.call('/vote', {'value': 1}, target='playlist/1')[0], 200)
+        self.assertIsNone(rating())
+
     def test_votes_switch_reset_counts_and_community_visibility(self):
         for value,score,up,down in ((1,1,1,0),(1,1,1,0),(-1,-1,0,1),(0,0,0,0)):
             status, data=self.call('/vote',{'value':value})

@@ -669,9 +669,9 @@ def handle(endpoint, params, multi, ctx):
         term = params.get('query', '').casefold()
         key = {'search': 'searchResult', 'search2': 'searchResult2', 'search3': 'searchResult3'}[endpoint]
         return {key: {
-            'song': page([s for s in songs if term in s['title'].casefold()], 'songCount', 'songOffset'),
-            'album': page([a for a in albums.values() if term in a['name'].casefold()], 'albumCount', 'albumOffset'),
-            'artist': page([a for a in artists.values() if term in a['name'].casefold()], 'artistCount', 'artistOffset')}}
+            'song': page([s for s in songs if term in s['title'].casefold()], 'songCount', 'songOffset', cap=None),
+            'album': page([a for a in albums.values() if term in a['name'].casefold()], 'albumCount', 'albumOffset', cap=None),
+            'artist': page([a for a in artists.values() if term in a['name'].casefold()], 'artistCount', 'artistOffset', cap=None)}}
 
     # ---- transcoding extension (OpenSubsonic #1) --------------------------
     if endpoint == 'getTranscodeDecision':
@@ -828,7 +828,9 @@ def handle(endpoint, params, multi, ctx):
             rating = max(0, min(int(params.get('rating', 0)), 5))
         except ValueError:
             raise Denied(400, 'Invalid rating')
-        service.rate(store, uid, track_id, rating)
+        from social import rating_sync
+        rating_sync.set_rating(store, track_id, {'id': uid, 'role': ctx.get('role', 'member')},
+                              rating)
         return {}
     if endpoint in ('scrobble', 'reportPlayback'):
         now = time.time()
