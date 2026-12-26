@@ -459,14 +459,14 @@ describe("member profiles", () => {
         listens: [{ id: 1, title: "Opening", artist: "Aiko Marsh", plays: 2 }],
         stats: { totals: { plays: 2 }, top_tracks: [{id: 1, title: "Opening", artist_name: "Aiko Marsh", plays: 2 }] },
       } }),
-      getSong: envelope({ song: { id: "1", title: "Opening", artist: "Aiko Marsh", coverArt: "c1" } }),
+      getSong: envelope({ song: { id: "1", title: "Opening", artist: "Aiko Marsh", coverArt: "c1", artHash: "b".repeat(32) } }),
     });
     const client = new SubsonicClient({ transport });
     const profile = await client.memberProfile("m1", "month");
     expect(profile.counts.distinctTracks).toBe(1);
     expect(profile.listens[0]).toMatchObject({ id: "1", title: "Opening", artist: "Aiko Marsh", plays: 2 });
     expect(profile.stats?.topTracks[0]?.artist).toBe("Aiko Marsh");
-    expect(await client.song("1")).toMatchObject({ id: "1", coverArt: "c1" });
+    expect(await client.song("1")).toMatchObject({ id: "1", coverArt: "c1", artHash: "b".repeat(32) });
     expect(transport.calls).toEqual([
       { endpoint: "getHardlyMemberProfile", params: { id: "m1", period: "month" } },
       { endpoint: "getSong", params: { id: "1" } },

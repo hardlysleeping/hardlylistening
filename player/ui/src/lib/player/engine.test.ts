@@ -653,6 +653,7 @@ describe("taking over from another app on the car audio route", () => {
       const [active] = elements as [FakeAudio];
       engine.setSource("https://music.example.com/rest/stream?id=one");
       engine.play();
+      session.state = "interrupted";
       active.pause(); // Apple Music or the car route takes the session
 
       session.state = "active";
@@ -685,24 +686,31 @@ describe("taking over from another app on the car audio route", () => {
   });
 });
 
-describe("a car Bluetooth interruption", () => {
-  it("keeps the intent to play through an unasked pause and resumes on the next signal", () => {
-    const { engine, events, elements } = harness();
-    const [first] = elements as [FakeAudio];
-    engine.setSource("https://music.example.com/rest/stream?id=one");
-    engine.play();
-    events.playing.mockClear();
+describe("a Bluetooth route that disappears", () => {
+  it("pauses when the platform does not report an interruption, and never resumes on the speaker", () => {
+    const session = fakeAudioSession();
+    try {
+      const { engine, events, elements } = harness();
+      const [first] = elements as [FakeAudio];
+      engine.setSource("https://music.example.com/rest/stream?id=one");
+      engine.play();
+      events.playing.mockClear();
 
-    first.currentTime = 32;
-    first.pause(); // the head unit or WebKit pauses the element without our asking
+      session.state = "active";
+      first.currentTime = 32;
+      first.pause(); // WebKit pauses the element when the Bluetooth route goes away
 
-    expect(events.playing).toHaveBeenLastCalledWith(false);
-    expect(first.paused).toBe(true);
+      expect(events.playing).toHaveBeenLastCalledWith(false);
+      expect(first.paused).toBe(true);
 
-    engine.recover();
+      engine.recover();
+      session.fire("statechange");
 
-    expect(first.play).toHaveBeenCalledTimes(2);
-    expect(first.paused).toBe(false);
+      expect(first.play).toHaveBeenCalledTimes(1);
+      expect(first.paused).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("leaves a pause the listener asked for paused", () => {
@@ -796,5 +804,31 @@ describe("a refusal to start", () => {
     await Promise.resolve();
 
     expect(events.error).toHaveBeenCalledWith("This file cannot be played in this app");
+  });
+
+  it("ignores an aborted play instead of calling the sound broken", async () => {
+    const { engine, events, elements } = harness();
+    const [first] = elements as [FakeAudio];
+    first.play.mockRejectedValueOnce(
+      Object.assign(new Error("load interrupted playback"), { name: "AbortError" }),
+    );
+
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    engine.play();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(events.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("a phone's stream format", () => {
+  it("asks the server to transcode only when playback is single-element iPhone WebKit", () => {
+    const desktop = harness(false, false).engine;
+    const phone = harness(false, true).engine;
+
+    expect(desktop.streamOptions).toBeUndefined();
+    // Stored .m4a files can carry an attached cover video that iOS refuses; MP3 strips it.
+    expect(phone.streamOptions).toEqual({ format: "mp3" });
   });
 });

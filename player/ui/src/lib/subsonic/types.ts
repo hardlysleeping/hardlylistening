@@ -40,6 +40,8 @@ export interface Song {
   artistId?: Id;
   parent?: Id;
   coverArt?: Id;
+  /** Our server's extracted 640 px cover digest, served anonymously at `/api/art/<hash>`. */
+  artHash?: string;
   duration?: number;
   track?: number;
   discNumber?: number;

@@ -167,7 +167,7 @@
   background-color: var(--glass-fill);
   background-image: var(--glass-sheen);
   border-color: var(--glass-edge);
-  box-shadow: var(--glass-lit), var(--glass-shadow);
+  box-shadow: var(--glass-lit), var(--glass-shadow), var(--pf-bar-glow);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
 }
@@ -245,6 +245,58 @@
 
 :root[data-theme="light"][data-bgart="on"] body::after { opacity: .12; mix-blend-mode: normal; }
 
+/* Glow setting. The old single-tone accent rim is "accent"; "art" samples the compact player's
+   cover into three tones and paints a multi-colour TV-backlight wash behind the page; "off"
+   removes the bloom. The artwork wash on body::before stays governed by Art behind the page, so
+   turning that off still leaves the plain semi-transparent glass background. */
+:root {
+  --glow-1: var(--accent);
+  --glow-2: color-mix(in srgb, var(--accent) 55%, #ff5fa2);
+  --glow-3: color-mix(in srgb, var(--accent) 55%, #4aa8ff);
+}
+
+:root[data-bgart="on"][data-glow="accent"] body::after,
+:root[data-bgart="on"][data-glow="art"] body::after {
+  filter: none;
+  transform: none;
+  background-size: 100% 100%;
+  background-position: 0 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+:root[data-bgart="on"][data-glow="accent"] body::after {
+  mix-blend-mode: screen;
+  opacity: .34;
+  background-image:
+    radial-gradient(46vmax 36vmax at 4% 2%, color-mix(in srgb, var(--accent) 80%, transparent), transparent 68%),
+    radial-gradient(44vmax 34vmax at 96% 8%, color-mix(in srgb, var(--accent) 64%, transparent), transparent 68%),
+    radial-gradient(48vmax 38vmax at 10% 98%, color-mix(in srgb, var(--accent) 64%, transparent), transparent 70%),
+    radial-gradient(42vmax 34vmax at 94% 94%, color-mix(in srgb, var(--accent) 74%, transparent), transparent 70%);
+}
+
+:root[data-bgart="on"][data-glow="art"] body::after {
+  mix-blend-mode: screen;
+  opacity: .5;
+  background-image:
+    radial-gradient(46vmax 36vmax at 4% 2%, var(--glow-1), transparent 68%),
+    radial-gradient(44vmax 34vmax at 96% 8%, var(--glow-2), transparent 68%),
+    radial-gradient(48vmax 38vmax at 10% 98%, var(--glow-3), transparent 70%),
+    radial-gradient(42vmax 34vmax at 94% 94%, var(--glow-2), transparent 70%);
+}
+
+:root[data-theme="light"][data-bgart="on"][data-glow="accent"] body::after {
+  mix-blend-mode: normal;
+  opacity: .34;
+}
+
+:root[data-theme="light"][data-bgart="on"][data-glow="art"] body::after {
+  mix-blend-mode: normal;
+  opacity: .5;
+}
+
+:root[data-bgart="on"][data-glow="off"] body::after { display: none; }
+
 :root[data-bgart="on"][data-artmotion="on"] body::after {
   animation: page-art-drift-b 56s ease-in-out infinite;
   will-change: transform;
@@ -273,3 +325,223 @@
   :root { --nav-h: 0px; --safe-b: 0px; }
 }
 body:has(.player-shell):not(:has(#player.on)) { padding-bottom: calc(24px + var(--nav-h) + var(--safe-b)); }
+
+/* ---- player surface polish, scoped to this app ----------------------------------------- */
+
+/* Compact-v2 text: the cover owns the left edge, so centre the metadata in the free space to
+   its right. Overflowing lines keep the marquee's left edge (`.rolling` / `.artist-only`), so
+   a long title or artist still starts at its first character instead of clipping it. Removing
+   `.compact-v2` leaves the old compact layout untouched. */
+body #player.on.compact-v2 #plmeta { text-align: center; }
+body #player.on.compact-v2 #pltitle { text-align: center; }
+body #player.on.compact-v2 #pltitle.rolling { text-align: left; text-overflow: clip; }
+body #player.on.compact-v2 #plsub { justify-content: center; text-align: center; }
+body #player.on.compact-v2 #plsub.artist-only { justify-content: flex-start; text-align: left; }
+
+/* Compact-v2 save and heart controls: match their glyph weight to the transport at each phone
+   step and keep them inside their grid slots (20 px at 320, 28 px at 390/430, 34 px on wide
+   bars). The host slot geometry is unchanged. */
+body #player.on.compact-v2 #pllike {
+  font-size: 23px;
+  line-height: 1;
+  place-items: center;
+  box-sizing: border-box;
+}
+body #player.on.compact-v2 .plsave .keep-control {
+  color: var(--dim);
+  border-color: transparent;
+  background: transparent;
+  border-radius: 0;
+  opacity: .86;
+}
+body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 16px; height: 16px; }
+@media (max-width: 340px) {
+  body #player.on.compact-v2 #pllike { font-size: 18px; }
+  body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 14px; height: 14px; }
+}
+@media (min-width: 761px) {
+  body #player.on.compact-v2 #pllike { font-size: 27px; }
+  body #player.on.compact-v2 .plsave .keep-control .keep-glyph svg { width: 18px; height: 18px; }
+}
+#player-full .pfsave .keep-control .keep-glyph svg { width: 20px; height: 20px; }
+@media (max-width: 760px) {
+  #player-full .pfsave .keep-control .keep-glyph svg { width: 18px; height: 18px; }
+}
+
+/* Keep control: clearer offline-download semantics than the host's generic save glyph. Idle is
+   a download mark, a running fetch bobs gently with an explicit busy state, kept is a circled
+   check on the accent colour, and a failed fetch turns into a red retry control. The host still
+   owns the slot's dimensions and the fullscreen/compact size steps. The fullscreen foot is a
+   row of 44 px tiles, so its keep control keeps the tile box; the compact bar is bare glyphs
+   (transport, heart), so there this one is a bare glyph too instead of a stray boxed badge. */
+.keep-control {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  font-size: 0;
+  line-height: 0;
+  -webkit-tap-highlight-color: transparent;
+  transition: color .16s ease, border-color .16s ease, background-color .16s ease, opacity .16s ease;
+}
+.keep-control .keep-glyph { display: inline-grid; place-items: center; pointer-events: none; }
+.keep-control .keep-glyph svg { display: block; width: 16px; height: 16px; }
+.keep-control:disabled { opacity: 1; cursor: default; }
+.keep-control[data-phase="downloading"] { opacity: .78; cursor: progress; }
+.keep-control[data-phase="downloading"] .keep-glyph svg { animation: keep-download-bob 1.05s ease-in-out infinite; }
+@keyframes keep-download-bob {
+  0%, 100% { transform: translateY(-.8px); }
+  50% { transform: translateY(1px); }
+}
+
+#player-full .pfsave .keep-control {
+  color: var(--dim);
+  border-color: color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--panel2) 42%, transparent);
+  border-radius: 12px;
+}
+@media (hover: hover) {
+  body #player.on.compact-v2 .plsave .keep-control:hover {
+    color: var(--text);
+    opacity: 1;
+  }
+  #player-full .pfsave .keep-control:hover {
+    color: var(--text);
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+    background: color-mix(in srgb, var(--panel2) 80%, transparent);
+  }
+}
+body #player.on.compact-v2 .plsave .keep-control.on {
+  color: var(--accent);
+  border-color: transparent;
+  background: transparent;
+  opacity: 1;
+}
+#player-full .pfsave .keep-control.on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 48%, #2f6b57);
+  background: color-mix(in srgb, var(--accent) 16%, #16241f);
+}
+body #player.on.compact-v2 .plsave .keep-control.armed {
+  color: var(--err, #ff6b6b);
+  border-color: transparent;
+  background: transparent;
+  opacity: 1;
+}
+#player-full .pfsave .keep-control.armed {
+  color: var(--err, #ff6b6b);
+  border-color: color-mix(in srgb, var(--err, #ff6b6b) 48%, #6b2f37);
+  background: color-mix(in srgb, var(--err, #ff6b6b) 14%, #241a1e);
+}
+@media (prefers-reduced-motion: reduce) {
+  .keep-control[data-phase="downloading"] .keep-glyph svg { animation: none; }
+}
+
+/* ---- album-art wash over the neural shader ---------------------------------------------
+   The fullscreen panel's wash and corner blooms are pseudo-elements of `.pf-panel` owned by
+   the shared `web/styles/components/player.css` (the authoritative block for that surface).
+   The app adds a tighter, clipped wash layer inside its compact-v2 pill; the canvas stays the
+   bottom layer, this extra layer sits above the shader and below the controls, and the wash
+   does not form its own stacking context so the screened bloom blends with the shader and glass
+   underneath instead of flattening to an opaque picture.
+   `--player-art` is written on the root from `player.cover` by App.svelte. */
+.pl-artwash { display: none; }
+body #player.on.compact-v2.has-art > .pl-artwash {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: auto;
+  pointer-events: none;
+  border-radius: inherit;
+  overflow: hidden;
+}
+body #player.on.compact-v2.has-art > .pl-artwash::before,
+body #player.on.compact-v2.has-art > .pl-artwash::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--player-art, none);
+  background-size: cover;
+  background-position: center;
+}
+body #player.on.compact-v2.has-art > .pl-artwash::before {
+  filter: blur(26px) saturate(1.5) brightness(.85);
+  transform: scale(1.12);
+  opacity: .26;
+}
+body #player.on.compact-v2.has-art > .pl-artwash::after {
+  filter: blur(30px) saturate(2) brightness(1.1);
+  transform: scale(1.2);
+  opacity: .18;
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(58% 60% at 12% 10%, #000 0, transparent 74%),
+    radial-gradient(52% 55% at 88% 90%, #000 0, transparent 76%);
+  mask-image: radial-gradient(58% 60% at 12% 10%, #000 0, transparent 74%),
+    radial-gradient(52% 55% at 88% 90%, #000 0, transparent 76%);
+}
+:root[data-theme="light"] body #player.on.compact-v2.has-art > .pl-artwash::before,
+:root[data-theme="light"] body #player.on.compact-v2.has-art > .pl-artwash::after {
+  opacity: .1;
+}
+:root[data-theme="light"] body #player.on.compact-v2.has-art > .pl-artwash::after {
+  mix-blend-mode: normal;
+}
+@media (prefers-reduced-transparency: reduce) {
+  body #player.on.compact-v2.has-art > .pl-artwash::after { display: none; }
+}
+
+/* Bar glow: keep a soft accent rim but pull the wide halos back so the compact bar sits on the
+   page instead of washing the area around it. Dark, light and OLED all keep a visible edge.
+   The glow mode swaps the accent-only rim for sampled artwork colours or a neutral shadow. */
+body #player,
+body #player.on {
+  --pf-bar-glow:
+    0 8px 24px -14px rgba(0, 0, 0, .5),
+    0 0 0 1px color-mix(in srgb, var(--accent) 14%, rgba(255, 255, 255, .1)),
+    0 0 16px -8px color-mix(in srgb, var(--accent) 24%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+:root[data-glow="art"] body #player,
+:root[data-glow="art"] body #player.on {
+  --pf-bar-glow:
+    0 8px 24px -14px rgba(0, 0, 0, .5),
+    0 0 0 1px color-mix(in srgb, var(--glow-1, var(--accent)) 16%, rgba(255, 255, 255, .1)),
+    -12px 4px 24px -10px color-mix(in srgb, var(--glow-1, var(--accent)) 42%, transparent),
+    12px 4px 24px -10px color-mix(in srgb, var(--glow-2, var(--accent)) 42%, transparent),
+    0 10px 30px -12px color-mix(in srgb, var(--glow-3, var(--accent)) 40%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+:root[data-glow="off"] body #player,
+:root[data-glow="off"] body #player.on {
+  --pf-bar-glow:
+    0 8px 24px -14px rgba(0, 0, 0, .5),
+    0 0 0 1px rgba(255, 255, 255, .1),
+    inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+:root[data-theme="light"] body #player,
+:root[data-theme="light"] body #player.on {
+  --pf-bar-glow:
+    0 8px 22px -16px rgba(0, 0, 0, .2),
+    0 0 0 1px color-mix(in srgb, var(--accent) 14%, rgba(255, 255, 255, .7)),
+    0 0 14px -10px color-mix(in srgb, var(--accent) 16%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .48);
+}
+:root[data-theme="light"][data-glow="art"] body #player,
+:root[data-theme="light"][data-glow="art"] body #player.on {
+  --pf-bar-glow:
+    0 8px 22px -16px rgba(0, 0, 0, .2),
+    0 0 0 1px color-mix(in srgb, var(--glow-1, var(--accent)) 16%, rgba(255, 255, 255, .7)),
+    -10px 4px 22px -10px color-mix(in srgb, var(--glow-1, var(--accent)) 36%, transparent),
+    10px 4px 22px -10px color-mix(in srgb, var(--glow-2, var(--accent)) 36%, transparent),
+    0 8px 26px -14px color-mix(in srgb, var(--glow-3, var(--accent)) 30%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .48);
+}
+:root[data-theme="light"][data-glow="off"] body #player,
+:root[data-theme="light"][data-glow="off"] body #player.on {
+  --pf-bar-glow:
+    0 8px 22px -16px rgba(0, 0, 0, .2),
+    0 0 0 1px rgba(255, 255, 255, .7),
+    inset 0 1px 0 rgba(255, 255, 255, .48);
+}

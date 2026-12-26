@@ -1,15 +1,9 @@
 <script lang="ts">
-  /* One song, in the host's own row.
-   *
-   * The class list and the child order are `web/js/library.js`'s `songRow()`: `.songrow`, an
-   * index cell, the thumb, the title block with its save control, artist, album, time, and the
-   * action cell. The host's stylesheet is imported by this build (`app.css` → `web/styles/app.css`),
-   * so the grid, the hover states and the playing bars are the same rules the web app renders.
-   *
-   * What is different is only what a Subsonic client can honestly do: no votes (a server without
-   * the extension has none), a star instead of a library save, and a download that keeps the file
-   * on this device instead of one that starts work on the server.
-   */
+  /* List tracks opt into the shared stylesheet's trackrow layout. Keep .smeta
+     together for swipes. Website rows have a direct artist cell and cards
+     lay out the metadata children individually. */
+  import { onDestroy } from "svelte";
+  import "./library-cards.css";
   import type { Song } from "../../lib/subsonic";
   import { SVG } from "../../lib/ui/icons";
 
@@ -34,12 +28,16 @@
     selected?: boolean;
     selectionMode?: boolean;
     onselect?: () => void;
-    onaction?: (opener: HTMLElement, point?: { x: number; y: number }) => void;
+    onaction?: (opener: HTMLElement, point?: { x: number; y: number }, hold?: boolean) => void;
     /** Present where this row can be dropped from the list it is shown in. */
     onremove?: () => void;
+    /** Present on a HardlyListening server with pins enabled. */
+    pinned?: boolean;
+    canPin?: boolean;
+    onpin?: () => void;
   }
 
-  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, card = false, compact = false, onopenalbum, onplay, onqueue, onstar, ondownload, onremove, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
+  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, card = false, compact = false, onopenalbum, onplay, onqueue, onstar, ondownload, onremove, pinned = false, canPin = false, onpin, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
   let swiped = $state(false);
   let expanded = $state(false);
   let cardNode = $state<HTMLElement>();
@@ -55,7 +53,10 @@
     pressTimer = null;
   }
 
+  onDestroy(cancelPress);
+
   function pointerDown(event: PointerEvent): void {
+    suppressClick = swipeGesture = false;
     if (!onaction || event.button !== 0 || (event.pointerType !== "touch" && event.pointerType !== "pen")) return;
     if ((event.target as HTMLElement).closest("button, input, a")) return;
     const opener = event.currentTarget as HTMLElement;
@@ -65,7 +66,7 @@
     pressTimer = setTimeout(() => {
       pressTimer = null;
       suppressClick = true;
-      onaction(opener, point);
+      onaction(opener, point, true);
     }, 480);
   }
 
@@ -73,8 +74,7 @@
     if (!pointerStart || event.pointerId !== pointerStart.id) return;
     const dx = event.clientX - pointerStart.x;
     const dy = event.clientY - pointerStart.y;
-    if (Math.abs(dy) > 12) cancelPress();
-    if (onremove && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) cancelPress();
+    if (Math.hypot(dx, dy) > 12) cancelPress();
     if (onremove && dx < -48 && Math.abs(dx) > Math.abs(dy)) {
       swiped = true;
       swipeGesture = true;
@@ -164,6 +164,22 @@
   {/if}
 {/snippet}
 
+{#snippet pinButton()}
+  {#if canPin && onpin}
+    <button
+      type="button"
+      class="ghost lsave pincontrol"
+      class:on={pinned}
+      title={pinned ? `Unpin ${song.title}` : `Pin ${song.title}`}
+      aria-label={pinned ? `Unpin ${song.title}` : `Pin ${song.title}`}
+      aria-pressed={pinned}
+      onclick={(event) => { event.stopPropagation(); onpin(); }}
+    >
+      <svg viewBox="0 0 24 24" width="15" height="15" fill={pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet playButton()}
   <button
     type="button"
@@ -206,6 +222,7 @@
   class:selection-mode={selectionMode}
   class:swiped
   class:has-remove={Boolean(onremove)}
+  class:trackrow={!card}
   class:has-acts={!card}
   class:open={card && expanded}
   data-id={song.id}
@@ -222,7 +239,8 @@
   oncontextmenu={(event) => {
     if (onaction) {
       event.preventDefault();
-      onaction(event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });
+      cancelPress();
+      if (!suppressClick) onaction(event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY }, Boolean(pointerStart));
     }
   }}
   onkeydown={keyboard}
@@ -248,16 +266,27 @@
   </div>
   <div class="st">
     <span class="sttext"><b>{song.title}</b></span>
-    {#if card}<div class="rowactions">{@render likeButton()}</div>{/if}
+    {#if card}<div class="rowactions">{@render pinButton()}{@render likeButton()}</div>{/if}
   </div>
-  <div class="sartist">{song.artist || "—"}{#if busy === "downloading"} <span class="download-status">· Downloading…</span>{/if}</div>
-  <div class="salbum">{song.album ?? ""}</div>
-  <div class="votes"></div>
-  <div class="sdur">{clock(song.duration)}</div>
+  {#if card}
+    <div class="cardmeta">
+      <span class="sartist">{song.artist || "—"}</span>
+      {#if song.album}<span class="cardmeta-sep"> · </span><span class="salbum">{song.album}</span>{/if}
+    </div>
+    {#if song.duration}<span class="sdur">{clock(song.duration)}</span>{/if}
+  {:else}
+  <div class="smeta">
+    <div class="sartist">{song.artist || "—"}{#if busy === "downloading"} <span class="download-status">· Downloading…</span>{/if}</div>
+    <div class="salbum">{song.album ?? ""}</div>
+    <div class="votes"></div>
+    <div class="sdur">{clock(song.duration)}</div>
+  </div>
+  {/if}
   {#if card}
     <span class="send">{@render downloadButton()}{@render playButton()}</span>
   {:else}
     <div class="rowacts">
+      {@render pinButton()}
       {@render downloadButton()}
       {@render likeButton()}
       {#if !onaction}
@@ -285,6 +314,7 @@
 {/snippet}
 
 <style>
+  .songrow { -webkit-touch-callout: none; user-select: none; }
   /* The website's list row uses its “more” area for the item menu. The app's
      offline and Like controls share that space so the main row stays compact. */
   .songrow .rowacts {
@@ -316,6 +346,7 @@
   .songrow .rowacts .sdl { opacity: .9; }
   .songrow .sdl.on { color: var(--accent); opacity: 1; }
   .songrow .sdl.failed { color: var(--err); }
+  .songrow .rowacts .lsave.on, .songrow .rowactions .lsave.on { color: var(--accent); }
 
   .songrow:not(.songcard) .thumb .kept-badge.cardmark {
     position: absolute;

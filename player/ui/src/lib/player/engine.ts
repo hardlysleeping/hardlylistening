@@ -13,7 +13,7 @@
  */
 
 import { Equalizer, type EqualizerSettings } from "./equalizer";
-import type { Song } from "../subsonic";
+import type { Song, StreamOptions } from "../subsonic";
 
 export type Repeat = "off" | "all" | "one";
 
@@ -41,6 +41,13 @@ export interface AudioEngine {
   readonly kind: "web" | "native";
   /** True when the engine advances through the queue itself and reports where it is. */
   readonly ownsQueue: boolean;
+
+  /**
+   * Extra stream parameters this engine needs from the server. An iPhone WebView rejects stored
+   * `.m4a` files that carry attached cover video, so it asks for an MP3 transcode; a desktop or
+   * browser engine wants the original bytes and leaves this unset.
+   */
+  streamOptions?: StreamOptions;
 
   setSource(url: string | null): void;
   play(): void;
@@ -103,6 +110,10 @@ export class WebAudioEngine implements AudioEngine {
   readonly kind = "web" as const;
   readonly ownsQueue = false;
 
+  get streamOptions(): StreamOptions | undefined {
+    return this.#singleElementPlayback ? { format: "mp3" } : undefined;
+  }
+
   /** The element the person is hearing. */
   #active: HTMLAudioElement;
   /** The second buffer. Its bytes were fetched ahead of the press; it is silent until it swaps. */
@@ -110,10 +121,15 @@ export class WebAudioEngine implements AudioEngine {
   #events: EngineEvents;
   #makeAudio: () => HTMLAudioElement;
   #audioSession: PageAudioSession | null;
+  #sessionInterrupted = (): boolean => this.#audioSession?.state === "interrupted";
   /** A phone may interrupt this page's audio session (the car route, another app) and end it later. */
   #audioSessionChanged = (): void => {
-    if (!this.#playIntent || !this.#interrupted) return;
-    if (this.#audioSession?.state === "interrupted") return;
+    if (!this.#playIntent) return;
+    if (this.#sessionInterrupted()) {
+      if (this.#active.paused && !this.#active.ended) this.#interrupted = true;
+      return;
+    }
+    if (!this.#interrupted) return;
     this.recover();
   };
   /** iOS WebKit is less reliable when sequential tracks move between media elements. */
@@ -198,9 +214,17 @@ export class WebAudioEngine implements AudioEngine {
     });
     audio.addEventListener("pause", () => {
       if (!mine()) return;
-      // A pause nobody asked for (car head unit, iOS session deactivation) is an interruption,
-      // not a decision: keep the intent so a later visibility/pageshow signal can resume it.
-      if (this.#playIntent && !audio.ended) this.#interrupted = true;
+      // Only a pause the platform reported as an audio-session interruption is resumable.
+      // A route disappearing (Bluetooth, headphones) pauses the element with the session still
+      // active; resuming that on the next signal would blast the song out of the phone speaker.
+      if (this.#playIntent && !audio.ended) {
+        if (this.#sessionInterrupted()) {
+          this.#interrupted = true;
+        } else if (audio.paused) {
+          this.#playIntent = false;
+          this.#interrupted = false;
+        }
+      }
       this.#events.playing(false);
     });
     audio.addEventListener("waiting", () => {
@@ -402,6 +426,8 @@ export class WebAudioEngine implements AudioEngine {
     void active.play().catch((error: unknown) => {
       if (requestGeneration !== this.#playRequestGeneration || sourceGeneration !== this.#sourceGeneration || active !== this.#active) return;
       const name = error instanceof Error ? error.name : "";
+      // A load or a newer play superseded this request; the newer one reports its own outcome.
+      if (name === "AbortError") return;
       // A media-policy refusal while a car session deactivates is temporary: keep the intent
       // and mark it interrupted so `recover()` can ask again on the next signal. Anything else
       // is a real failure and should not retry itself forever.

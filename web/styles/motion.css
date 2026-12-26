@@ -65,3 +65,16 @@
 
 @keyframes hlPanelOut{from{opacity:1;transform:translate(var(--pq-x,-50%),0)}
   to{opacity:0;transform:translate(var(--pq-x,-50%),10px)}}
+
+/* Like heart: a short pop when it turns on, then a slow, gentle double beat while liked. */
+@keyframes heart-pop{
+  0%{transform:scale(1)}
+  40%{transform:scale(1.28)}
+  70%{transform:scale(.94)}
+  100%{transform:scale(1)}}
+
+@keyframes heart-beat{
+  0%,22%,100%{transform:scale(1)}
+  6%{transform:scale(1.14)}
+  12%{transform:scale(1)}
+  17%{transform:scale(1.08)}}

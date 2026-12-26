@@ -6,6 +6,8 @@
    * arrow come from the stylesheet rather than from a second set of styles.
    */
   import type { Song } from "../../lib/subsonic";
+  import type { Library } from "../../lib/library/store.svelte";
+  import { socialPreferences } from "../../lib/app/socialPrefs.svelte";
   import { headState, sortSongEntries, type SongSortKey, type SortDir } from "../../lib/library/sort";
   import SongRow from "./SongRow.svelte";
 
@@ -34,11 +36,13 @@
     selected?: ReadonlySet<string>;
     selectionMode?: boolean;
     onselect?: (song: Song) => void;
-    onaction?: (song: Song, sourceIndex: number, opener: HTMLElement, point?: { x: number; y: number }) => void;
+    onaction?: (song: Song, sourceIndex: number, opener: HTMLElement, point?: { x: number; y: number }, hold?: boolean) => void;
     /** Present where a row can be dropped from the list it is shown in. */
     onremove?: (index: number) => void;
     empty?: string;
     canStar?: boolean;
+    /** Supplies server capabilities and the member's pins; absent means no pin controls. */
+    library?: Library;
   }
 
   let {
@@ -63,7 +67,19 @@
     onremove,
     empty = "Nothing here yet.",
     canStar = true,
+    library,
   }: Props = $props();
+
+  const canPin = $derived(Boolean(library?.pinsSupported) && socialPreferences.enabled);
+
+  function pinned(song: Song): boolean {
+    return Boolean(library?.pins.some((pin) => pin.kind === "track" && pin.target === song.id));
+  }
+
+  function togglePin(song: Song): void {
+    const enabled = !pinned(song);
+    void library?.togglePin("track", song.id, enabled).catch(() => {});
+  }
 
   const orderedEntries = $derived(sortSongEntries(songs, sort, dir));
   const ordered = $derived(orderedEntries.map((entry) => entry.song));
@@ -129,7 +145,10 @@
         ondownload={() => ondownload(song)}
         onremove={onremove ? () => onremove(index) : undefined}
         onselect={onselect ? () => onselect(song) : undefined}
-        onaction={onaction ? (opener, point) => onaction(song, orderedEntries[index]?.sourceIndex ?? -1, opener, point) : undefined}
+        onaction={onaction ? (opener, point, hold) => onaction(song, orderedEntries[index]?.sourceIndex ?? -1, opener, point, hold) : undefined}
+        {canPin}
+        pinned={pinned(song)}
+        onpin={() => togglePin(song)}
       />
     {/each}
   {:else}

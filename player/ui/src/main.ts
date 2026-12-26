@@ -3,6 +3,7 @@ import { mount } from "svelte";
 // `app.css` because Tailwind expands its import into rules and then drops or mis-resolves the
 // host sheet's own `@import url("./tokens.css") layer(tokens)` lines (see the note in app.css).
 import "../../../web/styles/app.css";
+import "../../../web/js/player-bg.js";
 import "./app.css";
 import App from "./App.svelte";
 

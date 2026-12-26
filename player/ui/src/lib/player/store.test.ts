@@ -184,6 +184,36 @@ describe("cueing without a wait", () => {
   });
 });
 
+describe("phone stream format", () => {
+  it("hands the engine's stream options to the server for the current and warmed song", async () => {
+    (globalThis as unknown as { localStorage: unknown }).localStorage = {
+      getItem: () => null,
+      setItem: () => {},
+    };
+    const server = okServer();
+    const engine = stubEngine();
+    engine.streamOptions = { format: "mp3" };
+    const player = new PlayerStore(engine);
+    player.attach(server);
+
+    await player.playQueue([
+      { id: "a", title: "A", duration: 100 },
+      { id: "b", title: "B", duration: 100 },
+    ], 0);
+    await vi.waitFor(() => expect(server.source).toHaveBeenCalledWith("b", { format: "mp3" }));
+    expect(server.source).toHaveBeenCalledWith("a", { format: "mp3" });
+  });
+
+  it("leaves stream options off when the engine wants the original file", async () => {
+    const server = okServer();
+    const { player } = store(server);
+
+    await player.playQueue([SONG], 0);
+
+    expect(server.source).toHaveBeenCalledWith(SONG.id);
+  });
+});
+
 describe("editing the queue", () => {
   const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => ({ id, title: id.toUpperCase(), duration: 100 }));
 

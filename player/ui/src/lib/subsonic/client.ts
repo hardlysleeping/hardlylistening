@@ -11,16 +11,32 @@
 import {
   SHARE_INVALID_MESSAGE,
   SHARE_UPDATE_MESSAGE,
+  SOCIAL_INVALID_MESSAGE,
+  SOCIAL_UPDATE_MESSAGE,
   normalizeActivity,
   normalizeShareAnswer,
   normalizeShareReceipt,
   normalizeShareThread,
+  normalizeSocialDiscussionAnswer,
+  normalizeSocialDiscussionThread,
   type ShareAnswer,
   type ShareReceipt,
   type ShareSupport,
   type ShareThread,
+  type SocialDiscussionAnswer,
+  type SocialDiscussionKind,
+  type SocialDiscussionSupport,
+  type SocialDiscussionThread,
   type SocialItem,
 } from "../hardly/social";
+import {
+  PIN_INVALID_MESSAGE,
+  PIN_UPDATE_MESSAGE,
+  normalizePins,
+  type HardlyPin,
+  type PinKind,
+  type PinSupport,
+} from "../hardly/pins";
 import { normalizeMemberProfile, type MemberProfile, type ProfilePeriod } from "../hardly/member";
 import {
   HISTORY_UPDATE_MESSAGE,
@@ -91,6 +107,26 @@ export interface MusicServer {
   shareComments?(id: number, after?: number): Promise<ShareThread | null>;
   commentOnShare?(id: number, body: string, commentId?: number, del?: boolean): Promise<ShareAnswer | null>;
   likeShareComment?(id: number, commentId: number): Promise<ShareAnswer | null>;
+  /** Votes and comments on a track, album or playlist. */
+  socialSupport?(): SocialDiscussionSupport;
+  getHardlySocial?(kind: SocialDiscussionKind, target: string, after?: number): Promise<SocialDiscussionThread | null>;
+  voteHardlySocial?(kind: SocialDiscussionKind, target: string, value: -1 | 0 | 1): Promise<SocialDiscussionAnswer | null>;
+  commentHardlySocial?(
+    kind: SocialDiscussionKind,
+    target: string,
+    body: string,
+    commentId?: number,
+    del?: boolean,
+  ): Promise<SocialDiscussionAnswer | null>;
+  likeHardlySocialComment?(
+    kind: SocialDiscussionKind,
+    target: string,
+    commentId: number,
+  ): Promise<SocialDiscussionAnswer | null>;
+  /** Per-member pins: tracks (hydrated), albums and playlists. */
+  pinsSupport?(): PinSupport;
+  getHardlyPins?(): Promise<HardlyPin[] | null>;
+  setHardlyPin?(kind: PinKind, target: string, enabled: boolean): Promise<HardlyPin[] | null>;
   song?(id: Id): Promise<Song>;
   nowPlaying?(): Promise<ListeningActivity[]>;
   scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
@@ -402,6 +438,114 @@ export class SubsonicClient implements MusicServer {
     if (!(await this.#shareReady())) return null;
     const envelope = await this.#call("likeHardlyShareComment", { id, commentId });
     return normalizeShareAnswer(this.#sharePayload(envelope));
+  }
+
+  /* ---- discussion on tracks, albums and playlists -------------------------------------- */
+
+  socialSupport(): SocialDiscussionSupport {
+    if (this.#capabilities?.has("hardlySocial")) return "available";
+    if (this.#info?.type.toLowerCase() === "hardlylistening") return "outdated";
+    return "plain";
+  }
+
+  /** Discussion capability gates every call before the wire; plain is a quiet `null`. */
+  async #socialReady(): Promise<boolean> {
+    const capabilities = await this.ensureCapabilities();
+    if (capabilities.has("hardlySocial")) return true;
+    if (this.#info?.type.toLowerCase() === "hardlylistening") throw new Error(SOCIAL_UPDATE_MESSAGE);
+    return false;
+  }
+
+  #socialPayload(envelope: Bag): unknown {
+    const payload = envelope["hardlySocial"];
+    if (!isBag(payload)) throw new Error(SOCIAL_INVALID_MESSAGE);
+    return payload;
+  }
+
+  async getHardlySocial(
+    kind: SocialDiscussionKind,
+    target: string,
+    after = 0,
+  ): Promise<SocialDiscussionThread | null> {
+    if (!(await this.#socialReady())) return null;
+    const envelope = await this.#call("getHardlySocial", { kind, target, after });
+    return normalizeSocialDiscussionThread(this.#socialPayload(envelope));
+  }
+
+  async voteHardlySocial(
+    kind: SocialDiscussionKind,
+    target: string,
+    value: -1 | 0 | 1,
+  ): Promise<SocialDiscussionAnswer | null> {
+    if (!(await this.#socialReady())) return null;
+    const envelope = await this.#call("voteHardlySocial", { kind, target, value });
+    return normalizeSocialDiscussionAnswer(this.#socialPayload(envelope));
+  }
+
+  async commentHardlySocial(
+    kind: SocialDiscussionKind,
+    target: string,
+    body: string,
+    commentId?: number,
+    del = false,
+  ): Promise<SocialDiscussionAnswer | null> {
+    if (!(await this.#socialReady())) return null;
+    const params: Record<string, string | number | undefined> = { kind, target, body };
+    if (commentId !== undefined) params["commentId"] = commentId;
+    if (del) {
+      params["delete"] = "true";
+      delete params["body"];
+    }
+    const envelope = await this.#call("commentHardlySocial", params);
+    return normalizeSocialDiscussionAnswer(this.#socialPayload(envelope));
+  }
+
+  async likeHardlySocialComment(
+    kind: SocialDiscussionKind,
+    target: string,
+    commentId: number,
+  ): Promise<SocialDiscussionAnswer | null> {
+    if (!(await this.#socialReady())) return null;
+    const envelope = await this.#call("likeHardlySocialComment", { kind, target, commentId });
+    return normalizeSocialDiscussionAnswer(this.#socialPayload(envelope));
+  }
+
+  /* ---- pins ---------------------------------------------------------------------------- */
+
+  pinsSupport(): PinSupport {
+    if (this.#capabilities?.has("hardlyPins")) return "available";
+    if (this.#info?.type.toLowerCase() === "hardlylistening") return "outdated";
+    return "plain";
+  }
+
+  /** Pin capability gates every pin call before the wire; plain is a quiet `null`. */
+  async #pinsReady(): Promise<boolean> {
+    const capabilities = await this.ensureCapabilities();
+    if (capabilities.has("hardlyPins")) return true;
+    if (this.#info?.type.toLowerCase() === "hardlylistening") throw new Error(PIN_UPDATE_MESSAGE);
+    return false;
+  }
+
+  #pinsPayload(envelope: Bag): HardlyPin[] {
+    const payload = envelope["hardlyPins"];
+    if (!isBag(payload)) throw new Error(PIN_INVALID_MESSAGE);
+    return normalizePins(payload);
+  }
+
+  async getHardlyPins(): Promise<HardlyPin[] | null> {
+    if (!(await this.#pinsReady())) return null;
+    const envelope = await this.#call("getHardlyPins", {});
+    return this.#pinsPayload(envelope);
+  }
+
+  async setHardlyPin(kind: PinKind, target: string, enabled: boolean): Promise<HardlyPin[] | null> {
+    if (!(await this.#pinsReady())) return null;
+    const envelope = await this.#call("setHardlyPin", {
+      kind,
+      target,
+      enabled: enabled ? "true" : "false",
+    });
+    return this.#pinsPayload(envelope);
   }
 
   async memberProfile(id: string, period: ProfilePeriod): Promise<MemberProfile> {

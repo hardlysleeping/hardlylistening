@@ -875,6 +875,21 @@ describe("play history cache", () => {
     expect(history).not.toHaveBeenCalled();
   });
 
+  it("merges a play recorded before any read with the server's history", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(1_000_000_000));
+    const history = vi.fn(async () => historyOf({ "1": 900 }));
+    const server = fake({ history, historySupport: () => "available" });
+    const library = new Library();
+    library.attach(server, { refresh: false });
+
+    library.noteScrobble("s-new");
+    const loaded = await library.loadHistory();
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(loaded.history.lastPlayed).toEqual({ "1": 900, "s-new": AS_OF });
+    expect(loaded.now).toBe(AS_OF);
+  });
+
   it("does not enable shuffle rules on a server with no history extension", () => {
     const library = new Library();
     library.attach(fake({ historySupport: () => "plain" }), { refresh: false });

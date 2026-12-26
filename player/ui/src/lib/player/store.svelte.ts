@@ -215,6 +215,11 @@ export class PlayerStore {
     return this.#events;
   }
 
+  /** The server origin this session is bound to, or `local` for a standalone queue. */
+  get origin(): string {
+    return this.#origin;
+  }
+
   get engine(): AudioEngine {
     return this.#engine;
   }
@@ -852,7 +857,8 @@ export class PlayerStore {
       }
       const server = this.#server;
       if (!server) return;
-      const source = await server.source(song.id);
+      const options = this.#engine.streamOptions;
+      const source = options ? await server.source(song.id, options) : await server.source(song.id);
       if (seq !== this.#presentationSeq) return;
       this.#loaded = true;
       this.waveSource = source.url;
@@ -918,7 +924,8 @@ export class PlayerStore {
       const server = this.#server;
       if (!server) return;
       try {
-        const url = (await server.source(song.id)).url;
+        const options = engine.streamOptions;
+        const url = (options ? await server.source(song.id, options) : await server.source(song.id)).url;
         if (seq !== this.#preloadSeq) return;
         this.#warm = { id: song.id, url };
         engine.preload?.(url);

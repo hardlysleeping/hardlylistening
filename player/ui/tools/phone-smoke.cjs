@@ -9,7 +9,7 @@ const path = require("node:path");
 const { chromium, webkit } = require("../../../tests/_pw.cjs");
 const engine = process.env.HL_PHONE_BROWSER === "webkit" ? webkit : chromium;
 
-const dist = path.join(__dirname, "../dist");
+const dist = process.env.HL_DIST || path.join(__dirname, "../dist");
 const output = process.env.HL_PHONE_SHOTS || fs.mkdtempSync(path.join(os.tmpdir(), "hl-phone-"));
 fs.mkdirSync(output, { recursive: true });
 const types = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css" };
@@ -21,7 +21,7 @@ const server = http.createServer((req, res) => {
   res.end(fs.readFileSync(file));
 });
 
-function nativeFixture() {
+function nativeFixture(withPins = false) {
   const albums = ["Winter Static", "Copper Hours", "Night Bus", "Salt and Rope", "Paper Lanterns", "Low Signal"]
     .map((name, i) => ({
       id: "al" + i, name, artist: i % 2 ? "Bell Ritual" : "Aiko Marsh",
@@ -33,6 +33,13 @@ function nativeFixture() {
   })));
   const artists = [{ id: "ar1", name: "Aiko Marsh", albumCount: 3 }, { id: "ar2", name: "Bell Ritual", albumCount: 3 }];
   const playlists = [{ id: "p1", name: "Late night", songCount: 2 }, { id: "p2", name: "Kitchen radio", songCount: 2 }];
+  if (withPins) {
+    for (const letter of "CDEFGHIJKLMNOPQRSTUVWXYZ")
+      artists.push({id: "ar" + letter, name: letter + " Artist", albumCount: 1});
+    songs.forEach((song, index) => song.id = String(100 + index));
+    playlists.forEach((playlist, index) => playlist.id = String(1 + index));
+    playlists[1].name = albums[1].name = songs[1].title = "A long title that must truncate without moving the buttons";
+  }
   const starred = { artists: [], albums: [], songs: [songs[0]] };
   const snapshot = {
     version: 1, savedAt: 1, listType: "alphabeticalByName",
@@ -103,8 +110,10 @@ function nativeFixture() {
     const id = Array.isArray(params.id) ? params.id[0] : params.id;
     let payload = {};
     switch (endpoint) {
-      case "ping": await new Promise((resolve) => setTimeout(resolve, 2200));
+      case "getHardlyPins": payload = { hardlyPins: { pins: [] } }; break;
+      case "ping": if (!withPins) await new Promise((resolve) => setTimeout(resolve, 2200));
         payload = { openSubsonic: true, openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }, ...(localStorage.getItem("fixture.noHistory") === "1" ? [] : [{ name: "hardlyHistory", versions: [1] }])] };
+        if (withPins) payload.openSubsonicExtensions.push({ name: "hardlyPins", versions: [1] });
         window.fixturePingExtensions = payload.openSubsonicExtensions.map((extension) => extension.name);
         window.fixturePingDone = true;
         break;
@@ -154,6 +163,84 @@ function nativeFixture() {
     }
     return { "subsonic-response": { status: "ok", version: "1.16.1", type: "hardlylistening", ...payload } };
   } } };
+}
+
+// Document overflow alone misses implicit grid tracks inside clipped rows.
+async function testRows(browser) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+  page.setDefaultTimeout(20000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  // Headless WPE can stall waiting for animation frames. Check hit testing
+  // directly before activating each view for the geometry measurements.
+  async function activate(locator) {
+    await locator.evaluate(el => {
+      el.scrollIntoView({ block: "center" });
+      const box = el.getBoundingClientRect();
+      if (!el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)))
+        throw new Error("Control is obscured: " + el.getAttribute("aria-label"));
+      el.click();
+    });
+  }
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await page.locator("#btn-pins").waitFor();
+    await activate(button("Artists"));
+    await activate(button("List"));
+    await page.locator(".artist-list").waitFor();
+    await activate(page.locator(".artist-index button").last());
+    assert(await page.locator(".artist-list .artist-tile").last().evaluate(el => el.getBoundingClientRect().top < innerHeight));
+    await activate(button("Albums"));
+    for (const [tab, actions, count] of [["Albums", ".album-row-actions", 3], ["Songs", ".rowacts", 3], ["Playlists", ".playlist-actions", 4]]) {
+      if (tab !== "Albums") await activate(button(tab));
+      if (!await page.locator("#liblist .songtable").count()) await activate(button("List"));
+      await page.locator("#liblist " + actions).first().waitFor();
+      assert(await page.locator("#libtitle").evaluate(el => el.scrollWidth <= el.clientWidth + 1), tab + " header cropped");
+      for (const width of [320, 390, 760, 761, 1440]) {
+        await page.setViewportSize({ width, height: 844 });
+        const failures = await page.locator("#liblist .songtable .songrow").evaluateAll((rows, { actions, count, width }) => {
+          const errors = [];
+          if (!rows.length || document.documentElement.scrollWidth > width) errors.push("missing rows or page overflow");
+          for (const row of rows) {
+            const bounds = row.getBoundingClientRect();
+            const title = row.querySelector(".st b").getBoundingClientRect();
+            const buttons = [...row.querySelectorAll(actions + " > button")];
+            if (buttons.length !== count) errors.push("unexpected button count " + buttons.length);
+            const parts = [".thumb", ".st b"];
+            if (actions === ".playlist-actions") parts.push("small");
+            else parts.push(".sartist");
+            if (actions === ".rowacts" && width <= 760) parts.push(".salbum", ".sdur");
+            const boxes = [...parts.map(selector => row.querySelector(selector)), ...buttons].map(el => el.getBoundingClientRect());
+            for (const [i, box] of boxes.entries()) {
+              if (!box.width || !box.height || box.left < bounds.left - 1 || box.right > bounds.right + 1 ||
+                  box.top < bounds.top - 1 || box.bottom > bounds.bottom + 1)
+                errors.push("hidden or outside row: " + (parts[i] || "button"));
+              if (boxes.slice(0, i).some(b => Math.min(box.right, b.right) - Math.max(box.left, b.left) > 1 &&
+                  Math.min(box.bottom, b.bottom) - Math.max(box.top, b.top) > 1))
+                errors.push("overlap: " + (parts[i] || "button"));
+            }
+            if (title.width < 60) errors.push("title squeezed to " + title.width);
+          }
+          return [...new Set(errors)];
+        }, { actions, count, width });
+        assert.deepEqual(failures, [], tab + " at " + width + "px: " + failures.join(", "));
+      }
+      await page.setViewportSize({ width: 320, height: 844 });
+    }
+    await activate(page.locator(".playlistrow[data-playlist='1'] .playlist-open"));
+    const track = page.locator(".songrow.has-remove").first();
+    await track.waitFor();
+    const offsets = await track.evaluate(async row => {
+      const x = selector => row.querySelector(selector).getBoundingClientRect().left;
+      const start = [x(".st"), x(".sartist")];
+      for (const [type, clientX] of [["pointerdown", 200], ["pointermove", 100], ["pointerup", 100]])
+        row.dispatchEvent(new PointerEvent(type, { pointerType: "touch", pointerId: 2, clientX, bubbles: true }));
+      await Promise.resolve();
+      return [start[0] - x(".st"), start[1] - x(".sartist")];
+    });
+    assert(offsets[0] > 0 && Math.abs(offsets[0] - offsets[1]) < 1, "title and artist must swipe together: " + offsets);
+    console.log("PASS library row bounds, metadata and actions at 320, 390, 760, 761 and 1440px");
+  } finally { await page.close(); }
 }
 
 async function testPhone(browser, width, height) {
@@ -211,6 +298,12 @@ async function testPhone(browser, width, height) {
     await page.locator("#toast").getByText("Available offline", { exact: true }).waitFor();
     await button("Downloads").click();
     await heading("Downloads").waitFor();
+    await page.locator(".song-card-grid .songcard").first().waitFor();
+    await button("Covers only").click();
+    await page.locator(".song-cover-grid .covercell").first().waitFor();
+    await button("List").click();
+    await page.locator(".songtable .trackrow").first().waitFor();
+    await button("Cards").click();
     await fits();
     await page.getByText("Opening", { exact: true }).first().waitFor();
     await search.fill("does not match");
@@ -270,6 +363,23 @@ async function testPhone(browser, width, height) {
 
     await root();
     await button("Liked").click();
+    await button("Covers only").click();
+    const liked = page.locator(".song-cover-grid .covercell").first();
+    await liked.scrollIntoViewIfNeeded();
+    await liked.dispatchEvent("pointerdown", { pointerId: 7, isPrimary: true, pointerType: "touch", button: 0 });
+    const actions = page.getByRole("dialog", { name: /Actions for Opening/ });
+    await actions.waitFor();
+    await liked.dispatchEvent("pointerup", { pointerId: 7, isPrimary: true, pointerType: "touch" });
+    await page.locator(".song-action-backdrop").dispatchEvent("click", { detail: 1 });
+    assert(await actions.isVisible(), "opening release must leave the menu open");
+    assert.equal(await actions.getByRole("button").first().textContent(), "Play");
+    assert.equal(await actions.getByText("Unlike", { exact: true }).count(), 1);
+    await page.keyboard.press("Escape");
+    await actions.waitFor({ state: "hidden" });
+    await button("List").click();
+    await page.locator(".trackrow").first().waitFor();
+    await button("Cards").click();
+    await page.locator(".song-card-grid .songcard").first().waitFor();
     await search.fill("does not match");
     assert.equal(await page.locator(".songrow").count(), 0);
     await button("Playlists").click();
@@ -369,6 +479,15 @@ async function testPhone(browser, width, height) {
         return metadata?.title === "Second Light" && metadata.artist === "Aiko Marsh" && metadata.album === "Winter Static" && metadata.artwork.length > 0;
       });
     }
+    // Previous restarts the current song after three seconds. Seek to the start first so this
+    // checks the ordinary previous-track move however long the metadata check above took
+    // (pressing Home on a range already at zero fires no change event at all).
+    await page.locator("#plseek").evaluate((el) => {
+      el.value = "0";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.waitForFunction(() => document.querySelector("#pltime")?.textContent?.trim() === "0:00");
     await page.locator("#plprev").click();
     await page.waitForFunction(() => document.querySelector("#pltitle")?.textContent?.includes("Opening"));
     await page.locator("#pllike").click();
@@ -577,8 +696,11 @@ async function testShuffleRules(browser) {
 
 (async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const browser = await engine.launch({ headless: true });
+  let browser;
   try {
+    browser = await engine.launch({ headless: true });
+    await testRows(browser);
+    if (process.argv.includes("--rows")) return;
     for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) await testPhone(browser, width, height);
     const wide = await browser.newPage({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
     try {
@@ -595,7 +717,7 @@ async function testShuffleRules(browser) {
     await testShuffleRules(browser);
     console.log("Screenshots:", output);
   } finally {
-    await browser.close();
     server.close();
+    await browser?.close();
   }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

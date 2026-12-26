@@ -1,0 +1,31 @@
+/* Player cards use pin and like in place of the website's save slot.
+   Give the title the full width at every density, even with both controls. */
+.songgrid .songcard .sttext { grid-column: 1 / -1; }
+.songgrid .songcard .cardmeta-sep { padding-inline: 3px; }
+.songgrid .songcard .rowactions {
+  grid-area: art;
+  align-self: start;
+  justify-self: end;
+  z-index: 3;
+  gap: 3px;
+  margin: 4px;
+}
+.songgrid .songcard .rowactions .lsave.on { color: var(--accent); }
+.songgrid .songcard .thumb .kept-badge.cardmark {
+  top: auto;
+  bottom: 46px;
+  left: 10px;
+}
+
+/* At very high densities the artwork itself is the target. The same
+   actions remain available on hold without covering the tile. */
+@container (max-width: 112px) {
+  .songgrid .songcard .rowactions, .songgrid .songcard .thumb .snext { display: none; }
+  .songgrid .songcard .thumb .kept-badge.cardmark { top: 5px; bottom: auto; }
+}
+@container (max-width: 90px) {
+  .songgrid .songcard .send, .songgrid .songcard .cardmeta { display: none; }
+}
+@container (max-width: 50px) {
+  .songgrid .songcard .sttext { display: none; }
+}

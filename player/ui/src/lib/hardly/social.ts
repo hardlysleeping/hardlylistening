@@ -134,6 +134,43 @@ export interface ShareThread {
   nextAfter: number | null;
 }
 
+export type SocialDiscussionKind = "track" | "album" | "playlist";
+export type SocialDiscussionSupport = ShareSupport;
+
+export const SOCIAL_REASONS = {
+  plain: "Votes and comments are not available on this server.",
+  outdated: "Update the HardlyListening server to use votes and comments.",
+  invalid: "The discussion response was invalid.",
+} as const;
+
+export const SOCIAL_UPDATE_MESSAGE = SOCIAL_REASONS.outdated;
+export const SOCIAL_INVALID_MESSAGE = SOCIAL_REASONS.invalid;
+
+export interface SocialVoter {
+  id: string;
+  name: string;
+  icon: string;
+  value: number;
+}
+
+export interface SocialDiscussionSummary extends ShareSummary {
+  voters: SocialVoter[];
+}
+
+export interface SocialDiscussionThread {
+  kind: SocialDiscussionKind;
+  target: string;
+  summary: SocialDiscussionSummary;
+  items: ShareComment[];
+  nextAfter: number | null;
+}
+
+export interface SocialDiscussionAnswer {
+  kind: SocialDiscussionKind;
+  target: string;
+  summary: SocialDiscussionSummary;
+}
+
 export interface ShareReceipt {
   id: number;
   ts: number;
@@ -496,6 +533,60 @@ export function normalizeShareThread(raw: unknown): ShareThread {
 export function normalizeShareAnswer(raw: unknown): ShareAnswer {
   if (!isBag(raw)) throw new SocialError(SHARE_INVALID_MESSAGE);
   return { id: shareId(raw["id"]), summary: toShareSummary(raw["summary"]) };
+}
+
+/* ---- target discussion (tracks, albums, playlists) ---------------------------------------- */
+
+function discussionKind(value: unknown): SocialDiscussionKind {
+  if (value === "track" || value === "album" || value === "playlist") return value;
+  throw new SocialError(SOCIAL_INVALID_MESSAGE);
+}
+
+function discussionTarget(value: unknown): string {
+  const target = text(value);
+  if (!target) throw new SocialError(SOCIAL_INVALID_MESSAGE);
+  return target;
+}
+
+function toDiscussionSummary(value: unknown): SocialDiscussionSummary {
+  if (!isBag(value)) throw new SocialError(SOCIAL_INVALID_MESSAGE);
+  return {
+    score: number(value["score"]),
+    up: number(value["up"]),
+    down: number(value["down"]),
+    vote: number(value["vote"]),
+    comments: number(value["comments"]),
+    voters: list(value["voters"]).map((raw) => {
+      const bag = isBag(raw) ? raw : {};
+      return {
+        id: text(bag["id"]),
+        name: text(bag["name"], "Member"),
+        icon: text(bag["icon"], "music"),
+        value: number(bag["value"]),
+      };
+    }),
+  };
+}
+
+export function normalizeSocialDiscussionThread(raw: unknown): SocialDiscussionThread {
+  if (!isBag(raw) || !Array.isArray(raw["items"])) throw new SocialError(SOCIAL_INVALID_MESSAGE);
+  const next = raw["next_after"];
+  return {
+    kind: discussionKind(raw["kind"]),
+    target: discussionTarget(raw["target"]),
+    summary: toDiscussionSummary(raw["summary"]),
+    items: raw["items"].map(toShareComment),
+    nextAfter: next === null || next === undefined ? null : count(next),
+  };
+}
+
+export function normalizeSocialDiscussionAnswer(raw: unknown): SocialDiscussionAnswer {
+  if (!isBag(raw)) throw new SocialError(SOCIAL_INVALID_MESSAGE);
+  return {
+    kind: discussionKind(raw["kind"]),
+    target: discussionTarget(raw["target"]),
+    summary: toDiscussionSummary(raw["summary"]),
+  };
 }
 
 function toEntry(group: string, row: unknown): SocialEntry {

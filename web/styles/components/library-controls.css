@@ -840,6 +840,23 @@ html.filters-open #view-library .libfilters{
   margin:0 0 14px
 }
 
+#playlist-edit-btn:not([hidden]){
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:40px;
+  padding:0 15px;
+  border:1px solid color-mix(in srgb,var(--accent) 44%,var(--line));
+  border-radius:12px;
+  background:color-mix(in srgb,var(--accent) 12%,var(--panel));
+  color:var(--accent);
+  font-size:13px;
+  font-weight:600
+}
+
+#playlist-edit-btn:hover{background:color-mix(in srgb,var(--accent) 20%,var(--panel))}
+
 .liblayout[hidden]{
   display:none!important
 }

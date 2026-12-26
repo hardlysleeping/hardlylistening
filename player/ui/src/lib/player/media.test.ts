@@ -13,6 +13,7 @@ import {
   REFUSED_ACTIONS,
   TRANSPORT_ACTIONS,
   artworkType,
+  artworkUri,
   type MediaSessionLike,
   type MediaSnapshot,
   type MediaTarget,
@@ -88,6 +89,26 @@ describe("artworkType", () => {
   });
 });
 
+describe("artworkUri", () => {
+  const hash = "a".repeat(32);
+
+  it("uses the server's public art route when the song carries a cover hash", () => {
+    expect(artworkUri("https://music.example.com/", hash, "data:image/jpeg;base64,AA=="))
+      .toBe(`https://music.example.com/api/art/${hash}`);
+    expect(artworkUri("https://music.example.com", hash, null))
+      .toBe(`https://music.example.com/api/art/${hash}`);
+  });
+
+  it("falls back to the resolved cover without a usable hash or server origin", () => {
+    expect(artworkUri("https://music.example.com", undefined, "data:image/jpeg;base64,AA=="))
+      .toBe("data:image/jpeg;base64,AA==");
+    expect(artworkUri("https://music.example.com", "not-a-digest", "data:image/jpeg;base64,AA=="))
+      .toBe("data:image/jpeg;base64,AA==");
+    expect(artworkUri("local", hash, "data:image/jpeg;base64,AA=="))
+      .toBe("data:image/jpeg;base64,AA==");
+  });
+});
+
 describe("NowPlaying", () => {
   it("claims the transport and refuses the pair that would replace the skips", () => {
     const { session, handlers } = fakeSession();
@@ -153,6 +174,29 @@ describe("NowPlaying", () => {
     const now = new NowPlaying({ source: snapshot().source, target: fakeTarget(), session, metadata: Metadata });
     now.publish();
     expect(tags).toEqual([{ title: SONG.title, artist: SONG.artist, album: SONG.album, artwork: [] }]);
+  });
+
+  it("re-publishes when a usable artwork URI arrives after a rejected one", () => {
+    const { session } = fakeSession();
+    const tags: Array<{ artwork?: Array<{ src: string }> }> = [];
+    class Metadata {
+      constructor(init: { artwork?: Array<{ src: string }> }) {
+        if (init.artwork?.[0]?.src.startsWith("data:")) throw new Error("Unsupported artwork");
+        tags.push(init);
+      }
+    }
+    const publicArt = `https://music.example.com/api/art/${"a".repeat(32)}`;
+    const { source, set } = snapshot({ artwork: "data:image/jpeg;base64,AA==" });
+    const now = new NowPlaying({ source, target: fakeTarget(), session, metadata: Metadata });
+
+    now.publish();
+    expect(tags).toHaveLength(1);
+    expect(tags[0]!.artwork).toEqual([]);
+
+    set({ artwork: publicArt });
+    now.publish();
+    expect(tags).toHaveLength(2);
+    expect(tags[1]!.artwork).toEqual([{ src: publicArt, type: "image/jpeg" }]);
   });
 
   it("does not re-tag the same song, and re-tags when the cover lands", () => {

@@ -9,6 +9,7 @@
   import type { KeepStore } from "../../lib/keep/store.svelte";
   import type { Song } from "../../lib/subsonic";
   import { keepControlView } from "../../lib/player/keep-control";
+  import { SVG } from "../../lib/ui/icons";
 
   interface Props {
     keep: KeepStore;
@@ -39,9 +40,10 @@
 
 <button
   type="button"
-  class="ghost lsave"
+  class="ghost lsave keep-control"
   class:on={view.phase === "kept"}
   class:armed={view.phase === "failed"}
+  data-phase={view.phase}
   title={view.title}
   aria-label={view.label}
   aria-pressed={view.pressed}
@@ -49,11 +51,15 @@
   disabled={view.disabled}
   onclick={download}
 >
-  {#if view.phase === "downloading"}
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v10"/><path d="m8 10 4 4 4-4"/><path d="M5 20h14"/></svg>
-  {:else if view.phase === "kept"}
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7"/></svg>
-  {:else}
-    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
-  {/if}
+  <span class="keep-glyph" aria-hidden="true">
+    {#if view.phase === "downloading"}
+      {@html SVG.download(16)}
+    {:else if view.phase === "kept"}
+      {@html SVG.downloaded(16)}
+    {:else if view.phase === "failed"}
+      {@html SVG.retry(16)}
+    {:else}
+      {@html SVG.download(16)}
+    {/if}
+  </span>
 </button>

@@ -9,6 +9,10 @@
 export type Accent = "mint" | "violet" | "amber" | "rose" | "ice" | "custom";
 export type Density = "roomy" | "cozy";
 export type Theme = "system" | "light" | "dark" | "oled";
+/** The halo behind the page and compact bar: one accent colour, artwork-sampled colours, or off. */
+export type Glow = "accent" | "art" | "off";
+/** Where the compact player docks: bottom is the original floating bar; left/right are vertical. */
+export type PlayerPosition = "bottom" | "top" | "left" | "right";
 
 export const ACCENTS: { id: Accent; name: string; value: string; ink: string }[] = [
   { id: "mint", name: "Mint", value: "#3ddc97", ink: "#08110d" },
@@ -29,6 +33,8 @@ interface Stored {
   glass: boolean;
   artMotion: boolean;
   artBackground: boolean;
+  glow: Glow;
+  playerPosition: PlayerPosition;
 }
 
 function load(): Stored {
@@ -43,9 +49,12 @@ function load(): Stored {
       glass: raw?.glass !== false,
       artMotion: raw?.artMotion !== false,
       artBackground: raw?.artBackground !== false,
+      glow: (["accent", "art", "off"] as const).includes(raw?.glow as Glow) ? (raw!.glow as Glow) : "art",
+      playerPosition: (["bottom", "top", "left", "right"] as const).includes(raw?.playerPosition as PlayerPosition)
+        ? (raw!.playerPosition as PlayerPosition) : "bottom",
     };
   } catch {
-    return { accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true, artBackground: true };
+    return { accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true, artBackground: true, glow: "art", playerPosition: "bottom" };
   }
 }
 
@@ -56,10 +65,14 @@ export class Appearance {
   coverRadius = $state(12);
   theme = $state<Theme>("system");
   glass = $state(true);
-  /** Art behind the page: the open album's or artist's cover, washed out — off means flat. */
+  /** Art behind the page: the open album's or artist's cover, washed out — off means flat glass. */
   artBackground = $state(true);
   /** Slow, compositor-only drift of the blurred album artwork behind an open collection. */
   artMotion = $state(true);
+  /** The page/bar halo: sampled artwork colours, a single accent tone, or none. */
+  glow = $state<Glow>("art");
+  /** Where the compact player sits; side positions use a vertical bar and clear the library. */
+  playerPosition = $state<PlayerPosition>("bottom");
 
   constructor() {
     const stored = load();
@@ -71,6 +84,8 @@ export class Appearance {
     this.glass = stored.glass;
     this.artBackground = stored.artBackground;
     this.artMotion = stored.artMotion;
+    this.glow = stored.glow;
+    this.playerPosition = stored.playerPosition;
   }
 
   get accentValue(): string {
@@ -97,17 +112,19 @@ export class Appearance {
     root.dataset.glass = this.glass ? "on" : "off";
     root.dataset.bgart = this.artBackground ? "on" : "off";
     root.dataset.artmotion = this.artMotion ? "on" : "off";
+    root.dataset.glow = this.glow;
+    root.dataset.playerpos = this.playerPosition;
   }
 
   save(): void {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, customAccent: this.customAccent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground, artMotion: this.artMotion }));
+      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, customAccent: this.customAccent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground, artMotion: this.artMotion, glow: this.glow, playerPosition: this.playerPosition }));
     } catch {
       /* a full or private store is not a reason to fail a colour change */
     }
   }
 
-  set(next: Partial<{ accent: Accent; customAccent: string; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean; artMotion: boolean }>): void {
+  set(next: Partial<{ accent: Accent; customAccent: string; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean; artMotion: boolean; glow: Glow; playerPosition: PlayerPosition }>): void {
     if (next.accent) this.accent = next.accent;
     if (typeof next.customAccent === "string" && /^#[\da-f]{6}$/i.test(next.customAccent)) this.customAccent = next.customAccent;
     if (next.density) this.density = next.density;
@@ -116,6 +133,8 @@ export class Appearance {
     if (typeof next.glass === "boolean") this.glass = next.glass;
     if (typeof next.artBackground === "boolean") this.artBackground = next.artBackground;
     if (typeof next.artMotion === "boolean") this.artMotion = next.artMotion;
+    if (next.glow) this.glow = next.glow;
+    if (next.playerPosition) this.playerPosition = next.playerPosition;
     this.apply();
     this.save();
   }

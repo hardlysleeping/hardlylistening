@@ -1,8 +1,13 @@
 <script lang="ts">
   /* The shared website's albumCard() and albumRow() grid areas. */
+  import "./library-cards.css";
   import type { Album } from "../../lib/subsonic";
   import type { Library } from "../../lib/library/store.svelte";
+  import { socialPreferences } from "../../lib/app/socialPrefs.svelte";
+  import { albumTarget } from "../../lib/hardly/albumTarget";
   import { SVG } from "../../lib/ui/icons";
+  import { collectionHold } from "./collectionHold";
+  import CollectionMenu from "./CollectionMenu.svelte";
   import Cover from "../Cover.svelte";
 
   interface Props {
@@ -33,24 +38,22 @@
   const held = $derived(downloaded || (count > 0 && keptCount === count));
   const downloadLabel = $derived(held ? "Available offline" : downloading ? "Downloading…" : "Download for offline");
   const duration = $derived(album.duration ? `${Math.floor(album.duration / 60)}:${String(Math.floor(album.duration % 60)).padStart(2, "0")}` : countLabel);
+  const pinTarget = $derived(albumTarget(album.artist, album.name));
+  const canPin = $derived(Boolean(pinTarget) && library.pinsSupported && socialPreferences.enabled);
+  const pinned = $derived(Boolean(pinTarget && library.pins.some((pin) => pin.kind === "album" && pin.target === pinTarget)));
+  function togglePin(): void {
+    if (!pinTarget) return;
+    void library.togglePin("album", pinTarget, !pinned).catch(() => {});
+  }
 
   let expanded = $state(false);
   let cardNode = $state<HTMLElement>();
   let compactHeight = $state(0);
   $effect(() => { if (!compact) expanded = false; });
 
-  let menu = $state(false);
-  let actions = $state<HTMLElement>();
-  $effect(() => {
-    if (!menu) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!actions?.contains(event.target as Node)) menu = false;
-    };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
-  });
+  let menu = $state<HTMLButtonElement | null>(null);
   function act(action: () => void): void {
-    menu = false;
+    menu = null;
     action();
   }
 
@@ -75,6 +78,17 @@
   </button>
 {/snippet}
 
+{#snippet albumPin()}
+  {#if canPin}
+    <button type="button" class="ghost lsave pincontrol" class:on={pinned}
+      title={pinned ? `Unpin ${album.name}` : `Pin ${album.name}`}
+      aria-label={pinned ? `Unpin ${album.name}` : `Pin ${album.name}`}
+      aria-pressed={pinned} onclick={(event) => { event.stopPropagation(); togglePin(); }}>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill={pinned ? "currentColor" : "none"} stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet albumLike()}
   <button type="button" class="ghost lsave" class:on={starred} title={starred ? "Unlike album" : "Like album"}
     aria-label={starred ? "Unlike album" : "Like album"} aria-pressed={starred} onclick={onstar}>
@@ -83,25 +97,21 @@
 {/snippet}
 
 {#if row}
-  <div class="songrow albumrow" class:playing={current} data-album={album.id}>
-    <button type="button" class="album-open" aria-label={album.name} onclick={open}></button>
+  <div class="songrow albumrow trackrow has-acts" class:playing={current} data-album={album.id}>
+    <button type="button" class="album-open" aria-label={album.name} onclick={open}
+      aria-haspopup="dialog" use:collectionHold={(node) => menu = node}></button>
     <div class="idx">{index + 1}</div>
     <div class="thumb"><Cover {library} coverArt={album.coverArt} label={album.name} /></div>
     <div class="st"><span class="sttext"><b>{album.name}</b></span></div>
-    <div class="sartist">{album.artist || "—"}</div>
-    <div class="salbum">{countLabel}</div>
-    <div class="votes"></div>
-    <div class="sdur">{duration}</div>
-    <div class="album-row-actions" bind:this={actions}>
+    <div class="smeta">
+      <div class="sartist">{album.artist || "—"}</div>
+      <div class="salbum">{countLabel}</div>
+      {#if album.duration}<div class="sdur">{duration}</div>{/if}
+    </div>
+    <div class="album-row-actions rowacts">
+      {@render albumPin()}
       {@render albumDownload()}
       {@render albumLike()}
-      <button type="button" class="rowmore" aria-label={`More actions for ${album.name}`} aria-expanded={menu} onclick={() => menu = !menu}>⋯</button>
-      {#if menu}
-        <div class="album-menu">
-          <button type="button" onclick={() => act(onplay)}>Play album</button>
-          <button type="button" onclick={() => act(onqueue)}>Play next</button>
-        </div>
-      {/if}
     </div>
   </div>
 {:else}
@@ -114,11 +124,24 @@
   {/if}
 {/if}
 
+{#if menu}
+  <CollectionMenu opener={menu} name={album.name} onclose={() => menu = null}>
+    <button type="button" onclick={() => act(onplay)}>{@html SVG.play(20)} Play album</button>
+    <button type="button" onclick={() => act(onqueue)}>{@html SVG.toNext(20)} Play next</button>
+    <button type="button" onclick={() => act(ondownload)} disabled={!canDownload || downloading || held}>
+      {@html SVG.download(20)} {downloadLabel}
+    </button>
+    <button type="button" onclick={() => act(onstar)}>{starred ? "Unlike album" : "Like album"}</button>
+    {#if canPin}<button type="button" onclick={() => act(togglePin)}>{pinned ? "Unpin album" : "Pin album"}</button>{/if}
+  </CollectionMenu>
+{/if}
+
 {#snippet albumCard()}
   <div class="songcard acard album-card" class:playing={current} class:open={expanded} data-album={album.id} bind:this={cardNode}>
     <div class="thumb">
       <Cover {library} coverArt={album.coverArt} label={album.name} />
-      <button type="button" class="album-open" aria-label={album.name} onclick={open}></button>
+      <button type="button" class="album-open" aria-label={album.name} onclick={open}
+        aria-haspopup="dialog" use:collectionHold={(node) => menu = node}></button>
       {#if keptCount > 0 || held}
         <span class="kept-badge cardmark" role="img" aria-label="Available offline" title={`${keptCount || count} tracks available offline`}></span>
       {/if}
@@ -132,11 +155,13 @@
     </span>
     <div class="st">
       <span class="sttext"><button type="button" class="album-title-open" aria-label={`Open album ${album.name}`} tabindex="-1" onclick={open}><b>{album.name}</b></button></span>
-      <div class="rowactions">{@render albumLike()}</div>
+      <div class="rowactions">{@render albumPin()}{@render albumLike()}</div>
     </div>
-    <div class="sartist">{album.artist || "—"}</div>
-    <div class="salbum">{countLabel}</div>
-    <div class="votes"></div>
+    <div class="cardmeta">
+      <span class="sartist">{album.artist || "—"}</span>
+      <span class="cardmeta-sep"> · </span>
+      <span class="salbum">{countLabel}</span>
+    </div>
   </div>
 {/snippet}
 
@@ -153,8 +178,18 @@
     background: transparent;
     border-radius: inherit;
     cursor: pointer;
+    touch-action: pan-y; -webkit-touch-callout: none;
   }
-  .albumrow .album-open { right: 108px; }
+  .albumrow .album-open { grid-area: 1 / 1 / -1 / 3; }
+  .albumrow .sartist { max-width: 100%; }
+  @media (max-width: 760px) {
+    .albumrow {
+      grid-template-areas: "art st st" "art smeta more";
+      grid-template-rows: auto auto;
+      min-height: 66px; padding: 6px 6px 6px 8px; gap: 2px 8px;
+    }
+  }
+  .album-row-actions .lsave.on { color: var(--accent); }
   .album-title-open {
     display: block; min-height: 0; width: 100%; min-width: 0;
     padding: 0; border: 0; background: transparent; color: inherit;
@@ -189,15 +224,5 @@
     padding: 0;
     border: 0;
     background: transparent;
-  }
-  .album-row-actions .rowmore { font-size: 20px; }
-  .album-menu {
-    position: absolute; z-index: 25; right: 4px; top: 100%; min-width: min(160px, 80vw);
-    padding: 6px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line);
-    box-shadow: 0 12px 30px #0006;
-  }
-  .album-menu button {
-    display: block; width: 100%; padding: 10px 12px; min-height: 44px; text-align: left;
-    background: none; border: 0; color: var(--text); font: inherit; font-size: 13px; white-space: nowrap;
   }
 </style>

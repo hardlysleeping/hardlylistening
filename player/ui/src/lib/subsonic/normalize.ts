@@ -54,6 +54,11 @@ function optional<V>(value: V | undefined): V | undefined {
   return value === undefined || value === "" ? undefined : value;
 }
 
+function albumName(name: string, artist: string): string {
+  return /^unknown( album)?$/i.test(name.trim()) && artist.trim() && !/^unknown( artist)?$/i.test(artist.trim())
+    ? `${artist.trim()} (Remixes)` : name;
+}
+
 export function toSong(raw: unknown): Song | null {
   if (!isBag(raw)) return null;
   const id = text(raw["id"]);
@@ -61,13 +66,14 @@ export function toSong(raw: unknown): Song | null {
   return {
     id,
     title: text(raw["title"], text(raw["name"], "Untitled")),
-    album: optional(text(raw["album"])),
+    album: optional(albumName(text(raw["album"]), text(raw["albumArtist"]) || text(raw["artist"]))),
     albumArtist: optional(text(raw["albumArtist"])),
     albumId: optional(text(raw["albumId"])),
     artist: optional(text(raw["artist"])),
     artistId: optional(text(raw["artistId"])),
     parent: optional(text(raw["parent"])),
     coverArt: optional(text(raw["coverArt"])),
+    artHash: optional(text(raw["artHash"])),
     duration: num(raw["duration"]),
     track: num(raw["track"]),
     discNumber: num(raw["discNumber"]),
@@ -94,7 +100,7 @@ export function toAlbum(raw: unknown): Album | null {
   if (!id) return null;
   return {
     id,
-    name: text(raw["name"], text(raw["title"], "Untitled album")),
+    name: albumName(text(raw["name"], text(raw["title"], "Untitled album")), text(raw["artist"])),
     artist: optional(text(raw["artist"])),
     artistId: optional(text(raw["artistId"])),
     coverArt: optional(text(raw["coverArt"])),

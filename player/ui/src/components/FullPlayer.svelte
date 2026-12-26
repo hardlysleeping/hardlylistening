@@ -25,6 +25,7 @@
   import { bindSwipe } from "../lib/ui/swipe";
   import type { KeepStore } from "../lib/keep/store.svelte";
   import KeepControl from "./player/KeepControl.svelte";
+  import NeuralNoise from "./player/NeuralNoise.svelte";
 
   interface Props {
     player: PlayerStore;
@@ -666,6 +667,8 @@
   tabindex="-1"
   bind:this={full}
 >
+  <div class="pf-panel">
+  <NeuralNoise className="pf-noise" url={artUrl} title={player.track?.title ?? ""} active={open} image={artEl ?? null} />
   <button class="pf-tab" id="pfclose" type="button" aria-label="Close fullscreen player" title="Close" onclick={() => void close()}>⌄</button>
   <div class="pf-body">
     <div class="pf-top" id="pf-top">
@@ -843,7 +846,7 @@
         {#if keep?.ready && player.track}
           <span class="pfsave" id="pfsave"><KeepControl {keep} song={player.track} /></span>
         {/if}
-        <button type="button" class="iconbtn" id="pflike" title={player.liked ? "Unlike song" : "Like song"} aria-label={player.liked ? "Unlike song" : "Like song"} aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
+        <button type="button" class="iconbtn" id="pflike" title={player.liked ? "Unlike song" : "Like song"} aria-label={player.liked ? "Unlike song" : "Like song"} aria-pressed={player.liked} class:on={player.liked} onclick={() => void player.toggleLike()}>{@html SVG.heart(22)}</button>
       </div>
     </div>
     <!-- The filled part of the track is the `--vol` stop the stylesheet reads; the host paints
@@ -881,6 +884,7 @@
     </div>
     -->
   </div>
+  </div>
 </div>
 
 <style>
@@ -894,6 +898,13 @@
 
   /* Under the title, and only when there is something to say: the visual baselines are captured
      without one, so this adds no pixel to the surfaces they pin. */
+  /* A short portrait phone has room for the disc above the controls. Keep
+     the compact landscape sizing for wide screens. */
+  @media (orientation: portrait) and (max-height: 640px) {
+    #player-full .pf-body { justify-content: center; gap: 8px; }
+    #player-full .pf-stage { width: min(75vw, calc(100dvh - 300px)); }
+  }
+
   .pf-error {
     margin: 6px 0 0;
     font-size: 12.5px;

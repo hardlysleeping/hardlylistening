@@ -105,6 +105,20 @@ export function artworkType(url: string): string {
   return "image/jpeg";
 }
 
+/**
+ * The address to publish for lock-screen artwork. iOS fetches the artwork outside the page's
+ * session, so a credentialed `/rest/getCoverArt` URI or an inline data URI can be refused or
+ * dropped. When the server has extracted a cover, publish its anonymous, immutable `/api/art/`
+ * URL; otherwise use whatever cover the store already resolved.
+ */
+export function artworkUri(origin: string, artHash: string | undefined, fallback: string | null): string | null {
+  const base = origin.replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(base) && artHash && /^[a-f0-9]{32}$/i.test(artHash)) {
+    return `${base}/api/art/${artHash}`;
+  }
+  return fallback || null;
+}
+
 function clampPosition(at: number, duration: number): number {
   const safe = Number.isFinite(at) && at > 0 ? at : 0;
   return Number.isFinite(duration) && duration > 0 ? Math.min(safe, duration) : safe;

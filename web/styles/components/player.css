@@ -44,18 +44,18 @@ border-top:1px solid var(--line);backdrop-filter:blur(10px)}
 
 #player .plartwrap img{width:100%;height:100%;object-fit:cover}
 
-#player .pmeta{min-width:0;flex:0 1 240px}
+#player .pmeta{min-width:0;flex:0 1 240px;text-align:center}
 
 #player button.ptitle{display:block;width:100%;min-height:0;border:0;border-radius:0;padding:0;background:none;color:inherit;box-shadow:none}
 
-#player .ptitle{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#player .ptitle{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
 
 /* The second line is two controls: the artist, then the release. They sit in one row so
  the album can scroll inside its own box without moving the artist beside it. The artist
  is the one that must stay readable, so it never shrinks or ellipsises while the release
  has room; the release is the part that gives way, and scrolls when what is left of it
  is too short. */
-#player .psub{display:flex;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;
+#player .psub{display:flex;justify-content:center;align-items:baseline;min-width:0;white-space:nowrap;overflow:hidden;text-align:center;
 color:var(--dim);font-size:11.5px;margin-top:2px}
 
 /* The artist may take the line, but not all of it: at `flex:0 0 auto` a long artist name
@@ -133,12 +133,48 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   #player{z-index:60;bottom:calc(var(--nav-h) + var(--safe-b))}
 }
 
-/* Fullscreen player: one clean column, opened from the bar (⤢ or the title). */
-#player-full{display:none;position:fixed;inset:0;z-index:90;background:linear-gradient(180deg,#1b1b23 0%,#101014 62%);flex-direction:column;align-items:center;
-  padding:0 20px calc(22px + env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain}
+/* Fullscreen player: a centred glass panel floating over the page (75% of the viewport). */
+#player-full{display:none;position:fixed;inset:0;z-index:90;align-items:center;justify-content:center;
+  padding:0;overflow:hidden;overscroll-behavior:contain;background:rgba(6,6,10,.42);
+  -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);--pf-panel-w:75vw;--pf-panel-h:75vh}
 
 #player-full.on{display:flex}
 #player-full.drag-preview{display:flex;pointer-events:none;animation:none;will-change:transform}
+
+/* Fullscreen page glow: the same three shader tones as the compact bar and page halo. */
+:root:not([data-glow="accent"]):not([data-glow="off"]) #player-full.has-art{
+  background:
+    radial-gradient(64vmax 54vmax at 10% 8%, color-mix(in srgb,var(--glow-1,var(--accent)) 40%,transparent), transparent 72%),
+    radial-gradient(56vmax 46vmax at 92% 10%, color-mix(in srgb,var(--glow-2,var(--accent)) 34%,transparent), transparent 72%),
+    radial-gradient(64vmax 52vmax at 18% 96%, color-mix(in srgb,var(--glow-3,var(--accent)) 34%,transparent), transparent 74%),
+    rgba(6,6,10,.42)}
+:root[data-glow="accent"] #player-full.has-art{
+  background:
+    radial-gradient(64vmax 54vmax at 10% 8%, color-mix(in srgb,var(--accent) 32%,transparent), transparent 72%),
+    radial-gradient(56vmax 46vmax at 92% 10%, color-mix(in srgb,var(--accent) 24%,transparent), transparent 72%),
+    radial-gradient(64vmax 52vmax at 18% 96%, color-mix(in srgb,var(--accent) 24%,transparent), transparent 74%),
+    rgba(6,6,10,.42)}
+:root[data-theme="light"]:not([data-glow="accent"]):not([data-glow="off"]) #player-full.has-art,
+:root[data-theme="light"]:not([data-glow="accent"]):not([data-glow="off"]) #app #player-full.has-art{
+  background:
+    radial-gradient(64vmax 54vmax at 10% 8%, color-mix(in srgb,var(--glow-1,var(--accent)) 18%,transparent), transparent 72%),
+    radial-gradient(56vmax 46vmax at 92% 10%, color-mix(in srgb,var(--glow-2,var(--accent)) 14%,transparent), transparent 72%),
+    radial-gradient(64vmax 52vmax at 18% 96%, color-mix(in srgb,var(--glow-3,var(--accent)) 14%,transparent), transparent 74%),
+    rgba(16,16,20,.28)}
+:root[data-theme="light"][data-glow="accent"] #player-full.has-art,
+:root[data-theme="light"][data-glow="accent"] #app #player-full.has-art{
+  background:
+    radial-gradient(64vmax 54vmax at 10% 8%, color-mix(in srgb,var(--accent) 16%,transparent), transparent 72%),
+    radial-gradient(56vmax 46vmax at 92% 10%, color-mix(in srgb,var(--accent) 12%,transparent), transparent 72%),
+    rgba(16,16,20,.28)}
+
+#player-full .pf-panel{position:relative;display:flex;flex-direction:column;align-items:center;
+  width:var(--pf-panel-w);height:var(--pf-panel-h);max-width:100vw;max-height:100vh;box-sizing:border-box;
+  padding:10px 14px 16px;border:1px solid rgba(255,255,255,.12);border-radius:28px;
+  background:rgba(20,20,27,.84);
+  -webkit-backdrop-filter:blur(28px) saturate(145%);backdrop-filter:blur(28px) saturate(145%);
+  box-shadow:0 32px 90px -24px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.04),inset 0 1px 0 rgba(255,255,255,.14);
+  overflow:hidden;isolation:isolate}
 
 @media(prefers-reduced-motion:reduce){
   #player.on,#player-full.on{animation:none}
@@ -192,7 +228,7 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
    clickable), on a glass backing so it sits on the gradient instead of in a grey box.
    Off is an outlined dot; on is the accent pair with a live dot, which is the only state
    change a listener has to notice. */
-#player-full>.pf-autodj{position:absolute;top:calc(8px + env(safe-area-inset-top));
+#player-full .pf-autodj{position:absolute;top:calc(8px + env(safe-area-inset-top));
   right:calc(10px + env(safe-area-inset-right));z-index:4;display:inline-flex;align-items:center;gap:7px;
   height:32px;min-height:0;padding:0 13px;border:1px solid color-mix(in srgb,var(--line) 88%,transparent);
   border-radius:999px;
@@ -205,14 +241,14 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 
 /* Idle is an outlined dot, not a dot the colour of the border: at 7 px a filled `--line`
    circle beside 10 px type disappeared, which is why the off state read as a dead chip. */
-#player-full>.pf-autodj .dot{width:7px;height:7px;border-radius:50%;box-sizing:border-box;
+#player-full .pf-autodj .dot{width:7px;height:7px;border-radius:50%;box-sizing:border-box;
   border:1.5px solid color-mix(in srgb,var(--dim) 75%,transparent);background:none;
   transition:background .12s,border-color .12s,box-shadow .12s}
 
-#player-full>.pf-autodj.on{border-color:color-mix(in srgb,var(--accent) 58%,var(--line));
+#player-full .pf-autodj.on{border-color:color-mix(in srgb,var(--accent) 58%,var(--line));
   background:color-mix(in srgb,var(--accent) 16%,#15161d);color:var(--text)}
 
-#player-full>.pf-autodj.on .dot{border-color:transparent;background:#43d17c;
+#player-full .pf-autodj.on .dot{border-color:transparent;background:#43d17c;
   box-shadow:0 0 7px #43d17ccc;animation:pf-autodj-live 2.4s ease-out infinite}
 
 @keyframes pf-autodj-live{
@@ -220,13 +256,13 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   70%,100%{box-shadow:0 0 7px #43d17ccc,0 0 0 6px #43d17c00}}
 
 @media (prefers-reduced-motion:reduce){
-  #player-full>.pf-autodj.on .dot{animation:none}
+  #player-full .pf-autodj.on .dot{animation:none}
 }
 
-#player-full>.pf-autodj:active{transform:scale(.96)}
+#player-full .pf-autodj:active{transform:scale(.96)}
 
 @media (hover:hover){
-  #player-full>.pf-autodj:hover{color:var(--text);
+  #player-full .pf-autodj:hover{color:var(--text);
     border-color:color-mix(in srgb,var(--accent) 50%,var(--line))}
 }
 
@@ -340,7 +376,7 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
    the screen's width, and at 560 the right group (save + heart + fader, 255 px) overflowed
    its 242 px column and ran into the queue. It centres on the same line either way. */
 #player-full .pf-foot{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
-  gap:10px;margin-top:4px;width:720px;max-width:calc(100vw - 40px);align-self:center}
+  gap:10px;margin-top:4px;width:min(720px,calc(var(--pf-panel-w) - 32px));max-width:none;align-self:center}
 
 #player-full .pf-foot button{background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:7px 14px;font-size:12.5px;cursor:pointer}
 
@@ -384,17 +420,15 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
 
 body.fullplayer{overflow:hidden}
 
-body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
+body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-inset-bottom,0px))}
 
 @media(max-width:760px){
   #player-full .pf-title{font-size:18px}
   #player-full .pf-body{gap:12px}
   /* The volume rail needs its own lane on the right: keep the record clear of it. */
-  #player-full .pf-disc-shell{width:min(78vw,50vh,520px)}
 }
 
 @media(max-width:760px) and (max-height:640px){
-  #player-full .pf-disc-shell{width:min(72vw,36vh,360px)}
   #player-full .pf-body{gap:8px}
   #player-full .pf-ctrl .iconbtn.big{width:50px;height:50px}
 }
@@ -573,7 +607,7 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 
 /* With the queue open the column starts at the top (under the close chevron) instead of
    centring, so the header really lands at the top edge. */
-#player-full:is(.queue-open,.eq-open){justify-content:flex-start}
+#player-full:is(.queue-open,.eq-open) .pf-panel{justify-content:flex-start}
 
 #player-full:is(.queue-open,.eq-open) .pf-body{margin:0;padding-top:0}
 
@@ -699,29 +733,50 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 
 #player-full:is(.queue-open,.eq-open) .pf-text{margin-top:0}
 
-/* ---- Player backgrounds: dispersed glass of the album art ------------------
-   The artwork is painted twice: a soft wash for the surface, then the same cover again,
-   more saturated and brighter, screened over it for the highlights. Both are static CSS
-   layers moved only by a very slow transform, so no script runs per frame.
+/* ---- Player backgrounds: neural noise tinted by the album art ---------------
+   Both players draw a generative CPPN field in a WebGL canvas (web/js/player-bg.js),
+   coloured from the current cover's palette (or a hue pair from the title). The canvas
+   is the bottom layer inside the glass: content sits above it, it takes no pointer
+   events, and the dark glass keeps text readable over it. Paused when the surface is
+   hidden or offscreen; reduced motion freezes it to one static frame. */
+#player > canvas.pl-noise,
+#player-full .pf-panel > canvas.pf-noise{
+  position:absolute;inset:0;z-index:0;display:block;width:100%;height:100%;
+  pointer-events:none;border-radius:inherit}
+#player > canvas.pl-noise{opacity:.46}
+#player-full .pf-panel > canvas.pf-noise{opacity:.54}
+:root{
+  --glow-1:var(--accent);
+  --glow-2:color-mix(in srgb,var(--accent) 55%,#ff5fa2);
+  --glow-3:color-mix(in srgb,var(--accent) 55%,#4aa8ff)
+}
+#player-full.has-art .pf-panel{background:linear-gradient(180deg,rgba(24,24,32,.86),rgba(12,12,17,.88))}
+:root:not([data-glow="accent"]):not([data-glow="off"]) #player-full.has-art .pf-panel{
+  box-shadow:0 32px 90px -24px rgba(0,0,0,.8),
+    0 0 0 1px color-mix(in srgb,var(--glow-1,var(--accent)) 22%,rgba(255,255,255,.12)),
+    0 0 90px -30px color-mix(in srgb,var(--glow-1,var(--accent)) 50%,transparent),
+    0 0 120px -44px color-mix(in srgb,var(--glow-2,var(--accent)) 44%,transparent),
+    0 0 140px -54px color-mix(in srgb,var(--glow-3,var(--accent)) 42%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.14)}
+:root[data-glow="accent"] #player-full.has-art .pf-panel{
+  box-shadow:0 32px 90px -24px rgba(0,0,0,.8),
+    0 0 0 1px color-mix(in srgb,var(--accent) 22%,rgba(255,255,255,.12)),
+    0 0 90px -30px color-mix(in srgb,var(--accent) 44%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.14)}
+:root[data-theme="light"] #app #player-full{background:rgba(16,16,20,.28)}
+:root[data-theme="light"] #app #player-full .pf-panel{background:color-mix(in srgb,var(--panel) 88%,transparent)}
 
-   The highlights used to be one accent-green radial and one fixed blue one. That read as
-   "green and blue" over a black-and-white sleeve and only looked right when the cover
-   happened to contain those colours. Taken from the artwork instead, a grey cover glows
-   grey and a purple one glows purple; the drift is what keeps it from looking dead. */
-/* The wash belongs to the fullscreen player only. On the compact pill the same blurred,
-   scaled copy of the cover paints a soft rectangle around a small rounded bar, and that
-   rectangle reads as a stray box behind it at every width — the pill is a floating object,
-   not a surface the art can bleed across. Both layers are scoped to `#player-full`: the
-   shine layer was still shared with `#player`, which is the rectangle that kept reappearing
-   over the compact bar long after the wash itself was made fullscreen-only. */
-#player-full.has-art::before{
-  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+/* The fullscreen art wash and shine are layers of the glass panel itself: above the neural
+   canvas (z-index 0), below every control (content starts at 2). The panel's own overflow
+   clips the scaled pseudo-elements to its rounded outline. */
+#player-full.has-art .pf-panel::before{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
   background-image:var(--player-art);background-size:cover;background-position:center;
   filter:blur(48px) saturate(1.6) brightness(.7);transform:scale(1.25);opacity:.55;
   animation:hl-wash 52s ease-in-out infinite}
 
-#player-full.has-art::after{
-  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+#player-full.has-art .pf-panel::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
   background-image:var(--player-art);background-size:cover;background-position:center;
   filter:blur(56px) saturate(2.2) brightness(1.12);transform:scale(1.5);opacity:.5;
   mix-blend-mode:screen;
@@ -749,17 +804,18 @@ body.fullplayer #player-full{padding-bottom:calc(22px + var(--safe-b,0px))}
 }
 
 @media(prefers-reduced-motion:reduce){
-  #player-full.has-art::before,#player-full.has-art::after{animation:none}
+  #player-full.has-art .pf-panel::before,
+  #player-full.has-art .pf-panel::after{animation:none}
 }
+:root[data-theme="light"] #player-full.has-art .pf-panel::before,
+:root[data-theme="light"] #player-full.has-art .pf-panel::after{opacity:.1}
 
-#player-full.has-art{background:linear-gradient(180deg,#101014,#0c0c11)}
-:root[data-theme="light"] #app #player-full{background:var(--bg)}
-:root[data-theme="light"] #app #player-full.has-art::before,
-:root[data-theme="light"] #app #player-full.has-art::after{opacity:.1}
-
-#player-full>*,#player>*{position:relative;z-index:1}
-
-#player-full{padding-top:env(safe-area-inset-top)}
+#player-full .pf-panel{z-index:1}
+#player-full .pf-panel>*:not(.pf-autodj):not(.pf-noise):not(.pf-queue-slot):not(.pf-eq){position:relative;z-index:2}
+#player>*:not(.pl-noise){position:relative;z-index:1}
+/* These two are positioned overlays above the art layers; keep their own absolute placement. */
+#player-full .pf-panel>.pf-queue-slot,
+#player-full .pf-panel>.pf-eq{z-index:2}
 
 /* Fullscreen player is a fixed surface: the page behind cannot scroll or bounce. */
 body.fullplayer{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pan-y}
@@ -785,7 +841,7 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
 
 /* Opening the queue must not re-flow the player: the column keeps the same box and only
    the record, header and queue move. Otherwise the transport jumps up on every click. */
-#player-full:is(.queue-open,.eq-open){justify-content:flex-start}
+#player-full:is(.queue-open,.eq-open) .pf-panel{justify-content:flex-start}
 
 #player-full:is(.queue-open,.eq-open) .pf-body{margin:auto 0;padding-top:10px}
 
@@ -892,9 +948,9 @@ body.fullplayer{top:0}
   #player.on{display:grid;grid-template-columns:auto minmax(0,1fr) auto;
     grid-template-areas:"art meta meta" "art ctrl ctrl" "time seek dur";
     gap:8px 8px;padding:4px 12px 7px;border-radius:12px 12px 0 0;align-items:center}
-  #player .pmeta{text-align:left;padding:0;min-width:0;align-self:stretch;min-height:30px;
+  #player .pmeta{text-align:center;padding:0;min-width:0;align-self:stretch;min-height:30px;
     display:flex;flex-direction:column;justify-content:center}
-  #player .ptitle{font-size:13px;line-height:1.15;text-align:left}
+  #player .ptitle{font-size:13px;line-height:1.15;text-align:center}
   #player .psub{font-size:10.5px;line-height:1.15;margin-top:1px;text-align:center}
   /* The cover is flush to the bar's left edge, top level with the title, and its
      outer corner matches the bar's radius. */
@@ -941,37 +997,28 @@ body.fullplayer{top:0}
    cover 13,8 62x62 r11 · title clipped before the heart · artist centred under it ·
    transport centred on y55 · heart top-right · queue + expand under it ·
    seek 85..(right-95) on y85 with the two times at its ends. */
-body #player,body #player.on{position:fixed;left:14px;right:14px;bottom:calc(var(--nav-h,0px) + var(--safe-b,0px));
+/* Compact bar: a subtle diffused rim light and halo behind the glass. One token owns it so
+   the art-tinted and glass-toggle variants keep the same glow instead of flattening it. */
+body #player,body #player.on{
+  --pf-bar-glow:0 8px 24px -12px rgba(0,0,0,.5),
+    0 0 0 1px color-mix(in srgb,var(--glow-1,var(--accent)) 20%,rgba(255,255,255,.14)),
+    0 0 18px -8px color-mix(in srgb,var(--glow-1,var(--accent)) 30%,transparent),
+    0 0 36px -16px color-mix(in srgb,var(--glow-2,var(--accent)) 26%,transparent),
+    0 0 48px -22px color-mix(in srgb,var(--glow-3,var(--accent)) 24%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.14);
+  position:fixed;left:14px;right:14px;bottom:calc(var(--nav-h,0px) + var(--safe-b,0px));
   z-index:60;display:none;width:auto;max-width:none;height:112px;box-sizing:border-box;
   margin:0;padding:0;transform:scaleY(.9);transform-origin:bottom center;animation:none;overflow:hidden;
   --cbar-r:14px;
   background:linear-gradient(180deg,rgba(27,27,35,.91) 0%,rgba(16,16,20,.91) 62%);
   border:1px solid var(--line);border-bottom:0;border-radius:14px 14px 0 0;
-  backdrop-filter:blur(10px);box-shadow:0 8px 20px #00000059,inset 0 1px 0 #ffffff12}
+  backdrop-filter:blur(10px);box-shadow:var(--pf-bar-glow)}
 
 body #player.on{display:block;animation:none}
 
-/* The fullscreen player's two art layers, on the compact bar too, held inside the bar.
-   Its wash may run past its own edges because it owns the screen; a blurred rectangle
-   around a floating 112 px bar reads as a stray box, so both layers carry the bar's own
-   outline as a clip and stay translucent — the .9 gradient and its backdrop blur are what
-   keep this glass rather than paint. The drift is dropped: it is transform-driven, and a
-   transform would carry the clip out with it and let the edge show again. */
-body #player.has-art::before{
-  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;
-  clip-path:inset(0 round var(--cbar-r,14px) var(--cbar-r,14px) 0 0);
-  background-image:var(--player-art);background-size:cover;background-position:center;
-  filter:blur(26px) saturate(1.5) brightness(.85);opacity:.4}
-
-body #player.has-art::after{
-  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;border-radius:inherit;
-  clip-path:inset(0 round var(--cbar-r,14px) var(--cbar-r,14px) 0 0);
-  background-image:var(--player-art);background-size:cover;background-position:center;
-  filter:blur(30px) saturate(2) brightness(1.1);opacity:.34;mix-blend-mode:screen;
-  -webkit-mask-image:radial-gradient(58% 60% at 12% 10%,#000 0,transparent 74%),
-    radial-gradient(52% 55% at 88% 90%,#000 0,transparent 76%);
-  mask-image:radial-gradient(58% 60% at 12% 10%,#000 0,transparent 74%),
-    radial-gradient(52% 55% at 88% 90%,#000 0,transparent 76%)}
+/* The neural-noise canvas is the compact bar's bottom layer too: it inherits the bar's
+   rounded top corners and is clipped by the bar's own overflow, so it can never paint a
+   stray rectangle around the floating pill. */
 
 /* Cover: the image is clipped by its own frame radius, so the art curves with the border. */
 /* Bigger art on the title's top line: 72px at 4,5 stops one pixel short of the transport's
@@ -987,7 +1034,7 @@ body #player.on #plartwrap img{display:block;width:100%;height:100%;object-fit:c
 /* Text and duration share an end edge 50 px from the right. The like control sits in the
    bar's corner, with only its inner 7 px overlapping the text column. */
 body #player.on #plmeta{position:absolute;left:83px;right:50px;top:2px;margin:0;padding:0;
-  min-width:0;max-width:none;display:block;text-align:left;cursor:pointer;z-index:2}
+  min-width:0;max-width:none;display:block;text-align:center;cursor:pointer;z-index:2}
 
 body #player.on #pltitle{font-size:13px;font-weight:600;line-height:18px;margin:0;text-align:left;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
@@ -997,7 +1044,7 @@ body #player.on #plsub{font-size:10.5px;line-height:14px;color:var(--dim);margin
 
 /* A name too long for the whole line keeps the left edge it starts from and gives up the
    release beside it, instead of the centred row clipping the beginning of the name. */
-body #player.on #plsub.artist-only{justify-content:flex-start}
+body #player.on #plsub.artist-only{justify-content:flex-start;text-align:left}
 
 /* Heart, top-right, inside the bar's own corner. `right:9px` is the column's centre line:
    the heart, the add/remove slot (11.5 + half of 29) and the expand button (9 + 17) all
@@ -1156,14 +1203,17 @@ body #player.on #pldur{right:50px}
    of the cover is kept tight (a wide bloom on a phone was wider than the bar itself) and
    the drop shadow stays short and close. */
 body #player.on.has-art{background:linear-gradient(180deg,rgba(16,16,20,.72),rgba(12,12,17,.72));
-  box-shadow:0 8px 24px #00000059,inset 0 1px 0 #ffffff12;
+  box-shadow:var(--pf-bar-glow);
   border-color:transparent}
-:root[data-theme="light"] #app #player{color:var(--text);background:var(--panel)}
+:root[data-theme="light"]:not([data-glow]) #app #player{color:var(--text);background:var(--panel);
+  --pf-bar-glow:0 6px 20px -14px rgba(0,0,0,.24),
+    0 0 0 1px color-mix(in srgb,var(--glow-1,var(--accent)) 18%,rgba(255,255,255,.7)),
+    0 0 16px -8px color-mix(in srgb,var(--glow-1,var(--accent)) 16%,transparent),
+    0 0 30px -18px color-mix(in srgb,var(--glow-2,var(--accent)) 18%,transparent),
+    inset 0 1px 0 rgba(255,255,255,.45)}
 :root[data-theme="light"] #app #player #plsub,
 :root[data-theme="light"] #app #player .ptime{color:var(--dim)}
 :root[data-theme="light"] #app #player.on.has-art{background:var(--panel)}
-:root[data-theme="light"] #app #player.on.has-art::before,
-:root[data-theme="light"] #app #player.on.has-art::after{opacity:.08}
 :root[data-theme="light"] #app #player #plplay{color:var(--bg);background:var(--text)}
 @media (max-width:720px){
   #player{box-shadow:0 4px 12px #0000004d,inset 0 1px 0 #ffffff10}
@@ -1175,6 +1225,8 @@ body #player.on.has-art{background:linear-gradient(180deg,rgba(16,16,20,.72),rgb
     bottom:calc(16px + var(--nav-h,0px) + var(--safe-b,0px));
     width:min(1072px,calc(100vw - 48px));max-width:none;
     --cbar-r:16px;border:1px solid var(--line);border-radius:16px}
+  body #player.on.compact-v2 #plartwrap{
+    border-radius:calc(var(--cbar-r) - 1px) 0 0 calc(var(--cbar-r) - 1px)}
   body:has(#player.on){padding-bottom:calc(140px + var(--nav-h,0px) + var(--safe-b,0px))}
 
   /* The phone's composition, kept as it is: art in the corner, title and artist centred
@@ -1194,6 +1246,496 @@ body #player.on #pltitle .plmqt{display:inline-flex;white-space:nowrap;will-chan
   animation:pl-title-mq var(--mq-dur,6000ms) linear infinite}
 
 @media (prefers-reduced-motion:reduce){body #player.on #pltitle .plmqt{animation:none}}
+
+/* ==== Compact bar, variant 2 (`#player.compact-v2`) ========================
+   This is the layout the app ships with (`class="compact-v2"` on `#player` in
+   `web/index.html` and `CompactPlayer.svelte`). Drop that one class to return to the
+   compact layout above. Scope every rule here to `.compact-v2` so the old design keeps
+   working unchanged.
+
+   The cover fills the bar's height on the left (a square ~100px visually after the
+   bar's scaleY), with its left corners concentric to the floating desktop pill's
+   radius; on the phone's bottom sheet the bottom-left stays square and flush. The rest
+   of the content is centred in the
+   space to its right: title/sub on top, the transport plus save/like in one row, then
+   the wave/seek between the clocks. On the site the save sits left of repeat and the
+   like right of the volume buttons; in the app both sit side by side after the
+   transport (so right of Next on a native phone, where volume is hardware). */
+body #player.on.compact-v2{
+  --cb-art-w:100px;
+  --cb-pad:8px;
+  --cb-slot-w:31px;
+  --cb-btn:28px;
+  --cb-glyph:22px;
+  --cb-icon:20px;
+  --cb-row-l:calc(var(--cb-art-w) + var(--cb-pad));
+  --cb-row-r:var(--cb-pad);
+  display:grid;
+  grid-template-columns:var(--cb-art-w) minmax(0,1fr) var(--cb-slot-w) auto var(--cb-slot-w) minmax(0,1fr);
+  grid-template-rows:32px 44px minmax(0,1fr);
+  grid-template-areas:none;
+  align-items:start;
+  column-gap:0;row-gap:0;padding:0;margin:0}
+
+#app #player.on.compact-v2{
+  grid-template-columns:var(--cb-art-w) minmax(0,1fr) auto var(--cb-slot-w) var(--cb-slot-w) minmax(0,1fr)}
+
+body #player.on.compact-v2 #plartwrap{
+  grid-column:1;grid-row:1 / -1;position:relative;inset:auto;
+  justify-self:stretch;align-self:stretch;width:var(--cb-art-w);height:100%;
+  min-width:0;min-height:0;margin:0;padding:0;display:block;
+  border-radius:calc(var(--cbar-r) - 1px) 0 0 0;overflow:hidden;z-index:2}
+
+body #player.on.compact-v2 #plmeta{
+  grid-column:2 / -1;grid-row:1;position:relative;inset:auto;
+  margin:2px var(--cb-pad) 0;padding:0;min-width:0;max-width:none;
+  display:block;text-align:center;cursor:pointer;z-index:2}
+
+body #player.on.compact-v2 #pltitle{text-align:center}
+body #player.on.compact-v2 #pltitle.rolling{text-overflow:clip;text-align:left}
+body #player.on.compact-v2 #plsub{justify-content:center;text-align:center}
+body #player.on.compact-v2 #plsub.artist-only{justify-content:flex-start;text-align:left}
+
+body #player.on.compact-v2 .pctrl{
+  grid-column:4;grid-row:2;position:relative;inset:auto;
+  height:44px;margin:0;padding:0;display:flex;align-items:center;justify-content:center;
+  pointer-events:none;z-index:2}
+
+#app #player.on.compact-v2 .pctrl{grid-column:3}
+
+body #player.on.compact-v2 .ptrans{margin:0;transform:none}
+
+body #player.on.compact-v2 .plsave{
+  grid-column:3;grid-row:2;position:relative;inset:auto;
+  align-self:center;justify-self:end;display:grid;place-items:center;
+  width:var(--cb-btn);height:var(--cb-btn);margin:0 3px 0 0;padding:0;z-index:3}
+
+body #player.on.compact-v2 .plsave .ghost.lsave{
+  width:var(--cb-btn);height:var(--cb-btn);min-width:0;min-height:0;
+  border-radius:calc(var(--cb-btn) * .28)}
+body #player.on.compact-v2 .plsave .ghost.lsave svg{
+  width:var(--cb-icon);height:var(--cb-icon)}
+
+#app #player.on.compact-v2 .plsave{grid-column:4;justify-self:start;margin:0 0 0 3px}
+
+body #player.on.compact-v2 #pllike{
+  grid-column:5;grid-row:2;position:relative;inset:auto;
+  align-self:center;justify-self:start;width:var(--cb-btn);height:var(--cb-btn);
+  min-width:0;min-height:0;margin:0 0 0 3px;padding:0;display:grid;place-items:center;
+  font-size:var(--cb-glyph);line-height:1;z-index:3}
+
+/* Like heart: one vector heart (outline idle, filled + accent when liked), sized from the
+   button's own font-size token so every compact/fullscreen size still applies. */
+#player #pllike > svg,
+#player-full .pf-foot #pflike > svg{display:block;width:1em;height:1em;transform-origin:center}
+#player #pllike > svg path,
+#player-full .pf-foot #pflike > svg path{fill:none;transition:fill .15s ease}
+#player #pllike.on > svg path,
+#player-full .pf-foot #pflike.on > svg path{fill:currentColor}
+#player #pllike.on > svg{animation:heart-pop .42s cubic-bezier(.2,.8,.3,1.35),heart-beat 2.6s ease-in-out .42s infinite}
+#player-full .pf-foot #pflike.on > svg{animation:heart-pop .42s cubic-bezier(.2,.8,.3,1.35)}
+@media (prefers-reduced-motion:reduce){
+  #player #pllike > svg,
+  #player-full .pf-foot #pflike > svg{animation:none}
+}
+
+body #player.on.compact-v2 #pltime{grid-area:auto;position:absolute;left:var(--cb-row-l)}
+body #player.on.compact-v2 #pldur{grid-area:auto;position:absolute;right:var(--cb-row-r)}
+
+body #player.on.compact-v2 #plseek{
+  grid-area:auto;position:absolute;height:35px;
+  left:calc(var(--cb-row-l) + 45px);right:calc(var(--cb-row-r) + 45px)}
+
+body #player.on.compact-v2 .plwave-seek{
+  left:calc(var(--cb-row-l) + 45px);
+  width:calc(100% - var(--cb-row-l) - var(--cb-row-r) - 90px)}
+
+body #player.on.compact-v2 .qgrip{left:calc(50% + var(--cb-art-w) / 2)}
+
+@media (max-width:760px){
+  body #player.on.compact-v2 .ptrans .iconbtn{
+    width:24px;height:24px;min-width:24px;min-height:24px}
+  body #player.on.compact-v2 .ptrans .iconbtn.small{width:24px;height:24px}
+  body #player.on.compact-v2 #plprev,
+  body #player.on.compact-v2 #plnext{
+    width:28px;height:28px;min-width:28px;min-height:28px;margin:0}
+  body #player.on.compact-v2 #plplay{
+    width:30px;height:30px;min-width:30px;min-height:30px;margin:0 2px}
+}
+
+@media (max-width:340px){
+  body #player.on.compact-v2{
+    --cb-art-w:92px;--cb-slot-w:23px;--cb-btn:20px;--cb-glyph:17px;--cb-icon:16px}
+  body #player.on.compact-v2 .ptrans .iconbtn,
+  body #player.on.compact-v2 .ptrans .iconbtn.small{width:20px;height:20px;min-width:20px;min-height:20px}
+  body #player.on.compact-v2 #plprev,
+  body #player.on.compact-v2 #plnext{width:22px;height:22px;min-width:22px;min-height:22px}
+  body #player.on.compact-v2 #plplay{width:24px;height:24px;min-width:24px;min-height:24px}
+}
+
+@media (min-width:761px){
+  body #player.on.compact-v2{
+    --cb-pad:14px;--cb-slot-w:37px;--cb-btn:34px;--cb-glyph:27px;--cb-icon:24px}
+}
+
+/* ==== Player position (`:root[data-playerpos]`) =============================
+   Bottom is the default above. Top flips the same horizontal bar to the top edge;
+   left/right dock a vertical compact bar at the side, centred on the screen (never
+   on the phone's bottom dock). While a track is playing, body spacing reserves the
+   bar's footprint so the library never runs under it. Only the app writes
+   data-playerpos (lib/app/appearance.svelte.ts), so the website keeps its bar. */
+:root[data-playerpos="top"] body #player,
+:root[data-playerpos="top"] body #player.on{
+  top:calc(env(safe-area-inset-top,0px) + 10px);
+  bottom:auto;
+  transform-origin:top center;
+  border-width:1px;
+  border-style:solid;
+  border-color:var(--glass-edge,var(--line));
+  border-radius:var(--cbar-r,14px)}
+
+/* The queue tab hangs off the bottom edge when the bar sits at the top. */
+:root[data-playerpos="top"] body #player.on .qgrip{
+  top:auto;
+  bottom:-18px;
+  border-top:0;
+  border-bottom:1px solid var(--line);
+  border-radius:0 0 9px 9px}
+:root[data-playerpos="top"] body #player.on .qgrip span{transform:rotate(180deg)}
+:root[data-playerpos="top"] body #player.on.queue-shown .qgrip span{transform:rotate(0deg)}
+
+:root[data-playerpos="top"] body:has(#player.on){
+  padding-top:calc(124px + env(safe-area-inset-top,0px));
+  padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]){
+  --hl-side-w:176px;
+  --hl-side-offset:10px;
+  --hl-side-gap:12px}
+
+@media (max-width:360px){
+  :root:is([data-playerpos="left"],[data-playerpos="right"]){
+    --hl-side-w:148px;
+    --hl-side-offset:8px;
+    --hl-side-gap:8px}}
+
+@media (min-width:761px){
+  :root:is([data-playerpos="left"],[data-playerpos="right"]){
+    --hl-side-w:204px;
+    --hl-side-offset:16px;
+    --hl-side-gap:16px}}
+
+:root[data-playerpos="left"] body:has(#player.on){
+  padding-left:calc(var(--hl-side-offset) + var(--hl-side-w) + var(--hl-side-gap) + env(safe-area-inset-left,0px));
+  padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
+
+:root[data-playerpos="right"] body:has(#player.on){
+  padding-right:calc(var(--hl-side-offset) + var(--hl-side-w) + var(--hl-side-gap) + env(safe-area-inset-right,0px));
+  padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player,
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on{
+  top:50%;
+  bottom:auto;
+  left:var(--hl-side-offset);
+  right:auto;
+  width:var(--hl-side-w);
+  max-width:none;
+  height:auto;
+  max-height:calc(100dvh - 24px);
+  margin:0;
+  padding:0 0 52px;
+  transform:translateY(-50%);
+  transform-origin:center;
+  border-width:1px;
+  border-style:solid;
+  border-color:var(--glass-edge,var(--line));
+  border-radius:16px;
+  overflow:visible}
+
+:root[data-playerpos="right"] body #player,
+:root[data-playerpos="right"] body #player.on{
+  left:auto;
+  right:var(--hl-side-offset)}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2{
+  display:block;
+  grid-template-columns:none;
+  grid-template-rows:none;
+  grid-template-areas:none}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plartwrap{
+  display:block;
+  position:relative;
+  inset:auto;
+  width:100%;
+  height:auto;
+  aspect-ratio:1 / 1;
+  justify-self:auto;
+  align-self:auto;
+  margin:0;
+  border-radius:15px 15px 0 0;
+  overflow:hidden}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plmeta{
+  position:relative;
+  inset:auto;
+  margin:6px 10px 2px;
+  padding:0;
+  min-width:0;
+  max-width:none;
+  display:block;
+  text-align:center;
+  z-index:2}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .pctrl{
+  position:relative;
+  inset:auto;
+  height:44px;
+  margin:0 2px;
+  padding:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  pointer-events:auto;
+  z-index:2}
+
+/* The album/artist/playlist hero art is sized from the viewport (56vw on a phone); when the
+   library column is narrower than that, it must shrink to the column instead of pushing the
+   whole page wide. */
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body .player-shell .hero .hart{
+  max-width:100%}
+
+/* The queue tab hangs off the bar instead of floating above a vertical one. */
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on .qgrip{
+  top:auto;
+  bottom:-18px;
+  left:50%;
+  transform:translateX(-50%);
+  border-top:0;
+  border-bottom:1px solid var(--line);
+  border-radius:0 0 9px 9px}
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on .qgrip span{transform:rotate(180deg)}
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.queue-shown .qgrip span{transform:rotate(0deg)}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans{
+  width:100%;
+  margin:0;
+  transform:none;
+  justify-content:center;
+  gap:0}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans .iconbtn{
+  width:22px;
+  height:22px;
+  min-width:22px;
+  min-height:22px}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plprev,
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plnext{
+  width:24px;
+  height:24px;
+  min-width:24px;
+  min-height:24px;
+  margin:0}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plplay{
+  width:28px;
+  height:28px;
+  min-width:28px;
+  min-height:28px;
+  margin:0 1px}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pllike{
+  position:absolute;
+  top:6px;
+  right:6px;
+  left:auto;
+  width:28px;
+  height:28px;
+  min-width:0;
+  min-height:0;
+  margin:0;
+  padding:0;
+  display:grid;
+  place-items:center;
+  border-radius:50%;
+  background:rgba(10,10,14,.48);
+  color:#fff;
+  font-size:20px;
+  line-height:1;
+  -webkit-backdrop-filter:blur(8px);
+  backdrop-filter:blur(8px);
+  z-index:4}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pllike.on{
+  color:#ff5c8a}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave{
+  position:absolute;
+  top:6px;
+  left:6px;
+  right:auto;
+  bottom:auto;
+  width:28px;
+  height:28px;
+  margin:0;
+  padding:0;
+  display:grid;
+  place-items:center;
+  background:none;
+  z-index:4}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave .keep-control{
+  width:100%;
+  height:100%;
+  border-radius:50%;
+  background:rgba(10,10,14,.48);
+  color:#fff;
+  -webkit-backdrop-filter:blur(8px);
+  backdrop-filter:blur(8px);
+  opacity:1}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave .keep-control.on{
+  color:var(--accent)}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave .keep-control.armed{
+  color:var(--err,#ff6b6b)}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptime{
+  position:absolute;
+  bottom:4px;
+  width:40px;
+  margin:0;
+  font-size:10.5px;
+  z-index:2}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pltime{
+  left:6px;
+  right:auto}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pldur{
+  right:6px;
+  left:auto}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plseek{
+  position:absolute;
+  left:8px;
+  right:8px;
+  bottom:20px;
+  width:auto;
+  min-width:0;
+  height:30px;
+  margin:0;
+  z-index:1}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plwave-seek{
+  position:absolute;
+  left:8px;
+  right:auto;
+  bottom:20px;
+  width:calc(100% - 16px);
+  height:30px;
+  z-index:1}
+
+@media (max-width:360px){
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans .iconbtn{
+    width:19px;
+    height:19px;
+    min-width:19px;
+    min-height:19px}
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plprev,
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plnext{
+    width:20px;
+    height:20px;
+    min-width:20px;
+    min-height:20px}
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plplay{
+    width:24px;
+    height:24px;
+    min-width:24px;
+    min-height:24px}
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pllike{
+    font-size:18px}}
+
+@media (min-width:761px){
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans .iconbtn{
+    width:24px;
+    height:24px;
+    min-width:24px;
+    min-height:24px}
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plprev,
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plnext{
+    width:28px;
+    height:28px;
+    min-width:28px;
+    min-height:28px}
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plplay{
+    width:32px;
+    height:32px;
+    min-width:32px;
+    min-height:32px}}
+
+/* Side placement leaves the library a narrow column (around 160 px on a 390 phone and
+   about 124 px at 320). While the bar is on, every library view has to fit that column
+   instead of running under the bar: grid walls drop their fixed minimum, layout controls
+   stack into rows instead of pinning over each other, and detail buttons wrap. */
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .plgrid{
+  grid-template-columns:repeat(auto-fill,minmax(min(198px,100%),1fr))}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .albumgrid{
+  grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout{
+  flex-wrap:wrap;
+  row-gap:6px;
+  padding-bottom:2px}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout #layoutseg{
+  position:static;
+  transform:none;
+  margin:0 auto;
+  order:1}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout .libtoolright{
+  position:static;
+  transform:none;
+  margin-left:auto;
+  order:2}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout .density{
+  position:static;
+  transform:none;
+  margin:0 auto;
+  order:3;
+  flex:1 1 100%;
+  justify-content:center}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts{
+  justify-content:center}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts > *{
+  max-width:100%}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts > button,
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts > .offline-state{
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:center}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hsub{
+  overflow-wrap:anywhere}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hedit{
+  flex-wrap:wrap}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hedit > *{
+  max-width:100%}
+
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hedit > button{
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:center}
 
 /* ==== Client-side waveform: three compact placements, three fullscreen ones ======
    Everything is drawn from one AnalyserNode fed by the audio element, so nothing is
@@ -1221,7 +1763,7 @@ body #player.on .plwave-seek{position:absolute;left:85px;bottom:0;height:49px;
 
 /* The stage is the record plus 12% of air on every side, so the glow can paint outside
    the disc without being clipped by the shell's own circle. */
-#player-full .pf-stage{position:relative;width:min(86vw,520px,54vh,calc(100vh - 360px));aspect-ratio:1;
+#player-full .pf-stage{position:relative;width:min(100%,520px,calc(var(--pf-panel-h) - 360px));aspect-ratio:1;
   margin:0 auto;flex:none;display:grid;place-items:center}
 
 #player-full .pf-stage .pf-disc-shell{width:100%;height:100%;margin:0}
@@ -1229,6 +1771,18 @@ body #player.on .plwave-seek{position:absolute;left:85px;bottom:0;height:49px;
 #player-full .pf-disc-shell{z-index:2}
 
 #player-full .pf-tab,#player-full .pf-body{position:relative;z-index:3}
+
+/* The 75vw phone panel cannot hold the desktop-width foot: shrink the three boxes to 44 px
+   and close the gaps so the Cue/equalizer, queue and save/heart groups never overlap. */
+@media(max-width:760px){
+  #player-full .pf-foot{gap:6px}
+  #player-full .pf-foot .pf-side{gap:6px}
+  #player-full .pf-foot #pfcues{height:44px;min-height:44px;padding:0 10px;font-size:12px}
+  #player-full .pf-foot #pfeq,
+  #player-full .pf-foot #pfqueue{width:44px;height:44px;min-width:44px;min-height:44px}
+  #player-full .pf-foot #pfeq svg{width:22px;height:22px}
+  #player-full .pf-foot #pfqueue{font-size:24px}
+}
 
 /* Library add/remove in the fullscreen foot, left of the heart. Same box as its
    siblings so the row's height does not change. */
@@ -1282,3 +1836,35 @@ body #player.on .autodj-tab.on{display:inline-flex}
 
 body #player.on .autodj-tab .dot{width:6px;height:6px;border-radius:50%;background:#43d17c;
   box-shadow:0 0 6px #43d17ccc}
+
+/* A 75vh glass panel has no useful stage in a landscape phone: the old stage calculation
+   subtracts 360 px from the panel height, reducing the record to zero while the controls
+   overflow the clipped panel. Short windows use the whole available height and a deliberately
+   compact column; normal/tall windows keep the centred 75vw × 75vh composition above. */
+@media (max-height:640px){
+  #player-full{--pf-panel-w:min(94vw,860px);--pf-panel-h:calc(100dvh - 12px)}
+  #player-full .pf-panel{padding:4px 12px 6px;border-radius:18px}
+  #player-full .pf-tab{height:28px;min-height:28px;margin:0 auto;padding:2px 24px;font-size:18px}
+  #player-full .pf-body{width:min(560px,100%);flex:1 1 auto;min-height:0;margin:0;padding:0;gap:2px}
+  #player-full .pf-top{flex:none}
+  #player-full .pf-stage{width:min(40vh,30vw,220px);min-width:72px}
+  #player-full .pf-disc-shell{width:100%;height:100%}
+  #player-full .pf-text{margin-top:2px}
+  #player-full .pf-title{font-size:16px;line-height:1.15}
+  #player-full .pf-sub{margin-top:1px;font-size:11px}
+  #player-full .pf-seek{height:22px;margin:-6px 0}
+  #player-full .pf-times{font-size:10px;margin-top:-4px}
+  #player-full .pf-ctrl{gap:10px}
+  #player-full .pf-ctrl .iconbtn{width:34px;height:34px;min-width:34px;min-height:34px}
+  #player-full .pf-ctrl .iconbtn.big{width:42px;height:42px;min-width:42px;min-height:42px}
+  #player-full .pf-foot{width:min(720px,100%);gap:4px}
+  #player-full .pf-foot .pf-side{gap:4px}
+  #player-full .pf-foot #pfcues{height:40px;min-height:40px;padding:0 9px;font-size:11px}
+  #player-full .pf-foot #pfeq,
+  #player-full .pf-foot #pfqueue{width:40px;height:40px;min-width:40px;min-height:40px}
+  #player-full .pf-foot #pfeq svg{width:20px;height:20px}
+  #player-full .pf-foot #pflike,
+  #player-full .pf-foot .pfsave .ghost.lsave{width:36px;height:36px;min-width:36px;min-height:36px}
+  #player-full .pf-vol{margin-top:0}
+  #player-full #pfvol{height:14px}
+}

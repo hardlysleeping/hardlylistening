@@ -16,6 +16,7 @@
   import type { Library } from "../lib/library/store.svelte";
   import type { Song, Playlist } from "../lib/subsonic";
   import { incognitoIcon } from "../lib/ui/icons";
+  import { socialPreferences } from "../lib/app/socialPrefs.svelte";
   import MemberProfile from "./MemberProfile.svelte";
 
   let { items, query = "", library, onplay, onplaylist }: {
@@ -41,7 +42,7 @@
   let expanded = $state<Record<string, boolean>>({});
   let revealed = $state<Record<string, boolean>>({});
 
-  const shareSupported = $derived(library.shareSupport() === "available");
+  const shareSupported = $derived(socialPreferences.enabled && library.shareSupport() === "available");
   let openShares = $state<Record<number, boolean>>({});
   let drafts = $state<Record<number, string>>({});
   let threads = $state<Record<number, ShareThread>>({});

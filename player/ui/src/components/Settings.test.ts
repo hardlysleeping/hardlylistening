@@ -3,6 +3,7 @@ import { render } from "svelte/server";
 import Settings from "./Settings.svelte";
 import { Appearance } from "../lib/app/appearance.svelte";
 import { KeepStore, type StorageDescriptor } from "../lib/keep/store.svelte";
+import { WidgetStore } from "../lib/widgets/store.svelte";
 
 const APP: StorageDescriptor = {
   mode: "app", label: "Inside the app", connected: true, canChoose: false, reason: "",
@@ -98,10 +99,72 @@ describe("Settings Downloads section", () => {
     expect(html).toContain("Accent");
     expect(html).toContain("Theme");
     expect(html).toContain("Layout");
+    expect(html).toContain("Player position");
+    expect(html).toContain("Bottom");
     expect(html).not.toContain("Profile");
     expect(html).not.toContain("Your name on this device");
     expect(html).not.toContain("Downloads");
     expect(html).not.toContain("Account");
     expect(html).not.toContain("Sign out");
+  });
+});
+
+function attachedWidgets(): WidgetStore {
+  const widgets = new WidgetStore();
+  widgets.attach(() => Promise.resolve(), "acct");
+  return widgets;
+}
+
+describe("Settings Home screen widget section", () => {
+  it("is hidden when no widget store is attached", () => {
+    expect(renderSettings(APP)).not.toContain("Home screen widget");
+  });
+
+  it("shows the content choice and pinned songs for an attached account", () => {
+    const widgets = attachedWidgets();
+    widgets.setContent("pinned");
+    widgets.pin({ id: "song-1", title: "Pinned tune", artist: "Someone" });
+    const html = render(Settings, {
+      props: {
+        appearance: new Appearance(),
+        open: true,
+        inline: true,
+        who: "Baz",
+        name: "",
+        serverLabel: "music.example",
+        released: "0.6.0",
+        onclose: () => {},
+        onsignout: () => {},
+        onrename: () => {},
+        keep: new KeepStore(),
+        widgets,
+      },
+    }).body;
+    expect(html).toContain("Home screen widget");
+    expect(html).toContain("Pinned songs");
+    expect(html).toContain("Playlists");
+    expect(html).toContain("Pinned tune");
+    expect(html).toContain("Remove Pinned tune from widget");
+  });
+
+  it("stays hidden in standalone mode even when a store is present", () => {
+    const html = render(Settings, {
+      props: {
+        appearance: new Appearance(),
+        open: true,
+        inline: true,
+        standalone: true,
+        who: "Baz",
+        name: "Baz",
+        serverLabel: "music.example",
+        released: "0.6.0",
+        onclose: () => {},
+        onsignout: () => {},
+        onrename: () => {},
+        keep: new KeepStore(),
+        widgets: attachedWidgets(),
+      },
+    }).body;
+    expect(html).not.toContain("Home screen widget");
   });
 });

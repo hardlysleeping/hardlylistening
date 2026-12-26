@@ -18,10 +18,28 @@ pub struct ImportResult {
     pub failed: usize,
     pub files: Vec<String>,
     pub errors: Vec<String>,
-    #[serde(alias = "track_ids")]
+    #[serde(alias = "track_ids", deserialize_with = "import_ids")]
     pub track_ids: Vec<String>,
-    #[serde(alias = "playlist_ids")]
+    #[serde(alias = "playlist_ids", deserialize_with = "import_ids")]
     pub playlist_ids: Vec<String>,
+}
+
+// Older servers returned the SQLite integers directly. The page, like the
+// rest of the Subsonic client, always deals in opaque strings.
+fn import_ids<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Id {
+        Text(String),
+        Number(u64),
+    }
+    Ok(Vec::<Id>::deserialize(input)?
+        .into_iter()
+        .map(|id| match id {
+            Id::Text(value) => value,
+            Id::Number(value) => value.to_string(),
+        })
+        .collect())
 }
 
 #[derive(Serialize)]
@@ -175,6 +193,20 @@ mod tests {
             .enable_all()
             .build()
             .expect("runtime")
+    }
+
+    #[test]
+    fn import_result_normalizes_numeric_ids_for_the_page() {
+        let mut raw = serde_json::json!({
+            "imported": 1, "skipped": 0, "failed": 0, "files": ["Song"], "errors": [],
+            "track_ids": [934], "playlist_ids": [2]
+        });
+        let result: ImportResult = serde_json::from_value(raw.clone()).unwrap();
+        let page = serde_json::to_value(result).unwrap();
+        assert_eq!(page["trackIds"], serde_json::json!(["934"]));
+        assert_eq!(page["playlistIds"], serde_json::json!(["2"]));
+        raw["track_ids"] = serde_json::json!([false]);
+        assert!(serde_json::from_value::<ImportResult>(raw).is_err());
     }
 
     #[test]

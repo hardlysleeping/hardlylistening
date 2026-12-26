@@ -513,7 +513,7 @@ html[data-cardstyle="compact"] .songcard.open{
 .songcard{
   display:grid;
   grid-template-columns:minmax(0,1fr) auto;
-  grid-template-areas:"art art" "title title" "artist album" "votes save";
+  grid-template-areas:"art art" "title title" "meta meta" "votes save";
   /* Every chip that floats on the cover keeps the same distance from the artwork's edge: 6px, tightened to 4 and 3 on narrow cards. Only the card's padding is a variable, because the chips are placed from it. */ --card-pad:6px;
   gap:2px 6px;
   padding:var(--card-pad);
@@ -532,6 +532,7 @@ html[data-cardstyle="compact"] .songcard.open{
 
 .songcard .sttext{
   grid-area:title;
+  align-self:center;
   display:block;
   min-width:0
 }
@@ -675,11 +676,31 @@ html[data-cardstyle="compact"] .songcard{
 }
 
 html[data-cols-tier="trio"] .songcard, html[data-cols-tier="dense"] .songcard{
-  grid-template-areas:"art art" "title title" "artist album" "votes save"
+  grid-template-areas:"art art" "title title" "meta meta" "votes save"
 }
 
 html[data-cols-tier="dense"] .songcard{
   grid-template-columns:minmax(0,1fr) minmax(0,1fr)
+}
+
+/* The website's song footer reserves only the save button's width. Keep it
+   against the bottom edge even when the vote buttons wrap onto two lines. */
+html:not([data-cardstyle="compact"]) #view-library .site-songgrid .songcard,
+#view-library .site-songgrid .songcard.open{
+  grid-template-columns:minmax(0,1fr) auto;
+  grid-template-areas:"art art" "title title" "meta meta" "votes save";
+  row-gap:1px
+}
+#view-library .site-songgrid .songcard .rowactions{align-self:end}
+.site-songgrid .songcard .listtags:empty{display:none}
+.site-songgrid .songcard .sttext b{line-height:1.2}
+.site-songgrid .songcard .cardmeta,
+.site-songgrid .songcard .cardmeta :is(.sartist,.salbum){line-height:1.2;height:auto}
+.site-songgrid .songcard .cardmeta{margin-bottom:3px}
+
+@container (max-width:92px){
+  #view-library .site-songgrid .songcard .votes,
+  #view-library .site-songgrid .songcard .pref-pair{display:none}
 }
 
 html[data-cols-tier="dense"] .songcard .pref-pair{
@@ -689,7 +710,7 @@ html[data-cols-tier="dense"] .songcard .pref-pair{
 html[data-cols-tier="dense"] .songcard .rowactions{
   padding:0;
   justify-content:flex-end;
-  align-items:center
+  align-items:flex-end
 }
 
 @media (min-width:761px){
@@ -821,7 +842,7 @@ html[data-cols-tier="dense"] .acard .pref-pair{
 }
 
 .acard, html[data-cols-tier="trio"] .acard, html[data-cols-tier="dense"] .acard{
-  grid-template-areas:"art art" "title album" "artist artist" "votes save"
+  grid-template-areas:"art art" "title title" "meta meta" "votes save"
 }
 
 #view-library .mixed-pinned{

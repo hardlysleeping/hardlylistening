@@ -33,7 +33,12 @@ import type {
   ShareReceipt,
   ShareSupport,
   ShareThread,
+  SocialDiscussionAnswer,
+  SocialDiscussionKind,
+  SocialDiscussionSupport,
+  SocialDiscussionThread,
 } from "../hardly/social";
+import type { HardlyPin, PinKind, PinSupport } from "../hardly/pins";
 import {
   applyAlbumPages,
   clearSnapshot,
@@ -135,6 +140,11 @@ export class Library {
   incognito = $state<IncognitoState>(incognitoIconState());
   /** Writes accepted on this device that the server has not answered yet. */
   pending = $state<PendingMutation[]>([]);
+  /** Whether the connected server advertises HardlyListening pins (`hardlyPins`). */
+  pinsSupported = $state(false);
+  /** The member's hydrated pins, in the server's saved order. */
+  pins = $state<HardlyPin[]>([]);
+  pinsError = $state("");
 
   #server: MusicServer | null = null;
   #generation = 0;
@@ -142,6 +152,7 @@ export class Library {
   #localPlaylistSeq = 0;
   #detailRequest = 0;
   #incognitoRequest = 0;
+  #pinsRequest = 0;
   #coverRequests = new Map<string, Promise<string | null>>();
   /** Large renders (the fullscreen disc) live apart from the wall's 300 px map. */
   #largeCovers = new Map<string, string>();
@@ -152,6 +163,8 @@ export class Library {
   #playlistsRequest: Promise<void> | null = null;
   /** The member's own play history, plus when it was read. Written to the device snapshot. */
   #history: { data: PlayHistory; fetchedAt: number } | null = null;
+  /** Whether `#history` includes a server read, or only plays recorded on this device. */
+  #historyComplete = false;
   #historyRequest: { generation: number; promise: Promise<PlayHistory> } | null = null;
   #invoke: Invoke | null = null;
   #accountId = "";
@@ -214,7 +227,7 @@ export class Library {
     if (availability.state !== "available") throw new Error(availability.reason);
     const support = this.#server?.historySupport?.() ?? (this.#server?.history ? "available" : "plain");
     const current = Date.now();
-    if (this.#history && (offline || support !== "available" || current - this.#history.fetchedAt < HISTORY_FRESH_MS)) {
+    if (this.#history && (offline || support !== "available" || (this.#historyComplete && current - this.#history.fetchedAt < HISTORY_FRESH_MS))) {
       return {
         history: this.#history.data,
         now: historyNow(this.#history.data, this.#history.fetchedAt, current),
@@ -247,6 +260,7 @@ export class Library {
     // read arrives later: the newest time for each song wins.
     const merged = mergeHistory(data, this.#history?.data ?? null);
     this.#history = { data: merged, fetchedAt };
+    this.#historyComplete = true;
     this.#queueSave();
     return { history: merged, now: historyNow(merged, fetchedAt, fetchedAt) };
   }
@@ -286,6 +300,10 @@ export class Library {
       busy: false,
       error: "",
     };
+    this.#pinsRequest++;
+    this.pinsSupported = this.pinsSupport() === "available";
+    this.pins = [];
+    this.pinsError = "";
     this.#coverRequests.clear();
     this.#largeCovers.clear();
     this.#largeRequests.clear();
@@ -294,6 +312,7 @@ export class Library {
     this.#songsRequest = null;
     this.#playlistsRequest = null;
     this.#history = null;
+    this.#historyComplete = false;
     this.#historyRequest = null;
     this.pending = [];
     this.#details = emptyDetails();
@@ -369,6 +388,7 @@ export class Library {
         data: { asOf: snapshot.history.asOf, lastPlayed: snapshot.history.lastPlayed },
         fetchedAt: snapshot.history.fetchedAt,
       };
+      this.#historyComplete = false;
     }
     this.pending = snapshot.pending ? [...snapshot.pending] : [];
     // The wall's own covers come from the disk copy where there is one.
@@ -388,6 +408,7 @@ export class Library {
     const generation = this.#generation;
     this.syncing = true;
     this.error = null;
+    void this.refreshPins();
     try {
       // Pending favourites and playlist edits go to the server before the walls are read, so
       // the refresh below sees the state those writes produced.
@@ -1596,6 +1617,120 @@ export class Library {
     const server = this.#server;
     if (!server?.likeShareComment) return null;
     return this.#share(() => server.likeShareComment!(id, commentId));
+  }
+
+  /* ---- discussion on tracks, albums and playlists -------------------------------------- */
+
+  socialSupport(): SocialDiscussionSupport {
+    const server = this.#server;
+    if (!server) return "plain";
+    return server.socialSupport?.() ?? (server.getHardlySocial ? "available" : "plain");
+  }
+
+  async discussion(
+    kind: SocialDiscussionKind,
+    target: string,
+    after = 0,
+  ): Promise<SocialDiscussionThread | null> {
+    const server = this.#server;
+    if (!server?.getHardlySocial) return null;
+    return this.#share(() => server.getHardlySocial!(kind, target, after));
+  }
+
+  async voteDiscussion(
+    kind: SocialDiscussionKind,
+    target: string,
+    value: -1 | 0 | 1,
+  ): Promise<SocialDiscussionAnswer | null> {
+    const server = this.#server;
+    if (!server?.voteHardlySocial) return null;
+    return this.#share(() => server.voteHardlySocial!(kind, target, value));
+  }
+
+  async commentDiscussion(
+    kind: SocialDiscussionKind,
+    target: string,
+    body: string,
+    commentId?: number,
+    del = false,
+  ): Promise<SocialDiscussionAnswer | null> {
+    const server = this.#server;
+    if (!server?.commentHardlySocial) return null;
+    return this.#share(() => server.commentHardlySocial!(kind, target, body, commentId, del));
+  }
+
+  async likeDiscussionComment(
+    kind: SocialDiscussionKind,
+    target: string,
+    commentId: number,
+  ): Promise<SocialDiscussionAnswer | null> {
+    const server = this.#server;
+    if (!server?.likeHardlySocialComment) return null;
+    return this.#share(() => server.likeHardlySocialComment!(kind, target, commentId));
+  }
+
+  /* ---- pins ---------------------------------------------------------------------------- */
+
+  pinsSupport(): PinSupport {
+    const server = this.#server;
+    if (!server) return "plain";
+    return server.pinsSupport?.() ?? (server.getHardlyPins ? "available" : "plain");
+  }
+
+  /** Read the member's pins and hydrate the popup. Older accounts keep the last answer on error. */
+  async refreshPins(): Promise<HardlyPin[] | null> {
+    const server = this.#server;
+    if (!server?.getHardlyPins) {
+      this.pinsSupported = false;
+      this.pins = [];
+      return null;
+    }
+    const generation = this.#generation;
+    const request = ++this.#pinsRequest;
+    try {
+      const pins = await server.getHardlyPins();
+      if (generation !== this.#generation || request !== this.#pinsRequest) return null;
+      if (pins === null) {
+        this.pinsSupported = false;
+        this.pins = [];
+        this.pinsError = "";
+        return null;
+      }
+      this.pinsSupported = true;
+      this.pins = pins;
+      this.pinsError = "";
+      return pins;
+    } catch (error) {
+      if (generation !== this.#generation || request !== this.#pinsRequest) return null;
+      this.pinsSupported = this.pinsSupport() === "available";
+      this.pinsError = error instanceof Error ? error.message : "Pins could not be loaded.";
+      return null;
+    }
+  }
+
+  /** Toggle one pin; the server answers with the member's whole ordered list. */
+  async togglePin(kind: PinKind, target: string, enabled: boolean): Promise<HardlyPin[] | null> {
+    const server = this.#server;
+    if (!server?.setHardlyPin) return null;
+    const generation = this.#generation;
+    const request = ++this.#pinsRequest;
+    try {
+      const pins = await server.setHardlyPin(kind, target, enabled);
+      if (generation !== this.#generation || request !== this.#pinsRequest) return null;
+      if (pins === null) {
+        this.pinsSupported = false;
+        this.pins = [];
+        return null;
+      }
+      this.pinsSupported = true;
+      this.pins = pins;
+      this.pinsError = "";
+      return pins;
+    } catch (error) {
+      if (generation !== this.#generation || request !== this.#pinsRequest) return null;
+      this.pinsError = error instanceof Error ? error.message : "The pin could not be saved.";
+      throw error;
+    }
   }
 
   async memberProfile(id: string, period: import("../hardly/member").ProfilePeriod) {

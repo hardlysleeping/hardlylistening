@@ -19,6 +19,7 @@
   import { bindCompactDrag } from "../../lib/ui/compact-drag";
   import type { KeepStore } from "../../lib/keep/store.svelte";
   import KeepControl from "./KeepControl.svelte";
+  import NeuralNoise from "./NeuralNoise.svelte";
 
   interface Props {
     player: PlayerStore;
@@ -183,6 +184,7 @@
   });
 
   let failedSrc = $state<string | null>(null);
+  let coverImg = $state<HTMLImageElement>();
   const coverUrl = $derived(player.cover && player.cover !== failedSrc ? player.cover : null);
 
   function coverFailed() {
@@ -201,8 +203,10 @@
   );
 </script>
 
+<!-- compact-v2 selects the new bar layout; remove the class to swap back to the old one. -->
 <div
   id="player"
+  class="compact-v2"
   bind:this={bar}
   class:on={!!player.track}
   class:queue-shown={queueOpen}
@@ -210,6 +214,8 @@
   class:has-art={!!coverUrl}
   class:loading={player.loading}
 >
+  <NeuralNoise className="pl-noise" url={coverUrl} title={player.track?.title ?? ""} active={!!player.track} image={coverImg ?? null} />
+  {#if coverUrl}<div class="pl-artwash" aria-hidden="true"></div>{/if}
   <button
     type="button"
     class="qgrip"
@@ -227,7 +233,7 @@
     aria-label={player.liked ? "Unlike song" : "Like song"}
     aria-pressed={player.liked}
     class:on={player.liked}
-    onclick={() => void player.toggleLike()}>{player.liked ? "♥" : "♡"}</button>
+    onclick={() => void player.toggleLike()}>{@html SVG.heart(22)}</button>
   {#if saveSlot || (keep?.ready && player.track)}
     <span class="plsave" id="plsave">
       {#if keep?.ready && player.track}
@@ -236,7 +242,7 @@
     </span>
   {/if}
   <button class="plartwrap" id="plartwrap" title="Open album" aria-label="Open album" onclick={() => player.track?.albumId && onalbum ? onalbum(player.track.albumId, album) : onopen()}>
-    <img id="plart" alt="" src={coverUrl ?? ""} style:visibility={coverUrl ? "visible" : "hidden"} onerror={coverFailed} onload={coverLoaded} />
+    <img id="plart" bind:this={coverImg} alt="" src={coverUrl ?? ""} style:visibility={coverUrl ? "visible" : "hidden"} onerror={coverFailed} onload={coverLoaded} />
   </button>
   <div class="pmeta" id="plmeta" title="Open fullscreen player">
     <button type="button" class="ptitle" id="pltitle" aria-label="Open fullscreen player" onclick={() => onopen()} bind:this={titleEl}></button>

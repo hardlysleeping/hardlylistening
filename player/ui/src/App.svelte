@@ -5,10 +5,12 @@
    * no repo tab, no acquisition, no download queue. The library is asked for one page of albums
    * and nothing more, which is the whole point of P1.
    */
+  import { untrack } from "svelte";
   import { PlayerStore } from "./lib/player/store.svelte";
   import { Session } from "./lib/app/session.svelte";
   import { Library } from "./lib/library/store.svelte";
   import { KeepStore } from "./lib/keep/store.svelte";
+  import { WidgetStore } from "./lib/widgets/store.svelte";
   import { LocalLibraryStore, isLocalId } from "./lib/local/store.svelte";
   import { Appearance } from "./lib/app/appearance.svelte";
   import { clearPlayerFrame, paintPlayerFrame, settlePlayer } from "./lib/ui/player-transition";
@@ -18,7 +20,7 @@
   import { nativeInvoke, EXTENSIONS, type Song } from "./lib/subsonic";
   import { nativeListen } from "./lib/player/native-engine";
   import { useNativeAudioIfPresent } from "./lib/player/select";
-  import { NowPlaying } from "./lib/player/media";
+  import { artworkUri, NowPlaying } from "./lib/player/media";
   import Connect from "./components/Connect.svelte";
   import Shell from "./components/Shell.svelte";
   import CompactPlayer from "./components/player/CompactPlayer.svelte";
@@ -26,9 +28,11 @@
   import FullPlayer from "./components/FullPlayer.svelte";
 
   const params = new URLSearchParams(window.location.search);
-  const isNativePhone = !!nativeInvoke() &&
-    (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+  const native = nativeInvoke();
+  const isIOSPhone = !!native &&
+    (/iPhone|iPad|iPod/i.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+  const isNativePhone = isIOSPhone || (!!native && /Android/i.test(navigator.userAgent));
   if (isNativePhone) document.documentElement.dataset.nativePhone = "on";
   else delete document.documentElement.dataset.nativePhone;
   const preview = params.get("preview");
@@ -53,11 +57,13 @@
      store the shell lists. In a browser there is no folder and no native command, so it stays
      detached and every song streams, exactly as before. */
   const keep = new KeepStore();
+  /* Home-screen widget settings, per account on this device. It follows the same lifecycle as
+     kept copies below: bound only on an iPhone build with a signed-in account. */
+  const widgets = new WidgetStore();
   /* The on-device library is independent of any server account, so it is bound at app boot and
      stays bound on the Connect screen too. A browser preview has no native side and stays
      unavailable. */
   const local = new LocalLibraryStore();
-  const native = nativeInvoke();
   local.attach(native);
   let localChecked = $state(!native);
   if (native) {
@@ -88,7 +94,7 @@
       playing: player.playing,
       position: player.position,
       duration: player.duration,
-      artwork: player.cover,
+      artwork: artworkUri(player.origin, player.track?.artHash, player.cover),
     }),
     target: {
       play: () => {
@@ -105,8 +111,10 @@
 
   // When the native engine takes over, Swift owns MPNowPlayingInfoCenter/MPRemoteCommandCenter.
   // The page's mediaSession must stop publishing or a suspended page would leave a competing tag.
+  let nativeQueue = $state(false);
   void nativeEngineChoice.then((usingNative) => {
-    if (usingNative && player.engine.ownsQueue) nowPlaying.handOff();
+    nativeQueue = usingNative && Boolean(player.engine.ownsQueue);
+    if (nativeQueue) nowPlaying.handOff();
   });
 
   $effect(() => {
@@ -124,6 +132,9 @@
     else root.removeProperty("--player-art");
     return () => root.removeProperty("--player-art");
   });
+
+  // The multi-colour glow (--glow-1/2/3) is published by the shared neural-noise controller
+  // from the exact shader palette, so every surface follows the same sampled colours.
 
   // Every load milestone re-tags: WebKit drops the lock-screen tag when an element detaches its
   // resource, and a car head unit that latched the tag never asks again.
@@ -255,6 +266,22 @@
     keep.attach(invoke, account.id);
     return () => {
       keep.detach();
+    };
+  });
+
+  /* A home-screen widget reads the signed-in account's choices. Bind them on an iPhone build while
+     an account is active, and clear them from the widget when that account goes away. */
+  $effect(() => {
+    const client = session.client;
+    const account = session.active;
+    if (!isIOSPhone || !nativeQueue || !client || !account || !session.native) return;
+    const invoke = nativeInvoke();
+    if (!invoke) return;
+    untrack(() => {
+      widgets.attach(invoke, account.id);
+    });
+    return () => {
+      untrack(() => widgets.detach());
     };
   });
 
@@ -404,6 +431,7 @@
     {library}
     {player}
     {keep}
+    {widgets}
     {appearance}
     who="You"
     name=""
@@ -444,6 +472,7 @@
       {library}
       {player}
       {keep}
+      {widgets}
       {local}
       {appearance}
       standalone={session.standalone}
