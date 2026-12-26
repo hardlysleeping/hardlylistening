@@ -166,38 +166,53 @@ function nativeFixture(withPins = false) {
 }
 
 // Document overflow alone misses implicit grid tracks inside clipped rows.
+// Each width gets its own fresh page: headed GTK WebKit under Xvfb leaves the
+// layout viewport and media queries at the old width after setViewportSize,
+// even though innerWidth changes, so resizing measures the previous layout.
 async function testRows(browser) {
-  const page = await browser.newPage({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
-  page.setDefaultTimeout(20000);
-  const button = name => page.getByRole("button", { name, exact: true });
-  // Headless WPE can stall waiting for animation frames. Check hit testing
-  // directly before activating each view for the geometry measurements.
-  async function activate(locator) {
-    await locator.evaluate(el => {
-      el.scrollIntoView({ block: "center" });
-      const box = el.getBoundingClientRect();
-      if (!el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)))
-        throw new Error("Control is obscured: " + el.getAttribute("aria-label"));
-      el.click();
-    });
-  }
-  try {
+  const opened = [];
+  const openAt = async (width) => {
+    const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
+    page.setDefaultTimeout(20000);
+    opened.push(page);
+    const button = name => page.getByRole("button", { name, exact: true });
+    // Headless WPE can stall waiting for animation frames. Check hit testing
+    // directly before activating each view for the geometry measurements.
+    async function activate(locator) {
+      await locator.evaluate(el => {
+        el.scrollIntoView({ block: "center" });
+        const box = el.getBoundingClientRect();
+        if (!el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)))
+          throw new Error("Control is obscured: " + el.getAttribute("aria-label"));
+        el.click();
+      });
+    }
     await page.addInitScript(nativeFixture, true);
     await page.goto("http://127.0.0.1:" + server.address().port + "/");
     await page.locator("#btn-pins").waitFor();
+    return { width, page, button, activate };
+  };
+  try {
+    const primary = await openAt(320);
+    const page = primary.page;
+    const button = primary.button;
+    const activate = primary.activate;
     await activate(button("Artists"));
     await activate(button("List"));
     await page.locator(".artist-list").waitFor();
     await activate(page.locator(".artist-index button").last());
     assert(await page.locator(".artist-list .artist-tile").last().evaluate(el => el.getBoundingClientRect().top < innerHeight));
-    await activate(button("Albums"));
+    const widthPages = [primary];
+    for (const width of [320, 390, 760, 761, 1440]) {
+      if (width === 320) continue;
+      widthPages.push(await openAt(width));
+    }
     for (const [tab, actions, count] of [["Albums", ".album-row-actions", 3], ["Songs", ".rowacts", 3], ["Playlists", ".playlist-actions", 4]]) {
-      if (tab !== "Albums") await activate(button(tab));
-      if (!await page.locator("#liblist .songtable").count()) await activate(button("List"));
-      await page.locator("#liblist " + actions).first().waitFor();
-      assert(await page.locator("#libtitle").evaluate(el => el.scrollWidth <= el.clientWidth + 1), tab + " header cropped");
-      for (const width of [320, 390, 760, 761, 1440]) {
-        await page.setViewportSize({ width, height: 844 });
+      for (const { width, page, button, activate } of widthPages) {
+        await activate(button(tab));
+        if (!await page.locator("#liblist .songtable").count()) await activate(button("List"));
+        await page.locator("#liblist " + actions).first().waitFor();
+        assert(await page.locator("#libtitle").evaluate(el => el.scrollWidth <= el.clientWidth + 1), tab + " header cropped");
         const failures = await page.locator("#liblist .songtable .songrow").evaluateAll((rows, { actions, count, width }) => {
           const errors = [];
           if (!rows.length || document.documentElement.scrollWidth > width) errors.push("missing rows or page overflow");
@@ -225,8 +240,9 @@ async function testRows(browser) {
         }, { actions, count, width });
         assert.deepEqual(failures, [], tab + " at " + width + "px: " + failures.join(", "));
       }
-      await page.setViewportSize({ width: 320, height: 844 });
     }
+    await activate(button("Playlists"));
+    if (!await page.locator("#liblist .songtable").count()) await activate(button("List"));
     await activate(page.locator(".playlistrow[data-playlist='1'] .playlist-open"));
     const track = page.locator(".songrow.has-remove").first();
     await track.waitFor();
@@ -240,7 +256,7 @@ async function testRows(browser) {
     });
     assert(offsets[0] > 0 && Math.abs(offsets[0] - offsets[1]) < 1, "title and artist must swipe together: " + offsets);
     console.log("PASS library row bounds, metadata and actions at 320, 390, 760, 761 and 1440px");
-  } finally { await page.close(); }
+  } finally { for (const openedPage of opened) await openedPage.close().catch(() => {}); }
 }
 
 async function testPhone(browser, width, height) {
