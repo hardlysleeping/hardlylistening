@@ -937,14 +937,41 @@ describe("listening activity", () => {
     player.engineEvents.playing(true);
     player.engineEvents.time(90, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
-    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { time: 70000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 70000 });
     await player.next();
     player.engineEvents.playing(true);
     player.engineEvents.time(1, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
     player.engineEvents.time(70, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(2);
-    expect(server.scrobble).toHaveBeenLastCalledWith(next.id, { time: 70000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(next.id, { listenedMs: 70000 });
+  });
+
+  it("counts playback across seeks without adding skipped audio", async () => {
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {});
+    const { player } = store(server);
+    await player.playQueue([SONG], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(10, 200);
+    player.seekTo(0.75);
+    player.engineEvents.time(160, 200);
+    expect(server.scrobble).not.toHaveBeenCalled();
+    player.engineEvents.time(5, 200, true);
+    player.engineEvents.time(55, 200);
+    expect(server.scrobble).toHaveBeenCalledWith(SONG.id, { listenedMs: 70000 });
+  });
+
+  it("does not turn a seek to the end into a completed listen", async () => {
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {});
+    const { player } = store(server);
+    await player.playQueue([SONG], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(199, 200, true);
+    player.engineEvents.playing(false);
+    player.engineEvents.ended();
+    expect(server.scrobble).not.toHaveBeenCalled();
   });
 
   it("counts a song that reaches its end even before the clock reaches a third", async () => {
@@ -954,9 +981,10 @@ describe("listening activity", () => {
     await player.playQueue([SONG], 0);
     player.engineEvents.playing(true);
     player.engineEvents.time(10, 200);
+    player.engineEvents.playing(false);
     player.engineEvents.ended();
     expect(server.scrobble).toHaveBeenCalledTimes(1);
-    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { time: 200000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 200000 });
   });
 
   it("falls back to four minutes when a song carries no duration", async () => {
@@ -970,7 +998,7 @@ describe("listening activity", () => {
     expect(server.scrobble).not.toHaveBeenCalled();
     player.engineEvents.time(240, 0);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
-    expect(server.scrobble).toHaveBeenLastCalledWith(untimed.id, { time: 240000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(untimed.id, { listenedMs: 240000 });
   });
 
   it("tells the scrobble handler once the play qualifies, without waiting for the server", async () => {

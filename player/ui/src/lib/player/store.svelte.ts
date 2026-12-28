@@ -129,6 +129,7 @@ export class PlayerStore {
   #presentationSeq = 0;
   #startedPresentation = -1;
   #reportedPresentation = -1;
+  #listened = 0;
   /** The address of the server the queue came from; the saved copy is filed under it. */
   #origin = "";
   /** Whether the playing song's bytes were ever asked for. A restored queue has none yet. */
@@ -154,13 +155,15 @@ export class PlayerStore {
     // One event object, made here, so every engine reports into the same place: the default web
     // engine is handed it, and a natively built engine is given `player.engineEvents`.
     this.#events = {
-      time: (position, duration) => {
+      time: (position, duration, seeking = false) => {
+        const delta = Math.max(0, position - this.position);
         this.position = position;
         this.duration = duration;
-        this.#maybeReportPlay(position, duration, false);
+        if (this.playing && !seeking) this.#maybeReportPlay(delta, duration, false);
       },
       ended: () => {
-        this.#maybeReportPlay(this.position, this.duration, true);
+        // WebKit may deliver pause before ended and omit the last time update.
+        this.#maybeReportPlay(Math.max(0, this.duration - this.position), this.duration, true);
         void this.advance();
       },
       playing: (playing) => {
@@ -563,14 +566,14 @@ export class PlayerStore {
     // A press after three seconds restarts the song, which is what every player does and what a
     // press meant by accident should not undo.
     if (this.position > 3) {
-      this.#engine.seekFraction(0);
+      this.seekTo(0);
       return;
     }
     const previousAt = this.index - 1;
     if (previousAt >= 0) {
       await this.#start(previousAt);
     } else {
-      this.#engine.seekFraction(0);
+      this.seekTo(0);
     }
   }
 
@@ -588,7 +591,8 @@ export class PlayerStore {
     }
     if (this.repeat === "one") {
       this.#reportedPresentation = -1;
-      this.#engine.seekFraction(0);
+      this.#listened = 0;
+      this.seekTo(0);
       this.#engine.setEqualizer?.(this.equalizer);
       this.#engine.play();
       return;
@@ -597,8 +601,10 @@ export class PlayerStore {
   }
 
   seekTo(fraction: number): void {
-    this.#engine.seekFraction(fraction);
-    this.position = fraction * this.duration;
+    if (!Number.isFinite(fraction)) return;
+    const target = Math.max(0, Math.min(1, fraction));
+    this.position = target * this.duration;
+    this.#engine.seekFraction(target);
   }
 
   setEqualizer(settings: EqualizerSettings): void {
@@ -760,20 +766,20 @@ export class PlayerStore {
    * reached its end). The report carries the time listened so the server stores it, and the
    * device's own handler runs whether or not the server can answer.
    */
-  #maybeReportPlay(position: number, duration: number, ended: boolean): void {
-    if (!this.playing || !this.track || isLocalId(this.track.id) ||
+  #maybeReportPlay(delta: number, duration: number, ended: boolean): void {
+    if (!this.track || isLocalId(this.track.id) ||
         this.#startedPresentation !== this.#presentationSeq ||
         this.#reportedPresentation === this.#presentationSeq) return;
     const length = Number.isFinite(duration) && duration > 0 ? duration : 0;
-    const listened = ended && length > 0 ? Math.max(position, length) : position;
-    if (!(listened > 0)) return;
-    if (!ended && listened < playThreshold(length)) return;
+    if (Number.isFinite(delta)) this.#listened += delta;
+    if (this.#listened <= 0) return;
+    if ((!ended || length > 0) && this.#listened < playThreshold(length)) return;
     // A resume, seek or buffering event cannot send another report for the same play.
     this.#reportedPresentation = this.#presentationSeq;
     const songId = this.track.id;
     this.#scrobbleHandler?.(songId);
     if (this.#server?.scrobble) {
-      void this.#server.scrobble(songId, { time: Math.round(listened * 1000) }).catch(() => {});
+      void this.#server.scrobble(songId, { listenedMs: Math.ceil(this.#listened * 1000) }).catch(() => {});
     }
   }
 
@@ -788,6 +794,7 @@ export class PlayerStore {
   #present(song: Song): void {
     this.error = null;
     const seq = ++this.#presentationSeq;
+    this.#listened = 0;
     const coverId = song.coverArt || song.albumId;
     const previousId = this.track?.coverArt || this.track?.albumId;
     this.track = song;

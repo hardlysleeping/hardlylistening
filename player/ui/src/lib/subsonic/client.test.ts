@@ -478,6 +478,21 @@ describe("play history", () => {
   const hardly = (extensions: unknown[]) =>
     envelope({ type: "HardlyListening", openSubsonic: true, openSubsonicExtensions: extensions });
 
+  it("keeps elapsed audio separate from the optional scrobble timestamp", async () => {
+    for (const supported of [true, false]) {
+      const transport = new FakeTransport({
+        ping: supported ? hardly([{ name: "hardlyHistory", versions: [1] }]) : envelope({}),
+      });
+      const client = new SubsonicClient({ transport });
+      await client.ping();
+      await client.scrobble("1", { listenedMs: 70000 });
+      const request = transport.calls.at(-1)!;
+      expect(request.endpoint).toBe("scrobble");
+      expect(request.params?.time).toBeUndefined();
+      expect(request.params?.listenedMs).toBe(supported ? 70000 : undefined);
+    }
+  });
+
   it("reads the member's own history when the server announces hardlyHistory", async () => {
     const transport = new FakeTransport({
       ping: hardly([{ name: "hardlyActivity", versions: [1] }, { name: "hardlyHistory", versions: [1] }]),

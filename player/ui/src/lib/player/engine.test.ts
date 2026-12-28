@@ -22,6 +22,7 @@ class FakeAudio {
   muted = false;
   paused = true;
   ended = false;
+  seeking = false;
   currentTime = 0;
   duration = Number.NaN;
   readyState = 0;
@@ -513,6 +514,25 @@ describe("equalizer initialization", () => {
 });
 
 describe("the element that is playing", () => {
+  it("marks programmatic and system seeks before a time update can count them", () => {
+    const { engine, events, elements } = harness();
+    const active = elements[0]!;
+    engine.setSource("https://music.example.com/rest/stream?id=one");
+    active.duration = 200;
+    engine.seekFraction(0.75);
+    expect(events.time).toHaveBeenLastCalledWith(150, 200, true);
+    active.currentTime = 190;
+    active.seeking = true;
+    active.fire("timeupdate");
+    expect(events.time).toHaveBeenLastCalledWith(190, 200, true);
+    active.seeking = false;
+    active.fire("seeked");
+    expect(events.time).toHaveBeenLastCalledWith(190, 200, true);
+    active.currentTime = 191;
+    active.fire("timeupdate");
+    expect(events.time).toHaveBeenLastCalledWith(191, 200);
+  });
+
   it("is the only one whose events reach the store", () => {
     const { engine, events, elements } = harness();
     const [first, second] = elements as [FakeAudio, FakeAudio];

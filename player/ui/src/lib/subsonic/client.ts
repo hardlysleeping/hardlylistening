@@ -134,7 +134,7 @@ export interface MusicServer {
   createBookmark?(id: Id, positionMs: number, comment?: string): Promise<void>;
   deleteBookmark?(id: Id): Promise<void>;
   nowPlaying?(): Promise<ListeningActivity[]>;
-  scrobble?(id: Id, options?: { time?: number; submission?: boolean }): Promise<void>;
+  scrobble?(id: Id, options?: { time?: number; listenedMs?: number; submission?: boolean }): Promise<void>;
   playlist(id: Id): Promise<Playlist>;
   /** Make a playlist on the server, owned by this account and saved into this account's scope. */
   createPlaylist(name: string): Promise<Playlist>;
@@ -702,10 +702,12 @@ export class SubsonicClient implements MusicServer {
   }
 
   /** A play tells the server something was played. `submission` is the "this counted" flag. */
-  async scrobble(id: Id, options: { time?: number; submission?: boolean } = {}): Promise<void> {
+  async scrobble(id: Id, options: { time?: number; listenedMs?: number; submission?: boolean } = {}): Promise<void> {
     await this.#call("scrobble", {
       id,
       time: options.time,
+      // Plain Subsonic servers supply the current timestamp when time is omitted.
+      listenedMs: this.#capabilities?.has("hardlyHistory") ? options.listenedMs : undefined,
       submission: options.submission === false ? "false" : undefined,
     });
   }

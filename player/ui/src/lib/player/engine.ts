@@ -22,7 +22,7 @@ export type MediaMilestone = "loadedmetadata" | "canplay" | "playing" | "emptied
 
 export interface EngineEvents {
   /** Fired while playing, roughly four times a second. */
-  time(positionSeconds: number, durationSeconds: number): void;
+  time(positionSeconds: number, durationSeconds: number, seeking?: boolean): void;
   /** The current source finished. The *store* decides what plays next, unless it owns the queue. */
   ended(): void;
   playing(playing: boolean): void;
@@ -196,14 +196,22 @@ export class WebAudioEngine implements AudioEngine {
     audio.preload = "metadata";
     const mine = () => audio === this.#active;
 
+    const seekPosition = () => {
+      if (mine()) this.#events.time(audio.currentTime || 0, this.duration, true);
+    };
+    audio.addEventListener("seeking", seekPosition);
+    audio.addEventListener("seeked", seekPosition);
     audio.addEventListener("timeupdate", () => {
-      if (mine()) this.#events.time(audio.currentTime || 0, this.duration);
+      if (!mine()) return;
+      if (audio.seeking) seekPosition();
+      else this.#events.time(audio.currentTime || 0, this.duration);
     });
     audio.addEventListener("durationchange", () => {
       if (!mine()) return;
       if (this.duration !== this.#lastDuration) {
         this.#lastDuration = this.duration;
-        this.#events.time(audio.currentTime || 0, this.duration);
+        if (audio.seeking) seekPosition();
+        else this.#events.time(audio.currentTime || 0, this.duration);
       }
     });
     audio.addEventListener("ended", () => {
@@ -470,7 +478,7 @@ export class WebAudioEngine implements AudioEngine {
     if (!duration) return;
     const target = Math.max(0, Math.min(1, fraction)) * duration;
     this.#active.currentTime = target;
-    this.#events.time(target, duration);
+    this.#events.time(target, duration, true);
   }
 
   setVolume(volume: number): void {
