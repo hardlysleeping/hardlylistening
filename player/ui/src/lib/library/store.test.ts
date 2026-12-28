@@ -1078,6 +1078,22 @@ describe("writes accepted on this device", () => {
     expect(library.starred.songs.map((song) => song.id)).toEqual(["s1"]);
   });
 
+  it("leaves ambiguous restore writes for reconciliation rather than replaying them", async () => {
+    const updatePlaylist = vi.fn(async () => { throw new TransportError("Lost response"); });
+    const library = new Library();
+    library.attach(fake({ updatePlaylist }), { refresh: false });
+    expect(await library.restorePlaylistStep("p1", { add: "s1" })).toBe(false);
+    expect(await library.restorePlaylistStep("p1", { removeIndex: 0 })).toBe(false);
+    expect(library.pendingCount).toBe(0);
+    await library.flushPending();
+    expect(updatePlaylist).toHaveBeenCalledTimes(2);
+
+    expect(await library.editPlaylistById("p1", { add: "s2" })).toBe(true);
+    expect(await library.restorePlaylistStep("p1", { removeIndex: 0 })).toBe(false);
+    expect(library.pendingCount).toBe(1);
+    expect(updatePlaylist).toHaveBeenCalledTimes(3);
+  });
+
   it("keeps queued playlist edits on a refreshed list and reopened detail", async () => {
     let offline = true;
     const server = fake({

@@ -1149,12 +1149,26 @@ export class Library {
 
   /** Edit any playlist for a bulk action, even when its detail page is not open. */
   async editPlaylistById(id: string, change: PlaylistChange, refresh = true): Promise<boolean> {
+    return this.#writePlaylist(id, change, refresh, true);
+  }
+
+  /** Recovery checks the server after an uncertain write. Replaying that same
+   * edit from the offline queue could duplicate an append or remove a second song. */
+  async restorePlaylistStep(id: string, change: PlaylistChange): Promise<boolean> {
+    return this.#writePlaylist(id, change, false, false);
+  }
+
+  async #writePlaylist(id: string, change: PlaylistChange, refresh: boolean, allowQueue: boolean): Promise<boolean> {
     if (!this.#server) return false;
     const queuedBefore = this.pending.some(
       (entry) =>
         (entry.type === "playlist-update" && entry.playlistId === id) ||
         (entry.type === "playlist-create" && entry.localId === id),
     );
+    if (queuedBefore && !allowQueue) {
+      this.error = "Waiting for earlier playlist changes to sync";
+      return false;
+    }
     if (queuedBefore) {
       // Keep the order of queued edits: the server must see the earlier write first.
       this.#applyPlaylistChange(id, change);
@@ -1166,7 +1180,7 @@ export class Library {
     try {
       await this.#server.updatePlaylist(id, change);
     } catch (error) {
-      if (isTransient(error)) {
+      if (allowQueue && isTransient(error)) {
         this.#applyPlaylistChange(id, change);
         this.#queueMutation({ type: "playlist-update", playlistId: id, change });
         this.error = null;

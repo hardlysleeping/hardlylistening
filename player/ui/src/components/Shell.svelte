@@ -1072,7 +1072,7 @@
       if (progress.phase === "remove") {
         while (progress.removed < expected.length) {
           progress.mayHaveCommitted = true;
-          if (!await library.editPlaylistById(playlistId, { removeIndex: expected.length - progress.removed - 1 }, false)) {
+          if (!await library.restorePlaylistStep(playlistId, { removeIndex: expected.length - progress.removed - 1 })) {
             await pauseAndOfferRetry("Could not clear the remaining playlist entries");
             return;
           }
@@ -1083,7 +1083,7 @@
       }
       while (progress.added < original.length) {
         progress.mayHaveCommitted = true;
-        if (!await library.editPlaylistById(playlistId, { add: original[progress.added]!.id }, false)) {
+        if (!await library.restorePlaylistStep(playlistId, { add: original[progress.added]!.id })) {
           await pauseAndOfferRetry("Could not restore the remaining songs");
           return;
         }
