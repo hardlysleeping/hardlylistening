@@ -1,5 +1,5 @@
 <script lang="ts">
-  /* One neural-noise background canvas for the player surfaces. The shader and palette
+  /* One plasma background canvas for the player surfaces. The shader and palette
      sampler live in the shared `web/js/player-bg.js` module, imported once by the entry point. */
   import { playerBg, type PlayerBgApi } from "../../lib/player/neural-bg";
 

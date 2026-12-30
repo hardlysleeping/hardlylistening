@@ -139,7 +139,9 @@
         Math.max(pad, window.innerWidth - pad - size.width),
       ),
     );
-    volumeBottom = Math.round(window.innerHeight - button.top + 10);
+    const above = button.top - size.height - 10;
+    const y = above >= pad ? above : button.bottom + 10;
+    volumeBottom = Math.max(pad, Math.round(window.innerHeight - y - size.height));
   }
 
   function toggleVolume(event: MouseEvent): void {
@@ -183,19 +185,19 @@
     if (bar) return bindCompactDrag(bar, onopen);
   });
 
-  let failedSrc = $state<string | null>(null);
   let coverImg = $state<HTMLImageElement>();
-  const coverUrl = $derived(player.cover && player.cover !== failedSrc ? player.cover : null);
+  const coverUrl = $derived(player.cover);
 
-  function coverFailed() {
-    if (player.cover) failedSrc = player.cover;
+  function coverFailed(event: Event) {
+    const img = event.currentTarget as HTMLImageElement;
+    if (img === coverImg) void player.recoverCover(img.getAttribute("src"));
   }
   function coverLoaded(event: Event) {
     /* A server with no artwork can answer a 1×1 placeholder with status 200; one pixel is
        not a cover, so hide it exactly like a failed request rather than painting an empty
        square or letting Safari draw its broken-image glyph. */
     const img = event.currentTarget as HTMLImageElement;
-    if (img.naturalWidth <= 1 || img.naturalHeight <= 1) failedSrc = player.cover ?? "";
+    if (img.naturalWidth <= 1 || img.naturalHeight <= 1) coverFailed(event);
   }
 
   const repeatLabel = $derived(
@@ -241,7 +243,13 @@
     </span>
   {/if}
   <button class="plartwrap" id="plartwrap" title="Open album" aria-label="Open album" onclick={() => player.track?.albumId && onalbum ? onalbum(player.track.albumId, album) : onopen()}>
-    <img id="plart" bind:this={coverImg} alt="" src={coverUrl ?? ""} style:visibility={coverUrl ? "visible" : "hidden"} onerror={coverFailed} onload={coverLoaded} />
+    {#key coverUrl}
+      {#if coverUrl}
+        <img id="plart" bind:this={coverImg} alt="" src={coverUrl} onerror={coverFailed} onload={coverLoaded} />
+      {:else}
+        <span aria-hidden="true">♫</span>
+      {/if}
+    {/key}
   </button>
   <div class="pmeta" id="plmeta" title="Open fullscreen player">
     <button type="button" class="ptitle" id="pltitle" aria-label="Open fullscreen player" onclick={() => onopen()} bind:this={titleEl}></button>
@@ -249,11 +257,11 @@
   </div>
   <div class="pctrl">
     <div class="ptrans">
-      <button class="iconbtn small" id="plrepeat" title={repeatLabel} aria-label="Repeat" class:on={player.repeat !== "off"} aria-pressed={player.repeat !== "off"} onclick={() => player.cycleRepeat()}>{@html player.repeat === "one" ? SVG.repeatOne(16) : SVG.repeat(16)}</button>
       <button class="iconbtn small" id="plshuffle" title="Shuffle" aria-label="Shuffle" aria-pressed={player.shuffle} class:on={player.shuffle} onclick={() => player.toggleShuffle()}>{@html SVG.shuffle(16)}</button>
       <button class="iconbtn" id="plprev" title="Previous" aria-label="Previous" onclick={() => void player.previous()}>{@html SVG.prev(20)}</button>
       <button class="iconbtn big" id="plplay" title={player.playing ? "Pause" : "Play"} aria-label={player.playing ? "Pause" : "Play"} onclick={() => void player.toggle()}>{@html player.playing ? SVG.pause(14) : SVG.play(14)}</button>
       <button class="iconbtn" id="plnext" title="Next" aria-label="Next" onclick={() => void player.next()}>{@html SVG.next(20)}</button>
+      <button class="iconbtn small" id="plrepeat" title={repeatLabel} aria-label="Repeat" class:on={player.repeat !== "off"} aria-pressed={player.repeat !== "off"} onclick={() => player.cycleRepeat()}>{@html player.repeat === "one" ? SVG.repeatOne(16) : SVG.repeat(16)}</button>
       {#if !hideVolume}
         <button class="iconbtn small" id="plmute" title="Mute" aria-label="Mute" aria-pressed={player.muted} onclick={() => player.toggleMute()}>{@html player.muted ? SVG.mute(16) : SVG.volume(16)}</button>
         <button

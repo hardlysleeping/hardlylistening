@@ -735,8 +735,8 @@ body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-
 
 #player-full:is(.queue-open,.eq-open) .pf-text{margin-top:0}
 
-/* ---- Player backgrounds: neural noise tinted by the album art ---------------
-   Both players draw a generative CPPN field in a WebGL canvas (web/js/player-bg.js),
+/* ---- Player backgrounds: plasma tinted by the album art ---------------
+   Both players draw a dithered plasma field in a WebGL canvas (web/js/player-bg.js),
    coloured from the current cover's palette (or a hue pair from the title). The canvas
    is the bottom layer inside the glass: content sits above it, it takes no pointer
    events, and the dark glass keeps text readable over it. Paused when the surface is
@@ -1018,7 +1018,7 @@ body #player,body #player.on{
 
 body #player.on{display:block;animation:none}
 
-/* The neural-noise canvas is the compact bar's bottom layer too: it inherits the bar's
+/* The plasma canvas is the compact bar's bottom layer too: it inherits the bar's
    rounded top corners and is clipped by the bar's own overflow, so it can never paint a
    stray rectangle around the floating pill. */
 
@@ -1380,6 +1380,20 @@ body #player.on.compact-v2 .qgrip{left:calc(50% + var(--cb-art-w) / 2)}
     --cb-pad:14px;--cb-slot-w:37px;--cb-btn:34px;--cb-glyph:27px;--cb-icon:24px}
 }
 
+/* Shrink only the player. Keeping document padding stable prevents a
+   scroll-height change from immediately reversing the gesture. */
+body #player.on.compact-reduced :is(.ptime,.plwave-seek,#plseek){display:none}
+:root:not([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-reduced{
+  height:80px;
+  #pllike{top:1px}
+  .plsave{bottom:1px}
+}
+@media (prefers-reduced-motion:no-preference){
+  :root:not([data-playerpos="left"],[data-playerpos="right"]) body #player.on{
+    transition:height .18s ease;
+  }
+}
+
 /* ==== Player position (`:root[data-playerpos]`) =============================
    Bottom is the default above. Top flips the same horizontal bar to the top edge;
    left/right dock a vertical compact bar at the side, centred on the screen (never
@@ -1410,334 +1424,98 @@ body #player.on.compact-v2 .qgrip{left:calc(50% + var(--cb-art-w) / 2)}
   padding-top:calc(118px + env(safe-area-inset-top,0px));
   padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
 
+/* The side player is the horizontal bar turned upright. Its length is
+   capped by the usable viewport. Only rows crossing its edges make room. */
 :root:is([data-playerpos="left"],[data-playerpos="right"]){
-  --hl-side-w:176px;
-  --hl-side-offset:10px;
-  --hl-side-gap:12px}
-
-@media (max-width:360px){
+  --hl-side-w:clamp(88px,24vw,106px);
+  --hl-side-offset:8px;
+  --dock-start:calc(env(safe-area-inset-top,0px) + 8px);
+  --dock-end:calc(var(--nav-h,0px) + var(--safe-b,0px) + 8px);
+  --dock-length:min(calc(100vw - 28px),calc(100dvh - var(--dock-start) - var(--dock-end)));
+  --dock-space:calc(var(--hl-side-offset) + var(--hl-side-w) + 6px);
+}
+@media(min-width:761px){
   :root:is([data-playerpos="left"],[data-playerpos="right"]){
-    --hl-side-w:148px;
-    --hl-side-offset:8px;
-    --hl-side-gap:8px}}
-
-@media (min-width:761px){
-  :root:is([data-playerpos="left"],[data-playerpos="right"]){
-    --hl-side-w:204px;
-    --hl-side-offset:16px;
-    --hl-side-gap:16px}}
-
-:root[data-playerpos="left"] body:has(#player.on){
-  padding-left:calc(var(--hl-side-offset) + var(--hl-side-w) + var(--hl-side-gap) + env(safe-area-inset-left,0px));
-  padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
-
-:root[data-playerpos="right"] body:has(#player.on){
-  padding-right:calc(var(--hl-side-offset) + var(--hl-side-w) + var(--hl-side-gap) + env(safe-area-inset-right,0px));
-  padding-bottom:calc(24px + var(--nav-h,0px) + var(--safe-b,0px))}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player,
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on{
-  top:50%;
-  bottom:auto;
-  left:var(--hl-side-offset);
-  right:auto;
-  width:var(--hl-side-w);
-  max-width:none;
-  height:auto;
-  max-height:calc(100dvh - 24px);
-  margin:0;
-  padding:0 0 52px;
-  transform:translateY(-50%);
-  transform-origin:center;
-  border-width:1px;
-  border-style:solid;
-  border-color:var(--glass-edge,var(--line));
-  border-radius:16px;
-  overflow:visible}
-
-:root[data-playerpos="right"] body #player,
+    --dock-length:min(1072px,calc(100vw - 48px),calc(100dvh - var(--dock-start) - var(--dock-end)));
+  }
+}
+:root[data-playerpos="left"] body #player.on{
+  left:calc(var(--hl-side-offset) + env(safe-area-inset-left,0px)); right:auto; --dock-arrow:90deg;
+}
 :root[data-playerpos="right"] body #player.on{
-  left:auto;
-  right:var(--hl-side-offset)}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2{
-  display:block;
-  grid-template-columns:none;
-  grid-template-rows:none;
-  grid-template-areas:none}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plartwrap{
-  display:block;
-  position:relative;
-  inset:auto;
-  width:100%;
-  height:auto;
-  aspect-ratio:1 / 1;
-  justify-self:auto;
-  align-self:auto;
-  margin:0;
-  border-radius:15px 15px 0 0;
-  overflow:hidden}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plmeta{
-  position:relative;
-  inset:auto;
-  margin:6px 10px 2px;
-  padding:0;
-  min-width:0;
-  max-width:none;
-  display:block;
-  text-align:center;
-  z-index:2}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .pctrl{
-  position:relative;
-  inset:auto;
-  height:44px;
-  margin:0 2px;
-  padding:0;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  pointer-events:auto;
-  z-index:2}
-
-/* The album/artist/playlist hero art is sized from the viewport (56vw on a phone); when the
-   library column is narrower than that, it must shrink to the column instead of pushing the
-   whole page wide. */
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body .player-shell .hero .hart{
-  max-width:100%}
-
-/* The queue tab hangs off the bar instead of floating above a vertical one. */
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on .qgrip{
-  top:auto;
-  bottom:-18px;
-  left:50%;
-  transform:translateX(-50%);
-  border-top:0;
-  border-bottom:1px solid var(--line);
-  border-radius:0 0 9px 9px}
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on .qgrip span{transform:rotate(180deg)}
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.queue-shown .qgrip span{transform:rotate(0deg)}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans{
-  width:100%;
-  margin:0;
-  transform:none;
-  justify-content:center;
-  gap:0}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans .iconbtn{
-  width:22px;
-  height:22px;
-  min-width:22px;
-  min-height:22px}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plprev,
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plnext{
-  width:24px;
-  height:24px;
-  min-width:24px;
-  min-height:24px;
-  margin:0}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plplay{
-  width:28px;
-  height:28px;
-  min-width:28px;
-  min-height:28px;
-  margin:0 1px}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pllike{
-  position:absolute;
-  top:6px;
-  right:6px;
-  left:auto;
-  width:28px;
-  height:28px;
-  min-width:0;
-  min-height:0;
-  margin:0;
-  padding:0;
-  display:grid;
-  place-items:center;
-  border-radius:50%;
-  background:rgba(10,10,14,.48);
-  color:#fff;
-  font-size:20px;
-  line-height:1;
-  -webkit-backdrop-filter:blur(8px);
-  backdrop-filter:blur(8px);
-  z-index:4}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pllike.on{
-  color:#ff5c8a}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave{
-  position:absolute;
-  top:6px;
-  left:6px;
-  right:auto;
-  bottom:auto;
-  width:28px;
-  height:28px;
-  margin:0;
-  padding:0;
-  display:grid;
-  place-items:center;
-  background:none;
-  z-index:4}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave .keep-control{
-  width:100%;
-  height:100%;
-  border-radius:50%;
-  background:rgba(10,10,14,.48);
-  color:#fff;
-  -webkit-backdrop-filter:blur(8px);
-  backdrop-filter:blur(8px);
-  opacity:1}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave .keep-control.on{
-  color:var(--accent)}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plsave .keep-control.armed{
-  color:var(--err,#ff6b6b)}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptime{
-  position:absolute;
-  bottom:4px;
-  width:40px;
-  margin:0;
-  font-size:10.5px;
-  z-index:2}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pltime{
-  left:6px;
-  right:auto}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pldur{
-  right:6px;
-  left:auto}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plseek{
-  position:absolute;
-  left:8px;
-  right:8px;
-  bottom:20px;
-  width:auto;
-  min-width:0;
-  height:30px;
-  margin:0;
-  z-index:1}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .plwave-seek{
-  position:absolute;
-  left:8px;
-  right:auto;
-  bottom:20px;
-  width:calc(100% - 16px);
-  height:30px;
-  z-index:1}
-
-@media (max-width:360px){
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans .iconbtn{
-    width:19px;
-    height:19px;
-    min-width:19px;
-    min-height:19px}
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plprev,
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plnext{
-    width:20px;
-    height:20px;
-    min-width:20px;
-    min-height:20px}
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plplay{
-    width:24px;
-    height:24px;
-    min-width:24px;
-    min-height:24px}
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #pllike{
-    font-size:18px}}
-
-@media (min-width:761px){
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 .ptrans .iconbtn{
-    width:24px;
-    height:24px;
-    min-width:24px;
-    min-height:24px}
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plprev,
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plnext{
-    width:28px;
-    height:28px;
-    min-width:28px;
-    min-height:28px}
-  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-v2 #plplay{
-    width:32px;
-    height:32px;
-    min-width:32px;
-    min-height:32px}}
-
-/* Side placement leaves the library a narrow column (around 160 px on a 390 phone and
-   about 124 px at 320). While the bar is on, every library view has to fit that column
-   instead of running under the bar: grid walls drop their fixed minimum, layout controls
-   stack into rows instead of pinning over each other, and detail buttons wrap. */
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .plgrid{
-  grid-template-columns:repeat(auto-fill,minmax(min(198px,100%),1fr))}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .albumgrid{
-  grid-template-columns:repeat(auto-fill,minmax(min(140px,100%),1fr))}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout{
-  flex-wrap:wrap;
-  row-gap:6px;
-  padding-bottom:2px}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout #layoutseg{
-  position:static;
-  transform:none;
-  margin:0 auto;
-  order:1}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout .libtoolright{
-  position:static;
-  transform:none;
-  margin-left:auto;
-  order:2}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .liblayout .density{
-  position:static;
-  transform:none;
-  margin:0 auto;
-  order:3;
-  flex:1 1 100%;
-  justify-content:center}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts{
-  justify-content:center}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts > *{
-  max-width:100%}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts > button,
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hacts > .offline-state{
-  white-space:normal;
-  overflow-wrap:anywhere;
-  text-align:center}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hsub{
-  overflow-wrap:anywhere}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hedit{
-  flex-wrap:wrap}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hedit > *{
-  max-width:100%}
-
-:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .hero .hedit > button{
-  white-space:normal;
-  overflow-wrap:anywhere;
-  text-align:center}
+  right:calc(var(--hl-side-offset) + env(safe-area-inset-right,0px)); left:auto; --dock-arrow:-90deg;
+}
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on{
+  position:fixed; top:var(--dock-start); bottom:var(--dock-end);
+  width:var(--hl-side-w); height:var(--dock-length); margin:auto 0;
+  transform:none; padding:0 0 4px; border:1px solid var(--glass-edge,var(--line)); border-radius:18px;
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  grid-template-rows:minmax(0,2fr) 49px minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) 36px auto 36px 24px 15px 36px;
+  gap:0; align-items:center; justify-items:center;
+  #plartwrap, #plmeta, #pllike, .plsave, .ptime, #plseek, .plwave-seek, .qgrip{
+    position:relative; inset:auto; margin:0; transform:none; min-width:0;
+  }
+  #plartwrap{
+    grid-area:1/1/2/-1; width:100%; height:100%; border-radius:17px 17px 0 0;
+    -webkit-mask-image:linear-gradient(black 65%,transparent);
+    mask-image:linear-gradient(black 65%,transparent);
+  }
+  #plmeta{grid-area:2/1/3/-1; width:calc(100% - 10px); text-align:center}
+  #pltitle{font-size:12px; line-height:17px}
+  #plsub{font-size:10px;display:grid;grid-template-columns:minmax(0,1fr);line-height:13px}
+  #plsub .psub-sep{display:none}
+  #plsub :is(.psub-a,.psub-b){width:100%;max-width:100%;text-align:center}
+  .pctrl,.ptrans{display:contents}
+  .ptrans .iconbtn, #pllike, .plsave{
+    width:36px; height:36px; min-height:0; min-width:0; max-height:100%; margin:0;
+    pointer-events:auto; z-index:3;
+  }
+  #plprev{grid-area:3/1/4/-1;align-self:end}
+  #plplay{grid-area:4/1/5/-1;width:clamp(36px,5dvh,48px);height:auto;aspect-ratio:1}
+  #plnext{grid-area:5/1/6/-1;align-self:start}
+  #plshuffle{grid-area:6/1}
+  #plrepeat{grid-area:6/2}
+  #plmute{grid-area:7/1}
+  #plvolmore{grid-area:7/2}
+  .plsave{grid-area:8/1}
+  #pllike{grid-area:8/2}
+  #plseek,.plwave-seek{grid-area:9/1/10/-1; width:calc(100% - 12px); height:24px}
+  &.compact-reduced{
+    height:calc(var(--dock-length) - 39px);
+    grid-template-rows:minmax(0,2fr) 49px minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr) 36px auto 36px 0 0 36px;
+  }
+  #pltime{grid-area:10/1}
+  #pldur{grid-area:10/2}
+  .ptime{width:100%;font-size:10px}
+  .qgrip{grid-area:11/1/12/-1;width:calc(100% - 12px);height:32px;border:0;border-radius:12px;font-size:12px}
+  .qgrip span{transform:rotate(var(--dock-arrow))}
+  &.queue-shown .qgrip span{transform:rotate(calc(var(--dock-arrow) + 180deg))}
+}
+@media (max-height:520px), (max-width:374px){
+  :root:is([data-playerpos="left"],[data-playerpos="right"]){ --hl-side-w:106px }
+  :root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on{
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    grid-template-rows:minmax(0,1fr) 45px 33px 36px 33px 22px 15px 32px;
+    &.compact-reduced{
+      height:calc(var(--dock-length) - 37px);
+      grid-template-rows:minmax(0,1fr) 45px 33px 36px 33px 0 0 32px;
+    }
+    #plprev{grid-area:3/2}
+    #plplay{grid-area:4/2;width:34px}
+    #plnext{grid-area:5/2}
+    #plshuffle{grid-area:3/1}
+    #plrepeat{grid-area:3/3}
+    #plmute{grid-area:4/1}
+    #plvolmore{grid-area:4/3}
+    .plsave{grid-area:5/1}
+    #pllike{grid-area:5/3}
+    #plseek,.plwave-seek{grid-area:6/1/7/-1;height:22px}
+    #pltime{grid-area:7/1/8/3;justify-self:start}
+    #pldur{grid-area:7/2/8/4;justify-self:end}
+    .ptime{width:44px}
+    .qgrip{grid-area:8/1/9/-1;height:30px}
+  }
+}
 
 /* ==== Client-side waveform: three compact placements, three fullscreen ones ======
    Everything is drawn from one AnalyserNode fed by the audio element, so nothing is

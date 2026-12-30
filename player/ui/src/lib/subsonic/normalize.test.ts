@@ -8,3 +8,9 @@ it("uses the same label for unknown albums and their tracks", () => {
   expect(toSong({ ...raw, album: "Unknown Pleasures" })?.album).toBe("Unknown Pleasures");
   expect(toAlbum({ ...raw, artist: "" })?.name).toBe("Unknown");
 });
+
+it("reads a track's bookmark position when the server sends one", () => {
+  expect(toSong({ id: "1", title: "Song", bookmarkPosition: "12500" })?.bookmarkPosition).toBe(12500);
+  expect(toSong({ id: "1", title: "Song", bookmarkPosition: 42000 })?.bookmarkPosition).toBe(42000);
+  expect(toSong({ id: "1", title: "Song" })?.bookmarkPosition).toBeUndefined();
+});

@@ -176,37 +176,46 @@
 </div>
 
 <style>
+  /* The sign-in page has no bottom navigation or player bar, so the host's body padding
+     would leave a strip of the page-art glow showing under the screen. */
+  :global(body:has(.connect-screen)) {
+    padding-bottom: 0;
+  }
+
   /* The page frame the host's `connect.html` gets from its own `body`. */
   .connect-screen {
-    min-height: 100vh;
+    min-height: 100dvh;
     background: var(--bg);
     color: var(--text);
     font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     display: grid;
     place-items: center;
-    padding: 24px;
-    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    padding: calc(env(safe-area-inset-top, 0px) + 24px) 18px calc(env(safe-area-inset-bottom, 0px) + 28px);
     touch-action: manipulation;
   }
 
   .connect-card {
     width: 100%;
-    max-width: 380px;
+    max-width: 390px;
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 22px;
+    border-radius: 20px;
+    padding: 26px 22px 22px;
+    box-shadow: 0 24px 60px -36px rgba(0, 0, 0, 0.75);
   }
 
   .brand {
-    font-size: 19px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-size: 23px;
+    font-weight: 750;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
   }
 
   /* Quiet, but always present: the first question about a failed sign-in is which build it is. */
   .build {
-    margin: 0;
+    margin: 10px 0 0;
+    padding: 0;
+    border: 0;
     font-size: 11px;
     color: var(--dim);
     text-align: right;
@@ -218,52 +227,88 @@
   }
 
   main h1 {
-    font-size: 15px;
-    font-weight: 600;
-    margin: 18px 0 6px;
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+    margin: 18px 0 8px;
   }
 
   main p {
-    margin: 0 0 14px;
+    margin: 0 0 18px;
     color: var(--dim);
-    font-size: 13px;
+    font-size: 13.5px;
+    line-height: 1.55;
   }
 
   label {
     display: block;
-    font-size: 11px;
-    letter-spacing: 0.08em;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--dim);
-    margin: 12px 0 6px;
+    margin: 14px 0 7px;
   }
 
-  /* base.css names text and number inputs; a password field is the same control. */
-  input[type="password"] {
-    background: var(--panel);
+  #connect-form input {
+    display: block;
+    background: var(--panel2);
     border: 1px solid var(--line);
     color: var(--text);
-    border-radius: 10px;
-    padding: 11px 12px;
+    border-radius: 12px;
+    padding: 0 14px;
     font: inherit;
+    font-size: 16px;
     width: 100%;
-    min-height: 42px;
+    min-height: 48px;
     outline: none;
     -webkit-user-select: text;
     user-select: text;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
   }
 
-  input:focus {
+  #connect-form input::placeholder {
+    color: var(--dim);
+    opacity: 0.75;
+  }
+
+  #connect-form input:focus {
     border-color: var(--accent);
+    background: var(--bg);
   }
 
-  button[type="submit"] {
+  #connect-form button[type="submit"] {
     width: 100%;
-    margin-top: 16px;
+    min-height: 48px;
+    margin-top: 20px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--accent);
+    color: #08231a;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.005em;
+    transition: filter 0.15s ease, transform 0.12s ease;
+  }
+
+  #connect-form button[type="submit"]:not(:disabled):hover {
+    filter: brightness(1.05);
+  }
+
+  #connect-form button[type="submit"]:not(:disabled):active {
+    transform: scale(0.985);
+  }
+
+  #connect-form button[type="submit"]:disabled {
+    opacity: 0.55;
+    cursor: default;
   }
 
   .msg {
-    margin-top: 14px;
+    margin-top: 12px;
     font-size: 13px;
     line-height: 1.45;
     min-height: 1em;
@@ -282,14 +327,15 @@
   .saved {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin: 4px 0 0;
+    gap: 8px;
+    margin: 6px 0 0;
   }
 
   .saved-title {
     margin: 0 0 2px;
-    font-size: 11px;
-    letter-spacing: 0.08em;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--dim);
   }
@@ -297,7 +343,7 @@
   .saved-row {
     display: flex;
     align-items: stretch;
-    gap: 6px;
+    gap: 8px;
     width: 100%;
   }
 
@@ -308,11 +354,12 @@
     align-items: flex-start;
     gap: 2px;
     min-width: 0;
-    padding: 10px 12px;
+    min-height: 52px;
+    padding: 10px 14px;
     text-align: left;
-    background: var(--panel);
+    background: var(--panel2);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 12px;
     color: var(--text);
     font: inherit;
     cursor: pointer;
@@ -340,9 +387,9 @@
     flex: 0 0 74px;
     width: 74px;
     padding: 0 6px;
-    background: var(--panel);
+    background: var(--panel2);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 12px;
     color: var(--dim);
     font: inherit;
     font-size: 12px;
@@ -365,40 +412,43 @@
   }
 
   .saved-name {
-    font-size: 13.5px;
+    font-size: 14px;
+    font-weight: 600;
     /* An address has no spaces, so it has no break opportunity of its own: without this a long
        one sets the width of the whole card and the screen scrolls sideways. */
     overflow-wrap: anywhere;
   }
 
   .saved-server {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--dim);
     overflow-wrap: anywhere;
   }
 
   .saved-or {
-    margin: 14px 0 0;
-    font-size: 11px;
-    letter-spacing: 0.08em;
+    margin: 16px 0 0;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--dim);
   }
 
   .local-entry {
-    margin-top: 18px;
-    padding-top: 16px;
+    margin-top: 20px;
+    padding-top: 18px;
     border-top: 1px solid var(--line);
   }
 
   .local-open {
     width: 100%;
-    min-height: 42px;
-    background: var(--panel);
+    min-height: 46px;
+    background: var(--panel2);
     border: 1px solid var(--line);
-    border-radius: 10px;
+    border-radius: 12px;
     color: var(--text);
     font: inherit;
+    font-weight: 600;
     cursor: pointer;
   }
 
@@ -420,9 +470,19 @@
 
   .fine {
     margin: 18px 0 0;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
     color: var(--dim);
     font-size: 11.5px;
-    line-height: 1.45;
+    line-height: 1.55;
+  }
+
+  .fine.build {
+    margin: 10px 0 0;
+    padding: 0;
+    border: 0;
+    text-align: right;
+    opacity: 0.8;
   }
 
   @media (max-width: 760px) {

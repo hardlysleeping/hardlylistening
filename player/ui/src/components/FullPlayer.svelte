@@ -917,13 +917,27 @@
      could not move. The drag is ported now (`discDown`/`discMove`/`discUp`), so the override is
      gone and the record reads as the thing it is: a keyboard slider that also answers a finger. */
 
-  /* Under the title, and only when there is something to say: the visual baselines are captured
-     without one, so this adds no pixel to the surfaces they pin. */
-  /* A short portrait phone has room for the disc above the controls. Keep
-     the compact landscape sizing for wide screens. */
-  @media (orientation: portrait) and (max-height: 640px) {
-    #player-full .pf-body { justify-content: center; gap: 8px; }
-    #player-full .pf-stage { width: min(75vw, calc(100dvh - 300px)); }
+  /* Reserve the phone insets outside the panel once. Use the remaining
+     height to size the record so the controls always have their own space. */
+  @media (orientation: portrait) and (max-width: 760px), (max-height: 640px) {
+    #player-full {
+      --phone-top: var(--safe-t, env(safe-area-inset-top, 0px));
+      --phone-bottom: var(--safe-b, env(safe-area-inset-bottom, 0px));
+      --pf-panel-h: calc(100dvh - var(--phone-top) - var(--phone-bottom) - clamp(24px, 6dvh, 52px));
+      box-sizing: border-box;
+      padding-block: var(--phone-top) var(--phone-bottom);
+    }
+    #player-full .pf-panel { padding-block: 4px 12px; }
+    /* Keep the art layers, but mask the library beneath them even when
+       WebKit skips the backdrop blur on a composited panel. */
+    :global(html #app) #player-full .pf-panel { background-color: var(--bg); }
+    #player-full .pf-tab { margin-top: 0; flex: none; }
+    #player-full .pf-body { justify-content: center; gap: clamp(6px, 1.4dvh, 14px); padding-top: 0; }
+    #player-full .pf-stage { width: min(100%, 520px, calc(var(--pf-panel-h) - 350px)); }
+  }
+  @media (max-height: 640px) {
+    #player-full .pf-stage { width: min(75vw, calc(var(--pf-panel-h) - 260px)); min-width: 0; }
+    #player-full .pf-body { gap: 4px; }
   }
 
   .pf-error {

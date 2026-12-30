@@ -11,12 +11,14 @@ Six claims, and the way each is derived rather than remembered:
   * **The window loads that build.** `tauri.conf.json` names `../ui/dist` as its front end, and
     every file the entry document asks for resolves inside the tree. A dangling reference is how
     a missing module ships as a blank window.
-  * **The build names no private API path, except the two social reads.** The player talks
+  * **The build names no private API path, except the two social reads and the anonymous
+    cover capability.** The player talks
     Subsonic (`/rest/…`) to whatever server it was given; this server's own `/api/…` routes are
     not part of that contract, and a player that knew them would be a second client of one
     implementation. Social is the one exception, on purpose and narrow: the capability document
     and the activity feed (`sdk/capabilities.py`, `sdk/social.py`), both public reads, both
-    derived at test time. Everything else — every Repository route `api/v1.py` registers, every
+    derived at test time, plus the anonymous digest cover route (`httpd/gate.py`) that iOS
+    needs to fetch lock-screen artwork outside the page session. Everything else — every Repository route `api/v1.py` registers, every
     social write, every acquisition endpoint in `web/js/repo-discovery.js` — stays forbidden.
   * **No retired offline or acquisition machinery survives.** The ten `offline_*` commands, `downloadUrl`,
     the `/download` route, and the old shell modules are named in a list and searched for in the
@@ -74,14 +76,16 @@ API_PATH = re.compile(r'/api/[A-Za-z0-9_./%${}+=&?-]*')
 REST_PATH = re.compile(r'/rest/([A-Za-z0-9]+)')
 #: The Subsonic endpoints the player may name. `uploadHardlyImport` is the one Rust-only route.
 EXPECTED_REST_ENDPOINTS = (
-    'commentHardlyShare', 'createHardlyShare', 'createPlaylist', 'getAlbum',
-    'getAlbumList2', 'getArtist', 'getArtists', 'getCoverArt',
-    'getHardlyActivity', 'getHardlyHistory', 'getHardlyIncognito',
-    'getHardlyMemberProfile', 'getHardlyShare', 'getLyricsBySongId', 'getNowPlaying',
-    'getOpenSubsonicExtensions', 'getPlayQueue', 'getPlaylist', 'getPlaylists',
-    'getRandomSongs', 'getSong', 'getStarred2', 'likeHardlyShareComment', 'ping',
-    'savePlayQueue', 'scrobble', 'search3', 'setHardlyIncognito', 'star', 'stream',
-    'unstar', 'updatePlaylist', 'uploadHardlyImport', 'voteHardlyShare',
+    'commentHardlyShare', 'commentHardlySocial', 'createBookmark', 'createHardlyShare',
+    'createPlaylist', 'deleteBookmark', 'getAlbum', 'getAlbumList2', 'getArtist',
+    'getArtists', 'getBookmarks', 'getCoverArt', 'getHardlyActivity', 'getHardlyHistory',
+    'getHardlyIncognito', 'getHardlyMemberProfile', 'getHardlyMenus', 'getHardlyPins', 'getHardlyShare',
+    'getHardlySocial', 'getLyricsBySongId', 'getNowPlaying', 'getOpenSubsonicExtensions',
+    'getPlayQueue', 'getPlaylist', 'getPlaylists', 'getRandomSongs', 'getSong',
+    'getStarred2', 'likeHardlyShareComment', 'likeHardlySocialComment', 'ping',
+    'savePlayQueue', 'scrobble', 'search3', 'setHardlyIncognito', 'setHardlyMenus', 'setHardlyPin',
+    'star', 'stream', 'unstar', 'updatePlaylist', 'uploadHardlyImport',
+    'voteHardlyShare', 'voteHardlySocial',
 )
 #: What the local-library commands may take beyond Tauri handles.
 EXPECTED_LOCAL_COMMANDS = {
@@ -107,6 +111,9 @@ SOCIAL_PATH = re.compile(r"^(CAPABILITIES_PATH|ACTIVITY_PATH)\s*=\s*'([^']+)'", 
 #: build that named one of these would be reaching for a credential it does not have.
 MEMBER_ROUTES = ('/api/boost', '/api/social', '/api/member',
                  '/api/v1/social/comments', '/api/v1/social/summary')
+#: The server's anonymous cover capability: the 32-char digest is the secret, so a phone's
+#: lock-screen artwork fetch can use it outside the page's cookie jar. Validated live below.
+PUBLIC_ART_ROUTE = '/api/art/'
 TRAILING = '.,;:)]}>"\'`…'
 #: A player must not carry any of these. Deliberately not the bare word "download": the connect
 #: screen says "nothing is downloaded here", which is true and is not machinery.
@@ -298,6 +305,9 @@ def social_routes():
         raise AssertionError('sdk/capabilities.py names a document the HTTP layer does not answer')
     if declared['ACTIVITY_PATH'] not in read(API_SOURCE):
         raise AssertionError('sdk/social.py names a feed api/v1.py does not register')
+    if not any(PUBLIC_ART_ROUTE in read(path) for path in HTTP_SOURCES):
+        raise AssertionError('the anonymous cover route moved or was removed')
+    allowed.add(PUBLIC_ART_ROUTE)
     return allowed
 
 
@@ -625,9 +635,11 @@ class PlayerBuild(unittest.TestCase):
         self.assertEqual(repo_routes(), ('/api/v1/repo/artist', '/api/v1/repo/releases',
                                          '/api/v1/repo/snapshot', '/api/v1/repo/subscriptions',
                                          '/api/v1/repo/tracks'))
-        # The social whitelist is two reads and no writes, from the server's own constants.
+        # The public whitelist is two social reads plus the anonymous cover capability,
+        # and no member write, from the server's own sources.
         self.assertEqual(social_routes(), {'/api/v1/capabilities',
-                                           '/api/v1/social/activity'})
+                                           '/api/v1/social/activity',
+                                           '/api/art/'})
 
 
 if __name__ == '__main__':

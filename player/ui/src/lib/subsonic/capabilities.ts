@@ -25,6 +25,7 @@ export const EXTENSIONS = {
   hardlyShare: "hardlyShare",
   hardlySocial: "hardlySocial",
   hardlyPins: "hardlyPins",
+  hardlyMenus: "hardlyMenus",
 } as const;
 
 /** How many albums one `getAlbumList2` page asks for. Servers cap this; it is a request, not a promise. */

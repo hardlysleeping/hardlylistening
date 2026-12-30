@@ -20,6 +20,29 @@
   display:block
 }
 
+/* The compact queue is a sibling of the player. The fullscreen queue
+   lives inside the disc panel and keeps its own animation and scrolling. */
+:root[data-playerpos] #player ~ #playback-panel[data-player-queue]{
+  max-height:calc(100dvh - 148px - var(--nav-h,0px) - var(--safe-b,0px) - env(safe-area-inset-top,0px));
+  overflow:auto; overscroll-behavior:contain; z-index:61;
+  background:var(--panel); color:var(--text);
+}
+:root[data-playerpos="top"] #player ~ #playback-panel[data-player-queue]{
+  top:calc(124px + env(safe-area-inset-top,0px)); bottom:auto;
+}
+:root:is([data-playerpos="left"],[data-playerpos="right"]) #player ~ #playback-panel[data-player-queue]{
+  --pq-x:0%; transform:none; animation:none;
+  top:auto; bottom:max(var(--dock-end),calc((100dvh - var(--dock-length) - var(--dock-start) + var(--dock-end))/2));
+  width:min(360px,calc(100vw - var(--dock-space) - 8px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px)));
+  max-height:var(--dock-length);
+}
+:root[data-playerpos="left"] #player ~ #playback-panel[data-player-queue]{
+  left:calc(var(--dock-space) + env(safe-area-inset-left,0px));right:auto;
+}
+:root[data-playerpos="right"] #player ~ #playback-panel[data-player-queue]{
+  right:calc(var(--dock-space) + env(safe-area-inset-right,0px));left:auto;
+}
+
 body.fullplayer #playback-panel{
   --pq-x:0%;
   left:8px;

@@ -133,7 +133,7 @@
     return () => root.removeProperty("--player-art");
   });
 
-  // The multi-colour glow (--glow-1/2/3) is published by the shared neural-noise controller
+  // The multi-colour glow (--glow-1/2/3) is published by the shared plasma controller
   // from the exact shader palette, so every surface follows the same sampled colours.
 
   // Every load milestone re-tags: WebKit drops the lock-screen tag when an element detaches its
@@ -478,6 +478,7 @@
       standalone={session.standalone}
       canUpload={canUpload}
       accountId={session.activeId ?? ""}
+      menuServer={session.server?.extensions.includes(EXTENSIONS.hardlyMenus) ? session.client : null}
       {who}
       {name}
       released={`v${APP_VERSION}`}

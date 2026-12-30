@@ -893,6 +893,34 @@ describe("now-playing metadata milestones", () => {
     expect(server.cover).not.toHaveBeenCalledWith("art-a", 300);
   });
 
+  it("falls back to album artwork when the cover URL cannot be decoded", async () => {
+    const { player } = store(okServer());
+    const source = vi.fn(async (id?: string) => id === "album" ? "album.jpg" : "broken.jpg");
+    player.useCoverSource(source);
+    await player.playQueue([{ id: "a", title: "A", coverArt: "art", albumId: "album" }], 0);
+    await vi.waitFor(() => expect(player.cover).toBe("broken.jpg"));
+    await player.recoverCover("broken.jpg");
+    expect(player.cover).toBe("album.jpg");
+    await player.recoverCover("broken.jpg");
+    expect(player.cover).toBe("album.jpg");
+    await player.recoverCover("album.jpg");
+    expect(player.cover).toBeNull();
+  });
+
+  it("ignores a late artwork retry after the song changes", async () => {
+    const { player } = store(okServer());
+    let finish!: (url: string) => void;
+    player.useCoverSource(async (id, size) => size === 300
+      ? new Promise<string>(resolve => { finish = resolve; }) : id ?? null);
+    await player.playQueue([{ id: "a", title: "A", coverArt: "one" }, { id: "b", title: "B", coverArt: "two" }], 0);
+    await vi.waitFor(() => expect(player.cover).toBe("one"));
+    const retry = player.recoverCover("one");
+    await player.next();
+    finish("stale.jpg");
+    await retry;
+    await vi.waitFor(() => expect(player.cover).toBe("two"));
+  });
+
   it("keeps artwork when the next song is on the same album", async () => {
     const { player } = store(okServer());
     player.useCoverSource(async () => "data:image/png;base64,AA==");

@@ -107,3 +107,17 @@
 .mixed-pinned.collapsed{background:none;border:0;border-radius:0;padding:0;box-shadow:none}
 .mixed-pinned.collapsed .pinbody{display:none}
 #view-library .mixed-pinned.collapsed{padding:0;margin:2px auto 4px;max-width:none;width:100%}
+
+/* The menu editor is shared with the player Settings page. */
+.menu-editor { display:grid; gap:14px; min-width:0; color:var(--text) }
+.menu-editor p { margin:0; font-size:13px; color:var(--dim) }
+.menu-editor fieldset { min-width:0; padding:0; margin:0; border:0 }
+.menu-editor legend { font-size:14px; font-weight:650; padding:0 0 6px }
+.menu-editor fieldset > div { display:flex; align-items:center; gap:4px; border-top:1px solid var(--line) }
+.menu-editor fieldset span { flex:1; font-size:14px }
+.menu-editor fieldset button { flex:0 0 44px; height:44px; padding:0; border:0; background:transparent; color:var(--text); font-size:20px; cursor:pointer }
+.menu-editor fieldset button:disabled { opacity:.24; cursor:default }
+.menu-editor fieldset button:enabled:is(:hover,:focus-visible) { color:var(--accent); background:var(--panel2) }
+#menu-settings { width:min(420px,94vw); max-height:80dvh; padding:0; overflow:auto }
+#menu-settings .menu-editor { padding:14px 18px 18px }
+#menu-settings .dlg-head { position:sticky; top:0; background:var(--panel); z-index:1 }

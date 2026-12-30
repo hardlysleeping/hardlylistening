@@ -16,7 +16,26 @@
 .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
   margin-bottom:12px;overflow:hidden}
 
-.card-head{display:flex;gap:12px;padding:12px;align-items:center}
+.card-head{display:flex;gap:14px;padding:16px;align-items:center}
+#list .card-head .actions{max-width:50%}
+.download-placeholder{display:grid;place-items:center;color:var(--dim);font-size:24px}
+#list .actions button,.download-manage button{min-height:40px}
+#list .check-songs{color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,var(--panel));
+  border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line));font-weight:600}
+#list .check-songs:disabled{opacity:.65;cursor:progress}
+.check-result:not(:empty){padding:0 16px 14px;color:var(--accent);font-size:13px;overflow-wrap:anywhere}
+.check-result.failed{color:var(--err)}
+.download-manage{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
+.download-manage button{font-size:13px}
+@media(max-width:760px){
+  #list .card-head{display:grid;grid-template-columns:48px minmax(0,1fr);gap:12px;padding:14px}
+  #list .card-head .art{width:48px;height:48px}
+  #list .card-head .meta:only-child,#list .card-head .actions{grid-column:1/-1;max-width:none}
+  #list .card-head .actions{border:0;padding:0;justify-content:flex-start}
+  #list .actions button{flex:1 0 auto;min-height:44px}
+  .download-manage{justify-content:flex-start}
+
+}
 
 /* The playlist the worker is actually on: accent edge plus a live line naming the
    track, so a queue of cards cannot be mistaken for a stalled one. */
@@ -142,6 +161,14 @@
 .trow button{padding:3px 7px;font-size:12px;border-radius:7px}
 
 .trow input{width:100%;padding:5px 8px;font-size:12.5px}
+@media(max-width:760px){
+  .trow{flex-wrap:wrap;gap:6px;padding:10px 12px}
+  .trow .name{flex-basis:calc(100% - 52px)}
+  .trow .state{flex:1 1 auto;white-space:normal;overflow-wrap:anywhere}
+  .trow .why{flex-basis:100%;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .trow button{min-height:40px;min-width:40px}
+  .trow input{font-size:16px}
+}
 
 .logs{margin-top:18px;background:var(--panel);border:1px solid var(--line);
   border-radius:var(--radius);overflow:hidden}
@@ -166,7 +193,6 @@
 }
 
 @media (max-width:640px){
-  .trow .why{display:none}
   .trow .tprog{display:none}
   .now .nnum{margin-left:0;width:100%}
 }
@@ -181,7 +207,7 @@
 
 @media(max-width:720px){
 .addbox{flex-wrap:wrap}
-.addbox textarea{flex:1 1 220px}
+.addbox textarea{flex:1 1 auto;min-width:0;min-height:46px;font-size:16px}
 }
 
 .qstrip{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
@@ -192,11 +218,20 @@
 
 #qsearch .addbox{margin-bottom:10px}
 
-#qsearch #songsearch{flex:1 1 260px;min-width:0}
+#qsearch #songsearch{flex:1 1 auto;min-width:0}
 
 .revgroup{border:1px solid var(--line);border-radius:14px;background:var(--panel);margin-bottom:12px;overflow:hidden}
 
 .revhead{display:flex;align-items:baseline;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line)}
+
+.review-filters{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;margin-bottom:12px}
+.review-filters :is(input,select,button){min-width:0;min-height:44px;font-size:16px}
+.review-filters :is(input,select){width:100%;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+#qrev-summary:not(:empty){margin:0 0 12px}
+@media(max-width:600px){
+  .review-filters{grid-template-columns:minmax(0,1fr) auto}
+  #qrev-query{grid-column:1/-1}
+}
 
 .revtitle{font-weight:600;font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 

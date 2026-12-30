@@ -1,4 +1,4 @@
-/* The neural-noise player background controller is the site's own classic script
+/* The plasma player background controller is the site's own classic script
    (`web/js/player-bg.js`), bundled here so both surfaces share one shader, one palette
    sampler and one pause/resize policy. This module only gives the window global a type. */
 

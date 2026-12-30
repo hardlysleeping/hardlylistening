@@ -37,9 +37,9 @@ export const SVG = {
   /* Offline keeps: a download into the device, a completed download, and a retry after a
      failure. The player's keep button uses the same 16-20 px optical size as its neighbours. */
   download: (s: number) =>
-    `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10"/><path d="m8 10 4 4 4-4"/><path d="M5 18.5h14"/></svg>`,
+    `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/><path d="M3 16v4h18v-4"/></svg>`,
   downloaded: (s: number) =>
-    `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.25" fill="currentColor" stroke="none"/><path d="m8.2 12.3 2.6 2.6 5-5.1" fill="none" stroke="var(--bg, #0c0c11)" stroke-width="2"/></svg>`,
+    `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="currentColor" stroke="none"/><path d="m8.2 12.3 2.6 2.6 5-5.1" fill="none" stroke="var(--bg, #0c0c11)" stroke-width="2"/></svg>`,
   retry: (s: number) =>
     `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.35-5.65"/><path d="M20 4.5v3.5h-3.5"/></svg>`,
   /* Like toggle: one clean outline heart; the button's `.on` state fills it with the accent. */

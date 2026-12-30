@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Cover from "./Cover.svelte";
   import type { Library } from "../lib/library/store.svelte";
   import type { HardlyPin } from "../lib/hardly/pins";
   import type { Song } from "../lib/subsonic";
@@ -37,142 +38,100 @@
     if (pin.song) return pin.song.title || "Untitled";
     return pin.name || pin.target;
   }
+  function artwork(pin: HardlyPin) {
+    if (pin.kind === "track") return pin.song?.coverArt ?? pin.song?.albumId;
+    if (pin.kind === "playlist") return library.playlists?.find(p => p.id === pin.target)?.coverArt;
+    return library.albums?.find(a => a.id === pin.albumId)?.coverArt;
+  }
+
+  let grid = $state<HTMLUListElement>();
+  let edit = $state(false);
+  let start = $state(true);
+  let end = $state(true);
+  function measure() {
+    if (!grid) return;
+    start = grid.scrollLeft < 2;
+    end = grid.scrollLeft + grid.clientWidth >= grid.scrollWidth - 2;
+  }
+  function page(direction: number) {
+    grid?.scrollBy({ left: direction * (grid.clientWidth + 10) });
+  }
+  $effect(() => {
+    const count = library.pins.length;
+    if (!count) edit = false;
+    if (!grid || !count) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    measure();
+    return () => observer.disconnect();
+  });
 </script>
 
 {#if supported}
   <section class="pins" aria-label={title}>
-    <h3>{title}</h3>
-    {#if library.pinsError}<p class="pins-error" role="alert">{library.pinsError}</p>{/if}
+    <div class="pin-head">
+      <h3>{title}</h3>
+      {#if library.pins.length}
+        <span>{library.pins.length}</span>
+        {#if !start || !end}
+          <button aria-label="Previous pins" disabled={start} onclick={() => page(-1)}>‹</button>
+          <button aria-label="Next pins" disabled={end} onclick={() => page(1)}>›</button>
+        {/if}
+        <button class="edit" aria-pressed={edit} onclick={() => edit = !edit}>{edit ? "Done" : "Edit"}</button>
+      {/if}
+    </div>
+    {#if library.pinsError}<p role="alert">{library.pinsError}</p>{/if}
     {#if library.pins.length}
-      <ul class="pin-list">
+      <ul class="pin-list" bind:this={grid} onscroll={measure}>
         {#each library.pins as pin (keyOf(pin))}
           {@const label = pinLabel(pin)}
-          <li class="pin-row">
-            <div class="pin-main">
-              {#if pin.kind === "track" && pin.song}
-                {#if onplay}
-                  <button type="button" class="pin-title" aria-label={`Play ${label}`} onclick={() => void onplay(pin.song!)}>
-                    <b>{label}</b>
-                    <small>{pin.song.artist || "Unknown artist"}</small>
-                  </button>
-                {:else}
-                  <span class="pin-title"><b>{label}</b><small>{pin.song.artist || "Unknown artist"}</small></span>
-                {/if}
-              {:else if pin.kind === "album" && pin.albumId && onalbum}
-                <button type="button" class="pin-title" aria-label={`Open album ${label}`} onclick={() => onalbum(pin.albumId!)}>
-                  <b>{label}</b>
-                  <small>{pin.artist || "Album"}</small>
-                </button>
-              {:else if pin.kind === "playlist" && onplaylist}
-                <button type="button" class="pin-title" aria-label={`Open playlist ${label}`} onclick={() => onplaylist(pin.target, pin.name)}>
-                  <b>{label}</b>
-                  <small>Playlist</small>
-                </button>
-              {:else}
-                <span class="pin-title"><b>{label}</b><small>{pin.kind === "album" ? (pin.artist || "Album") : pin.kind === "playlist" ? "Playlist" : pin.target}</small></span>
-              {/if}
-            </div>
-            <button
-              type="button"
-              class="pin-remove"
-              aria-label={`Unpin ${label}`}
-              disabled={busy === keyOf(pin)}
-              onclick={() => void unpin(pin)}
-            >Unpin</button>
+          {@const kind = pin.kind === "track" ? "Song" : pin.kind === "album" ? "Album" : "Playlist"}
+          {@const available = pin.kind === "track" ? pin.song && onplay : pin.kind === "album" ? pin.albumId && onalbum : onplaylist}
+          <li>
+            <button type="button" class="tile" disabled={!available || edit}
+              aria-label={pin.kind === "track" ? `Play ${label}` : `Open ${pin.kind} ${label}`}
+              onclick={() => {
+                if (pin.kind === "track" && pin.song) void onplay?.(pin.song);
+                if (pin.kind === "album" && pin.albumId) onalbum?.(pin.albumId);
+                if (pin.kind === "playlist") onplaylist?.(pin.target, pin.name);
+              }}>
+              <Cover {library} coverArt={artwork(pin)} {label} />
+              <small>{kind}{pin.artist || pin.song?.artist ? " · " + (pin.artist || pin.song?.artist) : ""}</small>
+              <b>{label}</b>
+            </button>
+            <button type="button" class="remove" hidden={!edit} aria-label={`Unpin ${label}`}
+              disabled={!!busy} onclick={() => void unpin(pin)}>−</button>
           </li>
         {/each}
       </ul>
     {:else}
-      <p class="pins-empty">No pins yet.</p>
+      <p>No pins yet. Pin a song, album or playlist to see it here.</p>
     {/if}
   </section>
 {/if}
 
 <style>
-  .pins {
-    display: grid;
-    gap: 8px;
-  }
-
-  .pins h3 {
-    margin: 0;
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--dim, #9a9aa8);
-  }
-
-  .pins-error {
-    margin: 0;
-    color: #ff8f8f;
-    font-size: 0.82rem;
-  }
-
-  .pins-empty {
-    margin: 0;
-    color: var(--dim, #9a9aa8);
-    font-size: 0.85rem;
-  }
-
-  .pin-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 2px;
-  }
-
-  .pin-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 0;
-    border-top: 1px solid var(--line, #34343d);
-  }
-
-  .pin-main {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-
-  .pin-title {
-    border: 0;
-    background: transparent;
-    color: inherit;
-    padding: 0;
-    font: inherit;
-    display: grid;
-    gap: 1px;
-    text-align: left;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .pin-title b,
-  .pin-title small {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .pin-title small {
-    color: var(--dim, #9a9aa8);
-    font-size: 0.78rem;
-  }
-
-  .pin-remove {
-    flex: none;
-    border: 1px solid var(--line, #34343d);
-    background: transparent;
-    color: inherit;
-    border-radius: 999px;
-    min-height: 30px;
-    padding: 2px 9px;
-    font: inherit;
-    font-size: 0.78rem;
-  }
-
-  .pin-remove:disabled {
-    opacity: 0.55;
-  }
+  .pin-head { display:flex; align-items:center; gap:4px; min-height:40px }
+  h3 { font-size:16px; margin:0 }
+  .pin-head span { margin:0 auto 0 4px; color:var(--dim); font-size:13px }
+  button { background:none; color:inherit; border:0; padding:0; font:inherit; cursor:pointer }
+  .pin-head button { width:40px; height:40px; font-size:24px }
+  .pin-head .edit { width:auto; padding:0 6px; font-size:14px; color:var(--accent); font-weight:600 }
+  .pin-head button:disabled { opacity:.35 }
+  p { margin:4px 0 8px; color:var(--dim); font-size:14px }
+  p[role="alert"] { color:var(--danger,#ff8f8f) }
+  .pin-list { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 20px)/3);
+    list-style:none; padding:0; margin:4px 0; gap:10px; overflow-x:auto; overscroll-behavior-x:contain;
+    scroll-snap-type:x mandatory; scrollbar-width:none }
+  li { position:relative; min-width:0; scroll-snap-align:start }
+  .tile { display:grid; grid-template-columns:minmax(0,1fr); text-align:left; width:100%; gap:2px }
+  .tile:disabled { opacity:.7 }
+  .tile:focus-visible { outline-offset:-2px }
+  small,b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  small { color:var(--dim); font-size:11px; margin-top:4px }
+  b { font-size:13px }
+  .remove:not([hidden]) { display:grid; place-items:center; position:absolute; top:0; right:0; width:44px; height:44px;
+    border-radius:50%; background:#17171ee6; color:white; font-size:26px }
+  @media (min-width:700px) { .pin-list { grid-auto-columns:calc((100% - 50px)/6) } }
+  @media (prefers-reduced-motion:no-preference) { .pin-list { scroll-behavior:smooth } }
 </style>

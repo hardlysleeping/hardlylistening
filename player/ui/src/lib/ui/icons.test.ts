@@ -41,7 +41,7 @@ describe("player glyph map", () => {
         expect(markup).toContain('aria-hidden="true"');
       }
     }
-    expect(SVG.download(16)).toContain("M12 4v10");
+    expect(SVG.download(16)).toContain("M12 3v12");
     expect(SVG.downloaded(16)).toContain("<circle");
     expect(SVG.retry(16)).toContain("M20 4.5v3.5h-3.5");
   });

@@ -162,7 +162,7 @@
 
 :root[data-glass="on"] .libtop,
 :root[data-glass="on"] nav.seg,
-:root[data-glass="on"] .sheet,
+:root[data-glass="on"] .sheet:not(.inline),
 :root[data-glass="on"] #player.on {
   background-color: var(--glass-fill);
   background-image: var(--glass-sheen);
@@ -175,7 +175,7 @@
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
   :root[data-glass="on"] .libtop,
   :root[data-glass="on"] nav.seg,
-  :root[data-glass="on"] .sheet {
+  :root[data-glass="on"] .sheet:not(.inline) {
     background-color: var(--panel);
   }
 }
@@ -332,45 +332,45 @@ body:has(.player-shell):not(:has(#player.on)) { padding-bottom: calc(24px + var(
 
 /* ---- player surface polish, scoped to this app ----------------------------------------- */
 
-/* Compact-v2 text: the cover owns the left edge, so centre the metadata in the free space to
-   its right. Overflowing lines keep the marquee's left edge (`.rolling` / `.artist-only`), so
-   a long title or artist still starts at its first character instead of clipping it. Removing
-   `.compact-v2` leaves the old compact layout untouched. */
-body #player.on.compact-v2 #plmeta { text-align: center; }
-body #player.on.compact-v2 #pltitle { text-align: center; }
-body #player.on.compact-v2 #pltitle.rolling { text-align: left; text-overflow: clip; }
-body #player.on.compact-v2 #plsub { justify-content: center; text-align: center; }
-body #player.on.compact-v2 #plsub.artist-only { justify-content: flex-start; text-align: left; }
-
-/* Compact-v2 save and heart controls: match their glyph weight to the transport at each phone
-   step and keep them inside their grid slots (20 px at 320, 28 px at 390/430, 34 px on wide
-   bars). The host slot geometry is unchanged. */
-body #player.on #pllike {
-  font-size: 23px;
-  line-height: 1;
-  place-items: center;
-  box-sizing: border-box;
+/* In horizontal mode metadata and transport share the same two edges.
+   Equal tracks keep play on that axis even when hardware supplies volume. */
+:root:not([data-playerpos="left"],[data-playerpos="right"]) #player.on {
+  --meta-left: 78px;
+  --meta-right: 48px;
+  #plmeta, .pctrl { left:var(--meta-left); right:var(--meta-right); }
+  #pltitle { text-align:center; }
+  #pltitle.rolling { text-align:left; }
+  .ptrans {
+    display:grid; grid-template-columns:repeat(7,minmax(0,1fr));
+    width:min(100%,294px); margin:0; transform:none; justify-items:center;
+  }
+  &.native-volume-hidden .ptrans { grid-template-columns:repeat(5,minmax(0,1fr)); width:min(100%,218px); }
+  #plmute { order:-1; }
+  .ptrans .iconbtn { margin:0; min-width:0; width:min(100%,38px); height:38px; }
+  #plplay { width:min(100%,34px); height:auto; aspect-ratio:1; min-height:0; }
+  #plartwrap {
+    width:76px; height:76px;
+    -webkit-mask-image:linear-gradient(to right,black 66%,transparent),linear-gradient(to bottom,black 66%,transparent);
+    -webkit-mask-composite:source-in;
+    mask-image:linear-gradient(to right,black 66%,transparent),linear-gradient(to bottom,black 66%,transparent);
+    mask-composite:intersect;
+  }
+  #pllike, .plsave { right:6px; width:38px; height:38px; }
+  #pllike { top:2px; }
+  .plsave { bottom:16px; }
+  &.compact-reduced .plsave { bottom:1px; }
+  .qgrip { left:calc((100% + var(--meta-left) - var(--meta-right)) / 2); }
 }
+body #player.on #plartwrap { color:var(--dim); font-size:26px; }
+body #player.on #pllike { font-size:23px; line-height:1; place-items:center; box-sizing:border-box; }
+/* Like carries the same accent everywhere: the fullscreen foot and library cards
+   already draw the liked heart green; the compact bar alone painted it pink. */
+body #player.on #pllike.on { color:var(--accent); }
 body #player.on .plsave .keep-control {
-  color: var(--dim);
-  border-color: transparent;
-  background: transparent;
-  border-radius: 0;
-  opacity: .86;
+  width:100%; height:100%; color:var(--dim); border:0; background:transparent; border-radius:0; opacity:1;
 }
-body #player.on .plsave .keep-control .keep-glyph svg { width: 16px; height: 16px; }
-@media (max-width: 340px) {
-  body #player.on #pllike { font-size: 18px; }
-  body #player.on .plsave .keep-control .keep-glyph svg { width: 14px; height: 14px; }
-}
-@media (min-width: 761px) {
-  body #player.on #pllike { font-size: 27px; }
-  body #player.on .plsave .keep-control .keep-glyph svg { width: 18px; height: 18px; }
-}
-#player-full .pfsave .keep-control .keep-glyph svg { width: 20px; height: 20px; }
-@media (max-width: 760px) {
-  #player-full .pfsave .keep-control .keep-glyph svg { width: 18px; height: 18px; }
-}
+body #player.on .plsave .keep-control .keep-glyph svg { width:23px; height:23px; }
+#player-full .pfsave .keep-control .keep-glyph svg { width:22px; height:22px; }
 
 /* Keep control: clearer offline-download semantics than the host's generic save glyph. Idle is
    a download mark, a running fetch bobs gently with an explicit busy state, kept is a circled

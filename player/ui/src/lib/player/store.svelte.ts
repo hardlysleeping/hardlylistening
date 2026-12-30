@@ -785,6 +785,26 @@ export class PlayerStore {
 
   /* ---- what a song looks like, and what starts it ------------------------------------------ */
 
+  // A cached URL may resolve successfully but fail to decode in the webview.
+  // Try the small copy, then the album, once per URL and presentation.
+  #failedCovers = new Set<string>();
+  async recoverCover(failed: string | null): Promise<void> {
+    const song = this.track;
+    if (!song || failed !== this.cover || (failed && this.#failedCovers.has(failed))) return;
+    const seq = this.#presentationSeq;
+    if (failed) this.#failedCovers.add(failed);
+    this.cover = null;
+    for (const id of new Set([song.coverArt, song.albumId])) {
+      if (!id) continue;
+      const url = await (this.#coverSource ? this.#coverSource(id, 300) : this.#server?.cover(id, 300))?.catch(() => null);
+      if (seq !== this.#presentationSeq) return;
+      if (url && !this.#failedCovers.has(url)) {
+        this.cover = url;
+        return;
+      }
+    }
+  }
+
   /**
    * Everything a surface paints about a song, plus the two decoration requests that may be slow.
    *
@@ -796,6 +816,7 @@ export class PlayerStore {
     const seq = ++this.#presentationSeq;
     this.#listened = 0;
     const coverId = song.coverArt || song.albumId;
+    this.#failedCovers.clear();
     const previousId = this.track?.coverArt || this.track?.albumId;
     this.track = song;
     // Tracks on the same album can retain their cover as the title changes. A different
@@ -826,13 +847,11 @@ export class PlayerStore {
       const loader = this.#coverSource
         ?? (server ? (id: string | undefined, size?: number) => server.cover(id ?? "", size) : null);
       if (loader) {
-        void loader(coverId, big)
-          .then((url) => {
-            if (seq === this.#presentationSeq) this.cover = url;
-          })
-          .catch(() => {
-            if (seq === this.#presentationSeq) this.cover = null;
-          });
+        void loader(coverId, big).catch(() => null).then((url) => {
+          if (seq !== this.#presentationSeq) return;
+          if (url) this.cover = url;
+          else void this.recoverCover(null);
+        });
       }
     }
     if (!server) return;

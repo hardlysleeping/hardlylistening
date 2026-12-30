@@ -537,6 +537,19 @@ export class SubsonicClient implements MusicServer {
     return normalizePins(payload);
   }
 
+  async menuOrder(group?: string, items?: string[]): Promise<Record<string, string[]>> {
+    const reply = group && items
+      ? await this.#call("setHardlyMenus", { group, items: items.join(",") })
+      : await this.#call("getHardlyMenus", {});
+    const menus = reply["hardlyMenus"];
+    if (!isBag(menus)) throw new Error("Invalid menu order");
+    const result: Record<string, string[]> = {};
+    for (const [key, values] of Object.entries(menus)) {
+      if (Array.isArray(values) && values.every(value => typeof value === "string")) result[key] = values;
+    }
+    return result;
+  }
+
   async getHardlyPins(): Promise<HardlyPin[] | null> {
     if (!(await this.#pinsReady())) return null;
     const envelope = await this.#call("getHardlyPins", {});

@@ -14,6 +14,9 @@
    * download queue on the server — this client plays what the server has and keeps what this
    * device may hold.
    */
+  import { ordered, type MenuOrder, type EditorOptions } from "../../../../web/js/menu-order.js";
+  import type { SubsonicClient } from "../lib/subsonic/client";
+  import { avoidSideDock } from "../lib/ui/side-dock";
   import { onDestroy, tick, untrack } from "svelte";
   import type { Library } from "../lib/library/store.svelte";
   import type { PlayerStore } from "../lib/player/store.svelte";
@@ -83,11 +86,12 @@
     canUpload?: boolean;
     /** The active account id, used to bind an upload. */
     accountId?: string;
+    menuServer?: SubsonicClient | null;
     /** Standalone: return to the sign-in screen and clear the remembered mode. */
     onconnect?: () => void;
   }
 
-  let { library, player, keep, widgets, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, onclosequeue, local, standalone = false, canUpload = false, accountId = "", onconnect }: Props = $props();
+  let { library, player, keep, widgets, onsignout, ononline, onrename, serverLabel, appearance, who, name, released, offline = false, onclosequeue, local, standalone = false, canUpload = false, accountId = "", menuServer = null, onconnect }: Props = $props();
 
   let settingsOpen = $state(false);
   let activityOpen = $state(false);
@@ -96,6 +100,58 @@
   const pinsEnabled = $derived(library.pinsSupported && socialPreferences.enabled);
   const hasLocal = $derived(Boolean(local?.available));
   const viewLocal = $derived(Boolean(standalone) || localOpen);
+
+  const menuGroups = $derived({
+    main: ["library", ...(hasLocal ? ["local"] : []), ...(socialPreferences.enabled ? ["activity"] : []), "kept", "settings"],
+    library: ["playlists", "artists", "albums", "songs", "favorites"],
+    tools: [...(pinsEnabled ? ["pins"] : []), "search", "shuffle"],
+    layout: ["cards", "grid", "list"],
+  });
+  const menuSession = $derived.by(() => {
+    const server = menuServer;
+    const key = "hl.player.menus.v1." + accountId;
+    let orders = $state<MenuOrder>({});
+    let revision = 0;
+    try { orders = JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch { /* device storage unavailable */ }
+    function commit(next: MenuOrder) {
+      orders = next;
+      try { localStorage.setItem(key, JSON.stringify(next)); } catch { if (!server) throw new Error("Menu storage unavailable"); }
+    }
+    return {
+      get orders() { return orders; },
+      async refresh() {
+        if (!server) return;
+        const request = ++revision;
+        try {
+          const next = await server.menuOrder();
+          if (request === revision) commit(next);
+        } catch { /* The last order stays usable when offline. */ }
+      },
+      async save(group: string, items: string[]) {
+        revision++;
+        const next = server ? await server.menuOrder(group, items) : { ...orders, [group]: items };
+        revision++;
+        commit(next);
+      },
+    };
+  });
+  $effect(() => {
+    const session = menuSession;
+    const refresh = () => { if (!document.hidden) void session.refresh(); };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  });
+  const menus = $derived.by((): EditorOptions => {
+    const session = menuSession;
+    const orders = session.orders;
+    return {
+      groups: menuGroups,
+      note: menuServer ? "Saved to your account. Shared items follow you across devices." : "Saved on this device for this account.",
+      read: () => orders,
+      save: session.save,
+    };
+  });
 
   function isPinned(kind: PinKind, target: string): boolean {
     return library.pins.some((pin) => pin.kind === kind && pin.target === target);
@@ -111,7 +167,10 @@
       return;
     }
     pinsOpen = !pinsOpen;
-    if (pinsOpen) void library.refreshPins();
+    if (pinsOpen) {
+      window.scrollTo(0, 0);
+      void library.refreshPins();
+    }
   }
 
   $effect(() => {
@@ -1343,6 +1402,15 @@
   let playlistPickerSongs = $state<Song[] | null>(null);
   let shuffleRulesOpen = $state(false);
   let shellRoot = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const edge = appearance.playerPosition;
+    if (!shellRoot || !player.track || (edge !== "left" && edge !== "right")) return;
+    // Density and view changes can replace grid tracks without replacing cards.
+    void layout;
+    void gridStyle;
+    const dock = document.getElementById("player");
+    if (dock) return avoidSideDock(shellRoot, dock, edge === "left");
+  });
   let actionDialog = $state<HTMLElement | null>(null);
   let pickerDialog = $state<HTMLElement | null>(null);
   let shuffleDialog = $state<HTMLElement | null>(null);
@@ -1728,46 +1796,45 @@
   {#if !settingsOpen && !viewLocal}
   <div class="library-header" class:detail-heading={Boolean(detail)}>
     <div class="library-heading">
+      {#if detail && canGoBack}
+        <button type="button" class="backbtn detail-back" aria-label="Back" title="Back" onclick={() => void goTo(nav.at - 1)}>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+          <span class="detail-back-label">Back</span>
+        </button>
+      {/if}
       <div class="heading-text">
         <h1 id="libtitle">{activityOpen ? "Activity" : detail && !heroVisible ? detail.name : title}</h1>
         {#if titleCount}<span class="title-count">{titleCount}</span>{/if}
       </div>
-      {#if pinsEnabled}
-        <button type="button" id="btn-pins" class="header-button" class:active={pinsOpen} aria-label={pinsOpen ? "Hide pins" : "Show pins"} aria-expanded={pinsOpen} aria-controls="pins-panel" onclick={togglePins}>
-          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
-        </button>
-      {/if}
-      <button type="button" id="btn-search" class="header-button" class:active={searchOpen} aria-label={searchOpen ? "Hide search" : "Show search"} aria-expanded={searchOpen} aria-controls="context-search" onclick={() => void toggleSearch()}>
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
-      </button>
-      {#if activityOpen}
-        <button type="button" class="header-button" aria-label="Refresh activity" disabled={activityLoading} onclick={() => void loadActivity()}>↻</button>
-      {:else}
-      <button type="button" class="header-button" id={mobileHeader ? "btn-shuffle-mobile" : "btn-shuffle"} title={`${shuffleTitle} — ${SHUFFLE_HINT}`} aria-label={shuffleTitle} disabled={shuffling} bind:this={shuffleButton}
-        onpointerdown={handleShufflePointerDown}
-        onpointermove={handleShufflePointerMove}
-        onpointerup={cancelHold}
-        onpointercancel={cancelHold}
-        onpointerleave={cancelHold}
-        onblur={cancelHold}
-        onclick={handleShuffleClick}
-        oncontextmenu={handleShuffleContextMenu}
-        onkeydown={handleShuffleKeydown}>
-        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l5 10h6m-15 0h4l1.6-3.2M14 7h4m-1.5-2.5L19 7l-2.5 2.5m0 5L19 17l-2.5 2.5"/></svg>
-      </button>
-      {/if}
+      {#each ordered(menuGroups.tools, menuSession.orders.tools) as item (item)}
+        {#if item === "pins"}
+          <button type="button" id="btn-pins" class="header-button" class:active={pinsOpen} aria-label={pinsOpen ? "Hide pins" : "Show pins"} aria-expanded={pinsOpen} aria-controls="pins-panel" onclick={togglePins}>
+                    <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+                  </button>
+        {:else if item === "search"}
+          <button type="button" id="btn-search" class="header-button" class:active={searchOpen} aria-label={searchOpen ? "Hide search" : "Show search"} aria-expanded={searchOpen} aria-controls="context-search" onclick={() => void toggleSearch()}>
+                  <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
+                </button>
+        {:else if item === "shuffle"}
+          {#if activityOpen}
+          <button type="button" class="header-button" aria-label="Refresh activity" disabled={activityLoading} onclick={() => void loadActivity()}>↻</button>
+          {:else}
+          <button type="button" class="header-button" id={mobileHeader ? "btn-shuffle-mobile" : "btn-shuffle"} title={`${shuffleTitle} — ${SHUFFLE_HINT}`} aria-label={shuffleTitle} disabled={shuffling} bind:this={shuffleButton}
+                  onpointerdown={handleShufflePointerDown}
+                  onpointermove={handleShufflePointerMove}
+                  onpointerup={cancelHold}
+                  onpointercancel={cancelHold}
+                  onpointerleave={cancelHold}
+                  onblur={cancelHold}
+                  onclick={handleShuffleClick}
+                  oncontextmenu={handleShuffleContextMenu}
+                  onkeydown={handleShuffleKeydown}>
+                  <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l5 10h6m-15 0h4l1.6-3.2M14 7h4m-1.5-2.5L19 7l-2.5 2.5m0 5L19 17l-2.5 2.5"/></svg>
+                </button>
+          {/if}
+        {/if}
+      {/each}
     </div>
-    {#if pinsOpen && pinsEnabled}
-      <div class="pins-pop" id="pins-panel">
-        <PinsPanel
-          {library}
-          title="Pins"
-          onplay={(song) => player.playSong(song)}
-          onalbum={(id) => void openAlbumDetail(id)}
-          onplaylist={(target) => void openPlaylistDetail(target)}
-        />
-      </div>
-    {/if}
     {#if searchOpen}
     <form class="context-search" id="context-search" onsubmit={submitSearch} role="search">
       <input class="libsearch" bind:this={searchField} type="search" placeholder={searchLabel} aria-label={searchLabel} bind:value={searchInput} autocomplete="off" enterkeyhint="search" />
@@ -1775,11 +1842,22 @@
     </form>
     {/if}
   </div>
-
+    {#if pinsOpen && pinsEnabled}
+      <div class="pins-pop" id="pins-panel">
+        <PinsPanel
+          {library}
+          title="Pinned"
+          onplay={(song) => player.playSong(song)}
+          onalbum={(id) => void openAlbumDetail(id)}
+          onplaylist={(target) => void openPlaylistDetail(target)}
+        />
+      </div>
+    {/if}
   {/if}
 
   <Settings
     inline={true}
+    {menus}
     {appearance}
     open={settingsOpen}
     {standalone}
@@ -1809,25 +1887,29 @@
         </button>
       {/if}
     {:else}
-      <button type="button" class:active={!viewLocal && libraryDestination && !settingsOpen && !activityOpen} aria-current={!viewLocal && libraryDestination && !settingsOpen && !activityOpen ? "page" : undefined} onclick={() => open("albums")}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m17 5 4 14"/></svg><span class="dest-label">Library</span>
-      </button>
-      {#if hasLocal}
-        <button type="button" class:active={viewLocal && !settingsOpen && !activityOpen} aria-current={viewLocal && !settingsOpen && !activityOpen ? "page" : undefined} onclick={openLocal}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span class="dest-label">On this device</span>
-        </button>
-      {/if}
-      {#if socialPreferences.enabled}
-      <button type="button" class:active={activityOpen && !settingsOpen} aria-current={activityOpen && !settingsOpen ? "page" : undefined} onclick={openActivity}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="dest-label">Activity</span>
-      </button>
-      {/if}
-      <button type="button" class:active={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal} aria-current={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal ? "page" : undefined} onclick={() => open("kept")}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg><span class="dest-label">Downloads</span>
-      </button>
-      <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg><span class="dest-label">Settings</span>
-      </button>
+      {#each ordered(menuGroups.main, menuSession.orders.main) as item (item)}
+        {#if item === "library"}
+          <button type="button" class:active={!viewLocal && libraryDestination && !settingsOpen && !activityOpen} aria-current={!viewLocal && libraryDestination && !settingsOpen && !activityOpen ? "page" : undefined} onclick={() => open("albums")}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="16" rx="1"/><path d="m17 5 4 14"/></svg><span class="dest-label">Library</span>
+                </button>
+        {:else if item === "local"}
+          <button type="button" class:active={viewLocal && !settingsOpen && !activityOpen} aria-current={viewLocal && !settingsOpen && !activityOpen ? "page" : undefined} onclick={openLocal}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span class="dest-label">On this device</span>
+                  </button>
+        {:else if item === "activity"}
+          <button type="button" class:active={activityOpen && !settingsOpen} aria-current={activityOpen && !settingsOpen ? "page" : undefined} onclick={openActivity}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="dest-label">Activity</span>
+                </button>
+        {:else if item === "kept"}
+          <button type="button" class:active={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal} aria-current={tab === "kept" && !detail && !settingsOpen && !activityOpen && !viewLocal ? "page" : undefined} onclick={() => open("kept")}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11m-4.5-4.5 4.5 4.5 4.5-4.5M4.5 19.5h15"/></svg><span class="dest-label">Downloads</span>
+                </button>
+        {:else if item === "settings"}
+          <button type="button" class:active={settingsOpen} aria-expanded={settingsOpen} onclick={openSettings}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M10 3h4l.7 3 2.2 1.3 2.9-.8 2 3.5-2.2 2.2v2.5l2.2 2.1-2 3.5-2.9-.8-2.2 1.3-.7 3h-4l-.7-3-2.2-1.3-2.9.8-2-3.5 2.2-2.1v-2.5L2.2 10l2-3.5 2.9.8L9.3 6z" transform="translate(1 0) scale(.92)"/></svg><span class="dest-label">Settings</span>
+                </button>
+        {/if}
+      {/each}
     {/if}
   </nav>
   {#if notice}
@@ -2019,30 +2101,38 @@
   {#if !detail}
     <div class="libbar">
       <nav class="seg" id="libviews" aria-label="Library section">
-        <button data-view="playlists" class:on={tab === "playlists"} aria-pressed={tab === "playlists"} onclick={() => open("playlists")} title="Playlists" aria-label="Playlists">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M4 11h9"/>
-            <path d="M4 16h6"/><circle cx="17.5" cy="17" r="2.5"/><path d="M20 17V8.5l-3 .8"/></svg>
-        </button>
-        <button data-view="artists" class:on={tab === "artists"} aria-pressed={tab === "artists"} onclick={() => open("artists")} title="Artists" aria-label="Artists">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/>
-            <path d="M4.8 20c.7-3.3 3.6-5.6 7.2-5.6s6.5 2.3 7.2 5.6"/></svg>
-        </button>
-        <button data-view="albums" class:on={tab === "albums"} aria-pressed={tab === "albums"} onclick={() => open("albums")} title="Albums" aria-label="Albums">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/>
-            <circle cx="12" cy="12" r="2.2"/></svg>
-        </button>
-        <button data-view="songs" class:on={tab === "songs"} aria-pressed={tab === "songs"} onclick={() => open("songs")} title="Songs" aria-label="Songs">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6.5l9-2V16"/>
-            <circle cx="6.6" cy="18" r="2.4"/><circle cx="15.6" cy="16" r="2.4"/></svg>
-        </button>
-        <button data-view="favorites" title="Liked" aria-label="Liked" class:on={tab === "favorites"} aria-pressed={tab === "favorites"} onclick={() => open("favorites")}>
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.6c0 4.4-8.8 9.8-8.8 9.8S3.2 13 3.2 8.6C3.2 4.5 8.7 3 12 7c3.3-4 8.8-2.5 8.8 1.6z"/></svg>
-        </button>
-      </nav>
+      {#each ordered(menuGroups.library, menuSession.orders.library) as item (item)}
+        {#if item === "playlists"}
+          <button data-view="playlists" class:on={tab === "playlists"} aria-pressed={tab === "playlists"} onclick={() => open("playlists")} title="Playlists" aria-label="Playlists">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M4 11h9"/>
+                      <path d="M4 16h6"/><circle cx="17.5" cy="17" r="2.5"/><path d="M20 17V8.5l-3 .8"/></svg>
+                  </button>
+        {:else if item === "artists"}
+          <button data-view="artists" class:on={tab === "artists"} aria-pressed={tab === "artists"} onclick={() => open("artists")} title="Artists" aria-label="Artists">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/>
+                      <path d="M4.8 20c.7-3.3 3.6-5.6 7.2-5.6s6.5 2.3 7.2 5.6"/></svg>
+                  </button>
+        {:else if item === "albums"}
+          <button data-view="albums" class:on={tab === "albums"} aria-pressed={tab === "albums"} onclick={() => open("albums")} title="Albums" aria-label="Albums">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/>
+                      <circle cx="12" cy="12" r="2.2"/></svg>
+                  </button>
+        {:else if item === "songs"}
+          <button data-view="songs" class:on={tab === "songs"} aria-pressed={tab === "songs"} onclick={() => open("songs")} title="Songs" aria-label="Songs">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6.5l9-2V16"/>
+                      <circle cx="6.6" cy="18" r="2.4"/><circle cx="15.6" cy="16" r="2.4"/></svg>
+                  </button>
+        {:else if item === "favorites"}
+          <button data-view="favorites" title="Liked" aria-label="Liked" class:on={tab === "favorites"} aria-pressed={tab === "favorites"} onclick={() => open("favorites")}>
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 8.6c0 4.4-8.8 9.8-8.8 9.8S3.2 13 3.2 8.6C3.2 4.5 8.7 3 12 7c3.3-4 8.8-2.5 8.8 1.6z"/></svg>
+                  </button>
+        {/if}
+      {/each}
+</nav>
       {#if hasFilters}
     <button type="button" id="filterbtn" class="chip small" aria-expanded={filtersOpen} class:on={filtersOpen} aria-controls="libfilters"
       title="Filters" aria-label="Filters" onclick={() => (filtersOpen = !filtersOpen)}>
@@ -2103,25 +2193,31 @@
 
     </div>
       <nav class="seg icons" id="layoutseg" aria-label="Layout" hidden={!hasLayouts}>
-        <button data-layout="cards" class:on={layout === "cards"} aria-pressed={layout === "cards"} onclick={() => (layout = "cards")} title="Cards" aria-label="Cards">
-          <!-- A card, not a square: one wide tile with a caption line under it reads as "cards"
-               at 16 px, where four 8x7 rectangles against four 7x7 squares did not. The app's
-               own button carries the same glyph. -->
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="4" width="17.6" height="11" rx="2"/>
-            <path d="M6.4 18.4h11.2"/></svg>
-        </button>
-        <button data-layout="grid" class:on={layout === "grid"} aria-pressed={layout === "grid"} onclick={() => (layout = "grid")} title="Covers only" aria-label="Covers only">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/>
-            <rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/>
-            <rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>
-        </button>
-        <button data-layout="list" class:on={layout === "list"} aria-pressed={layout === "list"} onclick={() => (layout = "list")} title="List" aria-label="List">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
-            stroke-linecap="round" aria-hidden="true"><path d="M4 6.5h16"/><path d="M4 12h16"/><path d="M4 17.5h16"/></svg>
-        </button>
-      </nav>
+      {#each ordered(menuGroups.layout, menuSession.orders.layout) as item (item)}
+        {#if item === "cards"}
+          <button data-layout="cards" class:on={layout === "cards"} aria-pressed={layout === "cards"} onclick={() => (layout = "cards")} title="Cards" aria-label="Cards">
+                    <!-- A card, not a square: one wide tile with a caption line under it reads as "cards"
+                         at 16 px, where four 8x7 rectangles against four 7x7 squares did not. The app's
+                         own button carries the same glyph. -->
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.2" y="4" width="17.6" height="11" rx="2"/>
+                      <path d="M6.4 18.4h11.2"/></svg>
+                  </button>
+        {:else if item === "grid"}
+          <button data-layout="grid" class:on={layout === "grid"} aria-pressed={layout === "grid"} onclick={() => (layout = "grid")} title="Covers only" aria-label="Covers only">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7"
+                      stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.4"/>
+                      <rect x="13.5" y="3.5" width="7" height="7" rx="1.4"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.4"/>
+                      <rect x="13.5" y="13.5" width="7" height="7" rx="1.4"/></svg>
+                  </button>
+        {:else if item === "list"}
+          <button data-layout="list" class:on={layout === "list"} aria-pressed={layout === "list"} onclick={() => (layout = "list")} title="List" aria-label="List">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
+                      stroke-linecap="round" aria-hidden="true"><path d="M4 6.5h16"/><path d="M4 12h16"/><path d="M4 17.5h16"/></svg>
+                  </button>
+        {/if}
+      {/each}
+</nav>
     </div>
     {/if}
     {#if hasFilters}
@@ -2166,12 +2262,6 @@
   {/if}
 
   {#if detail}
-    {#if canGoBack}
-      <button type="button" class="backbtn detail-back" onclick={() => void goTo(nav.at - 1)}>
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
-        Back
-      </button>
-    {/if}
     {#if library.album}
       {@const album = library.album}
       {@const albumPinTarget = albumTarget(album.artist, album.name)}
@@ -2672,15 +2762,10 @@
   }
   .pins-pop {
     box-sizing: border-box;
-    max-height: min(55vh, 400px);
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    padding: 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    min-width: 0;
+    padding: 0 0 10px;
+    border-bottom: 1px solid var(--line);
   }
-  .pins-pop :global(.pins h3) { margin: 0; }
   .context-search {
     display: flex;
     align-items: center;
@@ -2723,14 +2808,122 @@
     .heading-text .title-count { line-height: 1.15; }
   }
   .detail-heading .heading-text h1 { font-size: 21px; letter-spacing: -.35px; }
-  .detail-back {
-    align-self: flex-start;
+  .library-heading .detail-back {
+    flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    min-height: 44px;
+    min-height: 40px;
     margin: 0;
-    padding: 0 14px;
+    padding: 0 12px 0 10px;
+    border-radius: 999px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .library-heading .detail-back:hover {
+    background: var(--panel2);
+  }
+  @media (max-width: 760px) {
+    .library-heading .detail-back {
+      width: 40px;
+      padding: 0;
+      border-radius: 50%;
+    }
+    .library-heading .detail-back-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      padding: 0;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* The phone layout row is one line of three matched surfaces: the density pill on
+       the left, the three layout segments in the centre, and the compact-cards circle on
+       the right. A symmetric grid keeps the segments on the page's centre line. */
+    .player-shell .liblayout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+      align-items: center;
+      column-gap: 8px;
+      min-height: 40px;
+      margin: 0 0 12px;
+    }
+    .player-shell .liblayout .density {
+      grid-column: 1;
+      grid-row: 1;
+      position: static;
+      transform: none;
+      justify-self: start;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 40px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--panel);
+    }
+    .player-shell .liblayout .density input[type="range"] {
+      width: 56px;
+      height: 32px;
+      margin: 0;
+    }
+    .player-shell .liblayout .density input[type="range"]::-webkit-slider-runnable-track {
+      height: 4px;
+      border: 0;
+      background: var(--line);
+    }
+    .player-shell .liblayout .density input[type="range"]::-moz-range-track {
+      height: 4px;
+      border: 0;
+      background: var(--line);
+    }
+    .player-shell .liblayout .dcolsn {
+      min-width: 14px;
+      padding: 0;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      font-size: 12px;
+      line-height: 1;
+    }
+    .player-shell .liblayout #layoutseg {
+      grid-column: 2;
+      grid-row: 1;
+      position: static;
+      transform: none;
+      justify-self: center;
+    }
+    .player-shell .liblayout .libtoolright {
+      grid-column: 3;
+      grid-row: 1;
+      position: static;
+      transform: none;
+      justify-self: end;
+    }
+    .player-shell .liblayout .libtoolright #compactbtn,
+    .player-shell .liblayout .libtoolright #gridstylebtn {
+      width: 40px;
+      min-width: 40px;
+      height: 40px;
+    }
+  }
+  @media (max-width: 400px) and (min-width: 345px) {
+    .player-shell .liblayout .density input[type="range"] { width: 44px; }
+  }
+  @media (max-width: 344px) {
+    .player-shell .liblayout { column-gap: 6px; }
+    .player-shell .liblayout .density { padding: 0 8px; }
+    .player-shell .liblayout .density input[type="range"] { width: 34px; }
   }
   @media (max-width: 760px) {
     .player-shell :global(.hero) { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 10px 0 16px; }
@@ -2739,83 +2932,30 @@
     .player-shell :global(.hero .kicker) { display: none; }
     .player-shell :global(.hero h3) { margin: 0; font-size: 26px; }
     .player-shell :global(.hero .hacts), .player-shell :global(.hero .hedit) { justify-content: center; }
-    /* Side placement on a phone: the heading gets its own line so the title is not clipped
-       to a few letters beside the search and shuffle buttons. */
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .library-heading {
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .heading-text {
-      flex: 1 1 100%;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 2px 6px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .heading-text h1 {
-      font-size: 22px;
-      letter-spacing: -0.5px;
-      max-width: 100%;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .title-count {
-      font-size: 11.5px;
-    }
-    /* The side column is too narrow for the phone paddings, the five section icons in one
-       row, and the list rows' inline action columns. Give the column a little more width,
-       wrap the section icons into rows, and stack every list row's buttons under its text
-       so the title keeps its width and no control hangs off the row. These live here
-       (unlayered) because the host stylesheet is inside @layer components, which any
-       component-scoped rule overrides regardless of specificity. */
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell) {
-      padding-left: 10px;
-      padding-right: 10px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .libbar) {
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .libbar #libviews) {
-      flex: 1 1 100%;
-      width: 100%;
-      margin: 0;
-      justify-content: center;
-      gap: 4px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .libbar #filterbtn) {
-      margin: 0 auto;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .songtable .songrow.playlistrow:not(.songcard)) {
-      grid-template-columns: 44px minmax(0, 1fr);
-      grid-template-areas: "art st" "art smeta" "more more";
-      grid-template-rows: auto auto auto;
-      gap: 4px 8px;
-      padding: 8px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .songtable .songrow.playlistrow:not(.songcard) .playlist-actions) {
-      gap: 2px;
-      flex-wrap: wrap;
-      justify-content: center;
-      align-self: center;
-      width: auto;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .songtable .songrow.trackrow.has-acts) {
-      grid-template-columns: 44px minmax(0, 1fr);
-      grid-template-areas: "art st" "art smeta" "more more";
-      grid-template-rows: auto auto auto;
-      row-gap: 2px;
-      padding: 8px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell .songtable .songrow.trackrow.has-acts .rowacts) {
-      gap: 0;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-    }
   }
-  @media (max-width: 360px) {
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on) .player-shell) {
-      padding-left: 8px;
-      padding-right: 8px;
-    }
+  .player-shell :global([data-beside-player]) {
+    box-sizing: border-box;
+    justify-self: start;
+    align-self: start;
+    width: var(--dock-width);
+    min-width: 0;
+    max-width: var(--dock-width);
+    min-height: var(--dock-height);
+    translate: var(--dock-x) 0;
   }
+  .player-shell :global(.songcard[data-beside-player] > .thumb) {
+    height: var(--dock-art);
+    aspect-ratio: auto;
+  }
+  .player-shell :global(.songtable .songrow[data-beside-player] .rowacts),
+  .player-shell :global(.songtable .songrow[data-beside-player] .playlist-actions) { gap: 0; }
+  .player-shell :global(.songtable .songrow[data-beside-player] :is(.rowacts,.playlist-actions) button) {
+    min-width: 28px; width: 28px; padding-inline: 0;
+  }
+  .player-shell :global(.libbar[data-beside-player] #libviews) { min-width: 0; flex: 1; }
+  .player-shell :global(.libbar[data-beside-player] #libviews button) { min-width: 0; flex: 1; padding: 0; }
+  .player-shell :global(.sheet-body [data-beside-player].seg) { flex-wrap: wrap; }
+  .player-shell :global(.hero[data-beside-player] .hart) { max-width: 100%; }
   .activity-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; min-width: 0; }
   .activity-row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); padding: 12px 0; }
   .activity-art { width: 58px; flex: 0 0 58px; padding: 0; border: 0; background: transparent; }

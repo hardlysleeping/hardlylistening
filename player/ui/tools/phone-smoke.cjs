@@ -40,6 +40,12 @@ function nativeFixture(withPins = false) {
     playlists.forEach((playlist, index) => playlist.id = String(1 + index));
     playlists[1].name = albums[1].name = songs[1].title = "A long title that must truncate without moving the buttons";
   }
+  let pins = withPins ? [
+    { kind: "track", target: songs[0].id, song: songs[0] },
+    { kind: "album", target: "a".repeat(64), albumId: albums[0].id, name: albums[0].name },
+    { kind: "playlist", target: playlists[0].id, name: playlists[0].name },
+    ...songs.slice(1, 5).map(song => ({ kind: "track", target: song.id, song })),
+  ] : [];
   const starred = { artists: [], albums: [], songs: [songs[0]] };
   const snapshot = {
     version: 1, savedAt: 1, listType: "alphabeticalByName",
@@ -95,7 +101,10 @@ function nativeFixture(withPins = false) {
     window.fixtureCalls.push([cmd, args.endpoint]);
     if (cmd === "cache_get") return localStorage.getItem("fixture.snapshot");
     if (cmd === "cache_put") { localStorage.setItem("fixture.snapshot", args.value); return null; }
-    if (cmd === "art_cached" || cmd === "art_keep") return artwork(args.coverArt);
+    if (cmd === "art_cached" || cmd === "art_keep") {
+      if (window.fixtureBrokenLarge && args.size === 640) return "data:image/png;base64,AAAA";
+      return artwork(args.coverArt);
+    }
     if (cmd === "keep_list") return getKept();
     if (cmd === "keep_add") {
       saveKept([...getKept().filter((row) => row.id !== args.song.id), { ...args.song, bytes: 320044, keptAt: Date.now() }]);
@@ -110,10 +119,26 @@ function nativeFixture(withPins = false) {
     const id = Array.isArray(params.id) ? params.id[0] : params.id;
     let payload = {};
     switch (endpoint) {
-      case "getHardlyPins": payload = { hardlyPins: { pins: [] } }; break;
+      case "getHardlyMenus":
+      case "setHardlyMenus": {
+        const menus = JSON.parse(localStorage.getItem("fixture.order") || "{}");
+        if (endpoint === "setHardlyMenus") {
+          menus[params.group] = String(params.items).split(",");
+          localStorage.setItem("fixture.order", JSON.stringify(menus));
+        }
+        payload = { hardlyMenus: menus };
+        break;
+      }
+      case "setHardlyPin":
+        if (String(params.enabled) === "false")
+          pins = pins.filter(pin => pin.kind !== String(params.kind) || pin.target !== String(params.target));
+        payload = { hardlyPins: { pins } }; break;
+      case "getHardlyPins": payload = { hardlyPins: { pins } }; break;
       case "ping": if (!withPins) await new Promise((resolve) => setTimeout(resolve, 2200));
         payload = { openSubsonic: true, openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }, ...(localStorage.getItem("fixture.noHistory") === "1" ? [] : [{ name: "hardlyHistory", versions: [1] }])] };
         if (withPins) payload.openSubsonicExtensions.push({ name: "hardlyPins", versions: [1] });
+        if (window.fixtureMenus) payload.openSubsonicExtensions.push({ name:"hardlyMenus", versions:[1] });
+        if (window.fixtureMenus === false) payload.openSubsonicExtensions = [];
         window.fixturePingExtensions = payload.openSubsonicExtensions.map((extension) => extension.name);
         window.fixturePingDone = true;
         break;
@@ -731,11 +756,210 @@ async function testShuffleRules(browser) {
   console.log("PASS shuffle rules: tap, long-press, context menu, keyboard, ruled, empty, unavailable");
 }
 
+async function testMenuOrder(browser, sync) {
+  const page = await browser.newPage({viewport:{width:390,height:844}, isMobile:true, hasTouch:true});
+  page.setDefaultTimeout(5000);
+  page.on("pageerror", error => console.error(error));
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.addInitScript(value => { window.fixtureMenus = value; }, sync);
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await page.waitForFunction(() => window.fixturePingDone);
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.locator(".menu-settings summary").click();
+    await page.locator('[data-move="library-songs--1"]').click();
+    await page.locator('[data-move="main-library-1"]').click();
+    await page.waitForFunction(() => !document.querySelector("#appnav button:first-child").textContent.includes("Library"));
+    assert.equal(await page.evaluate(() => window.fixtureCalls.some(([,e]) => e === "setHardlyMenus")),sync);
+    if (sync) await page.evaluate(() => localStorage.setItem("fixture.order", JSON.stringify({library:["songs","playlists","artists","albums"]})));
+    await page.reload();
+    await page.waitForFunction(n => document.querySelector("#libviews button:nth-child("+n+")")?.dataset.view === "songs",sync ? 1 : 3);
+    if (!sync) assert.equal(await page.evaluate(() => window.fixtureCalls.some(([,e]) => e === "getHardlyMenus")),false);
+    console.log("PASS menu order",sync ? "server" : "local");
+  } finally { await page.close(); }
+}
+
+async function testDock(browser, width, height) {
+  const phone = width < 1000;
+  const page = await browser.newPage({viewport:{width,height}, isMobile:phone, hasTouch:phone,
+    reducedMotion:"reduce", colorScheme:"dark", ...(phone ? {userAgent:"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"} : {})});
+  page.setDefaultTimeout(6500);
+  const button = name => page.getByRole("button", {name,exact:true});
+  const shot = name => page.screenshot({path:path.join(output, width+"-"+name+".png")});
+  const errors = [];
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.addInitScript(() => { window.fixtureBrokenLarge = true; });
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await button("Winter Static").click();
+    await button("Play").first().click();
+    await page.waitForFunction(() => document.querySelector("#plart")?.naturalWidth > 1);
+    await button("Library").click();
+    for (const edge of ["bottom","top","left","right"]) {
+      if (edge !== "bottom") {
+        await button("Settings").click();
+        await page.getByRole("group",{name:"Player position"}).getByText(edge[0].toUpperCase()+edge.slice(1),{exact:true}).first().click();
+        await button("Library").click();
+      }
+      await page.waitForFunction(pos => document.documentElement.dataset.playerpos === pos, edge);
+      await page.waitForTimeout(180);
+      await shot(edge);
+      if (width === 390 && edge === "bottom") await require("../../../tests/compact-scroll.cjs")(page, shot);
+      await page.locator("#qgrip").click();
+      await page.locator("#playback-panel.open").waitFor();
+      await page.waitForTimeout(200);
+      await shot(edge+"-queue");
+      const result = await page.evaluate(edge => {
+        const rect = s => document.querySelector(s).getBoundingClientRect();
+        const bar = rect("#player"), queue = rect("#playback-panel"), library = rect(".player-shell");
+        const fail = [], check = (ok, msg) => { if (!ok) fail.push(edge + " " + msg); };
+        check(document.documentElement.scrollWidth <= innerWidth+1,"overflow");
+        check(queue.left >= -1 && queue.right <= innerWidth+1 && queue.bottom <= innerHeight+1 && queue.top >= -1,"queue bounds");
+        const buttons = ["#plprev","#plplay","#plnext","#plshuffle","#plrepeat","#pllike","#plsave button","#qgrip"];
+        for (const sel of buttons) {
+          const b=rect(sel);
+          check(b.left >= bar.left-1 && b.right <= bar.right+1 && b.top >= bar.top-19 && b.bottom <= bar.bottom+19,sel+" bounds");
+          check(document.querySelector(sel).contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)),sel+" blocked");
+        }
+        const mid = s => rect(s).left + rect(s).width/2;
+        check(Math.abs(mid("#plmeta")-mid("#plplay"))<1,"play center");
+        check(Math.abs(rect("#pllike svg").width-rect("#plsave svg").width)<1,"download size");
+        if (edge==="top" || edge==="bottom") {
+          const row=["#plshuffle","#plprev","#plplay","#plnext","#plrepeat"].map(mid);
+          check(row[1]>row[0] && row.slice(1).every((x,i)=>Math.abs(x-row[i]-row[1]+row[0])<1),"spacing");
+          check(edge==="top" ? Math.abs(queue.top-bar.bottom)<30 : Math.abs(queue.bottom-bar.top)<42,"queue anchor");
+        } else {
+          check(rect("#plprev").bottom <= rect("#plplay").top+1 && rect("#plplay").bottom <= rect("#plnext").top+1,"vertical transport");
+          check(edge==="left" ? queue.left>=bar.right : queue.right<=bar.left,"side clearance");
+          check(Math.abs(library.left+library.right-innerWidth)<2,"page shifted");
+          if(innerHeight>innerWidth) check(Math.abs(bar.height-(innerWidth-28))<1,"side length");
+          for (const card of document.querySelectorAll(".album-card")) {
+            const box=card.getBoundingClientRect();
+            check(box.bottom<=bar.top || box.top>=bar.bottom || box.right<=bar.left || box.left>=bar.right,"card overlap");
+          }
+        }
+        return fail;
+      },edge);
+      errors.push(...result);
+      await page.locator("#qgrip").click();
+      await page.locator("#playback-panel.open").waitFor({state:"hidden"});
+    }
+    if (width === 390) {
+      await button("Songs").click();
+      await button("List").click();
+      await page.locator(".songtable > .songrow").first().waitFor();
+      for (const y of [0,130,0]) {
+        await page.evaluate(y => window.scrollTo(0,y), y);
+        await page.waitForTimeout(350);
+        await shot("rows-"+y);
+        const bad = await page.evaluate(() => {
+          const dock = document.querySelector("#player").getBoundingClientRect();
+          return [...document.querySelectorAll(".songtable > .songrow")].filter(row => {
+            const box = row.getBoundingClientRect();
+            return box.bottom > dock.top + 1 && box.top < dock.bottom - 1
+              ? box.right > dock.left : (box.bottom < dock.top - 1 || box.top > dock.bottom + 1) && row.hasAttribute("data-beside-player");
+          }).length;
+        });
+        if (bad) errors.push("row clearance at "+y+": "+bad);
+      }
+    }
+    console.log(width,errors.length ? errors : "PASS all four docks");
+    return errors;
+  } finally {await page.close();}
+}
+
+async function testDrawer(browser, width, height, top, bottom) {
+  const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true, reducedMotion: "reduce",
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" });
+  page.setDefaultTimeout(6000);
+  const shot = name => page.screenshot({ path: path.join(output, width + "-" + name + ".png") });
+  const button = name => page.getByRole("button", { name, exact: true });
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await page.addStyleTag({ content: ":root { --safe-t:" + top + "px!important; --safe-b:" + bottom + "px!important }" });
+    await button("Show pins").click();
+    const grid = page.locator("#pins-panel ul");
+    await grid.waitFor();
+    assert.equal(await grid.locator("li").count(), 7);
+    await page.locator("#pins-panel img").first().waitFor();
+    await shot("pins");
+    if (width === 390) {
+      for (const [kind, name] of [["album", "Winter Static"], ["playlist", "Late night"]]) {
+        await grid.getByRole("button", { name: "Open " + kind + " " + name, exact: true }).click();
+        await page.getByRole("heading", { name, exact: true }).first().waitFor();
+        assert.equal(await page.locator("#pins-panel").count(), 0);
+        await button("Library").click();
+        await button("Show pins").click();
+      }
+    }
+    await button("Next pins").click();
+    await page.waitForFunction(() => document.querySelector("#pins-panel ul").scrollLeft > 10);
+    await button("Previous pins").click();
+    await button("Edit").click();
+    await button("Unpin Late night").click();
+    await page.waitForFunction(() => document.querySelectorAll("#pins-panel li").length === 6);
+    await button("Done").click();
+    await button("Play Opening").first().click();
+    await page.locator("#player.on").waitFor();
+    await button("Hide pins").click();
+    await page.locator("#pltitle").click();
+    await page.locator("#player-full.on").waitFor();
+    await page.waitForTimeout(400);
+    await shot("fit");
+    const boxes = await page.evaluate(() => [".pf-panel", "#pfclose", "#pfplay", "#pfcues", "#pfqueue", "#pflike"].map(sel => {
+      const {top,bottom,left,right} = document.querySelector(sel).getBoundingClientRect();
+      return {sel,top,bottom,left,right};
+    }));
+    const [panel] = boxes;
+    assert(panel.top >= top + 8 && panel.bottom <= height - bottom - 8, JSON.stringify(boxes));
+    for (const b of boxes.slice(1)) assert(b.top >= panel.top && b.bottom <= panel.bottom && b.left >= panel.left && b.right <= panel.right, JSON.stringify(boxes));
+    await page.locator("#pfclose").click();
+    await button("Settings").click();
+    await button("OLED black").click();
+    for (const name of ["Art behind the page", "Glass panels"]) await page.getByRole("switch", { name }).check();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => getComputedStyle(document.body, "::before").backgroundImage.includes("data:image"));
+    await shot("settings-art");
+    if (width === 390) {
+      await page.locator("#pltitle").click();
+      await page.locator("#player-full.on").waitFor();
+      await page.waitForTimeout(400);
+      await shot("fit-oled");
+      await page.locator("#pfclose").click();
+    }
+    for (const selector of [".sheet.inline", ".sheet.inline .sheet-head"]) {
+      assert(await page.locator(selector).evaluate(el => {
+        const css = getComputedStyle(el);
+        return css.backgroundColor === "rgba(0, 0, 0, 0)" && css.backgroundImage === "none" &&
+          (css.backdropFilter || css.webkitBackdropFilter || "none") === "none" && css.boxShadow === "none";
+      }), selector);
+    }
+    console.log("PASS drawer, player fit and Settings artwork", width, height);
+  } finally { await page.close(); }
+}
+
 (async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let browser;
   try {
     browser = await engine.launch({ headless: process.env.HL_PHONE_HEADED !== "1" });
+    if (process.argv.includes("--menus")) {
+      for (const sync of [false,true]) await testMenuOrder(browser, sync);
+      return;
+    }
+    if (process.argv.includes("--dock")) {
+      const errors = [];
+      for (const size of [[390,844],[320,568],[430,932],[844,390],[1280,800]])
+        errors.push(...await testDock(browser,...size));
+      assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--drawer")) {
+      for (const size of [[390,844,59,34],[320,568,20,0],[430,932,59,34],[375,667,20,0],[844,390,0,21]])
+        await testDrawer(browser, ...size);
+      return;
+    }
     await testRows(browser);
     if (process.argv.includes("--rows")) return;
     for (const [width, height] of [[320, 568], [390, 844], [430, 932]]) await testPhone(browser, width, height);

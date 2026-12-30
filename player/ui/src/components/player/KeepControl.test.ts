@@ -29,7 +29,7 @@ describe("the player keep control", () => {
     expect(html).toContain('aria-pressed="false"');
     expect(html).toContain('aria-busy="false"');
     expect(html).not.toContain("disabled");
-    expect(html).toContain("M12 4v10");
+    expect(html).toContain("M12 3v12");
     expect(html).toContain('class="keep-glyph" aria-hidden="true"');
   });
 
@@ -39,7 +39,7 @@ describe("the player keep control", () => {
     expect(html).toContain('title="Downloading…"');
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain("disabled");
-    expect(html).toContain("M12 4v10");
+    expect(html).toContain("M12 3v12");
   });
 
   it("marks a kept copy as pressed and uses the downloaded glyph", () => {

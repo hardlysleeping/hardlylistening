@@ -6,6 +6,7 @@
    * an accent, a density, and how round a cover is. All three are custom properties on `<html>`,
    * so the host's own stylesheet does the painting.
    */
+  import { menuEditor, type EditorOptions } from "../../../../web/js/menu-order.js";
   import type { Appearance, Accent, Density, Theme, Glow, PlayerPosition } from "../lib/app/appearance.svelte";
   import { ACCENTS } from "../lib/app/appearance.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
@@ -33,12 +34,13 @@
     widgets?: WidgetStore;
     /** The playlists offered in the widget picker; optional so appearance-only tests still render. */
     library?: Library;
+    menus?: EditorOptions;
     onclose: () => void;
     onsignout: () => void;
     onrename: (name: string) => void;
   }
 
-  let { appearance, open, inline = false, standalone = false, who, name, serverLabel, released, keep, widgets, library, onclose, onsignout, onrename }: Props = $props();
+  let { appearance, open, inline = false, standalone = false, who, name, serverLabel, released, keep, widgets, library, menus, onclose, onsignout, onrename }: Props = $props();
   let confirming = $state(false);
   /* The field commits on blur and on Enter, not per keystroke: a write to the account record on
      every character would put a dozen entries in the save's history for one name. */
@@ -221,6 +223,12 @@
         <input type="checkbox" role="switch" checked={appearance.glass} aria-label="Glass panels" onchange={(event) => appearance.set({ glass: event.currentTarget.checked })} />
       </label>
 
+      {#if menus && !standalone}
+        <details class="menu-settings">
+          <summary>Menu order</summary>
+          <div class="menu-editor" use:menuEditor={menus}></div>
+        </details>
+      {/if}
       <h3>Layout</h3>
       <div class="seg" role="group" aria-label="Density">
         <button type="button" class:on={appearance.density === "roomy"} aria-pressed={appearance.density === "roomy"} onclick={() => density("roomy")}>Roomy</button>
@@ -232,7 +240,7 @@
           <button type="button" class:on={appearance.playerPosition === id} aria-pressed={appearance.playerPosition === id} onclick={() => appearance.set({ playerPosition: id as PlayerPosition })}>{label}</button>
         {/each}
       </div>
-      <p class="hint">Left and Right dock a vertical player at the side, centred on the screen; the library shifts clear of it.</p>
+      <p class="hint">Left and Right place the player beside the rows you’re browsing.</p>
 
       <label class="slider">
         <span>Cover corners <b>{appearance.coverRadius}px</b></span>
@@ -368,6 +376,8 @@
 {/if}
 
 <style>
+  .menu-settings summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
+
   .sheet-backdrop {
     position: fixed;
     inset: 0;
@@ -410,15 +420,13 @@
     box-shadow: none;
   }
   .sheet.inline .sheet-head { top: 0; margin: 0; padding: 0 0 10px; background: var(--bg); }
-  /* Art behind the page: let the current artwork show through Settings instead of
-     painting the flat page colour over it. The sticky heading keeps a light blur so rows
-     scrolling under it stay readable; turning the setting off restores the opaque surface. */
-  :global(:root[data-bgart="on"]) .sheet.inline { background: transparent; }
+  /* The page owns the artwork. Scroll the title with its content so no
+     opaque sticky rectangle or second blur pass breaks the continuous wash. */
+  :global(:root[data-bgart="on"]) .sheet.inline,
   :global(:root[data-bgart="on"]) .sheet.inline .sheet-head {
-    background: color-mix(in srgb, var(--bg) 90%, transparent);
-    -webkit-backdrop-filter: blur(16px);
-    backdrop-filter: blur(16px);
+    background: transparent;
   }
+  :global(:root[data-bgart="on"]) .sheet.inline .sheet-head { position: static; }
   .sheet.inline .sheet-head h2 { font-size: 32px; letter-spacing: -1px; }
   .sheet-head {
     display: flex;
@@ -439,6 +447,26 @@
     font-size: 20px;
     font-weight: 700;
     letter-spacing: -0.01em;
+  }
+
+  /* Same 40 px round target as the library header's actions, so closing Settings is as
+     easy to hit on a phone as opening it was. */
+  .sheet-head .iconbtn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--panel2);
+    border: 1px solid var(--line);
+    color: var(--text);
+  }
+  .sheet-head .iconbtn:hover {
+    background: var(--panel);
+    color: var(--text);
   }
 
   .sheet-body {
@@ -794,96 +822,4 @@
     }
   }
 
-  /* Side-docked player on a phone: the sheet lives in the library column beside the bar
-     instead of covering it, and its segmented controls wrap inside the narrow sheet. */
-  @media (max-width: 760px) {
-    /* Side-docked player on a phone: the sheet lives in the library column beside the bar
-       instead of covering it, and its segmented controls wrap inside the narrow sheet. */
-    :global(:root[data-playerpos="left"] body:has(#player.on)) .sheet:not(.inline) {
-      left: calc(var(--hl-side-offset) + var(--hl-side-w) + var(--hl-side-gap) + env(safe-area-inset-left, 0px));
-      right: calc(var(--hl-side-offset) + env(safe-area-inset-right, 0px));
-      transform: none;
-      width: auto;
-      max-width: none;
-      max-height: min(82dvh, 760px);
-      padding: 12px 10px calc(20px + env(safe-area-inset-bottom, 0px));
-    }
-    :global(:root[data-playerpos="right"] body:has(#player.on)) .sheet:not(.inline) {
-      left: calc(var(--hl-side-offset) + env(safe-area-inset-left, 0px));
-      right: calc(var(--hl-side-offset) + var(--hl-side-w) + var(--hl-side-gap) + env(safe-area-inset-right, 0px));
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet {
-      grid-template-columns: minmax(0, 1fr);
-      min-width: 0;
-      max-width: 100%;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet.inline .sheet-head {
-      flex-wrap: wrap;
-      gap: 4px;
-      margin: -12px 0 0;
-      padding: 6px 0;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet.inline .sheet-head h2 {
-      font-size: 24px;
-      letter-spacing: -0.5px;
-      overflow-wrap: anywhere;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet-body {
-      min-width: 0;
-      grid-template-columns: minmax(0, 1fr);
-      overflow-wrap: anywhere;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet-body > * {
-      min-width: 0;
-      max-width: 100%;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .signed-in {
-      flex-wrap: wrap;
-      min-width: 0;
-      gap: 6px;
-      padding: 10px;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet-body .seg:not(.themes):not(.glow) {
-      display: flex;
-      flex-wrap: wrap;
-      max-width: 100%;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet-body .seg:not(.themes):not(.glow) button {
-      flex: 1 1 auto;
-      min-width: 0;
-      padding: 7px 10px;
-      font-size: 12px;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-    /* A 124-160 px sheet cannot hold two or three theme/glow buttons side by side: their
-       labels do not wrap and would push the whole document wider than the phone. */
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .themes,
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .glow {
-      grid-template-columns: minmax(0, 1fr);
-      max-width: 100%;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .themes button,
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .glow button {
-      min-width: 0;
-      padding-inline: 8px;
-      font-size: 12px;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .sheet-body :global(input[type="text"]) {
-      width: 100%;
-      min-width: 0;
-      max-width: 100%;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .confirm-actions {
-      flex-wrap: wrap;
-      min-width: 0;
-    }
-    :global(:root:is([data-playerpos="left"],[data-playerpos="right"]) body:has(#player.on)) .confirm-actions > * {
-      max-width: 100%;
-      white-space: normal;
-      overflow-wrap: anywhere;
-    }
-  }
 </style>
