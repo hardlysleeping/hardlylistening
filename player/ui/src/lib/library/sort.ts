@@ -12,7 +12,7 @@
 
 import type { Album, Song } from "../subsonic";
 
-export type SongSortKey = "title" | "artist" | "album" | "duration" | "added";
+export type SongSortKey = "title" | "artist" | "album" | "duration" | "added" | "plays";
 export type SortDir = "asc" | "desc";
 
 const text = (value: string | undefined): string => String(value ?? "").toLocaleLowerCase();
@@ -27,6 +27,8 @@ function keyOf(song: Song, key: SongSortKey): string | number {
       return Number(song.duration ?? 0);
     case "added":
       return String(song.created ?? "");
+    case "plays":
+      return Number(song.playCount ?? 0);
     case "title":
     default:
       return text(song.title);

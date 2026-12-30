@@ -27,7 +27,7 @@
   import type { Appearance } from "../lib/app/appearance.svelte";
   import Settings from "./Settings.svelte";
   import type { Album, Artist, ListeningActivity, Song } from "../lib/subsonic";
-  import { matches, sortAlbums, sortSongs, type SongSortKey, type SortDir } from "../lib/library/sort";
+  import { matches, sortAlbums, sortSongs, type AlbumSortKey, type SongSortKey, type SortDir } from "../lib/library/sort";
   import { SVG } from "../lib/ui/icons";
   import ActivityFeed from "./ActivityFeed.svelte";
   import IncognitoToggle from "./IncognitoToggle.svelte";
@@ -283,7 +283,7 @@
   // own (`SORT_KEYS`, `hl.librarySort`), so a choice made in either app is the choice the other
   // opens with. Votes and tempo are left out because this client has no vote store and no BPM
   // column to draw — an option that changes nothing is worse than a shorter list.
-  type LibSort = "recent" | "oldest" | "title" | "artist" | "album" | "duration";
+  type LibSort = "recent" | "oldest" | "title" | "artist" | "album" | "duration" | "plays";
   const SORT_LABELS: Record<LibSort, string> = {
     recent: "Newest added",
     oldest: "Oldest added",
@@ -291,8 +291,9 @@
     artist: "Artist",
     album: "Album",
     duration: "Time",
+    plays: "Most played",
   };
-  const SORT_ORDER: LibSort[] = ["recent", "oldest", "title", "artist", "album", "duration"];
+  const SORT_ORDER: LibSort[] = ["recent", "oldest", "title", "artist", "album", "duration", "plays"];
   const SORT_KEY: Record<LibSort, SongSortKey> = {
     recent: "added",
     oldest: "added",
@@ -300,6 +301,7 @@
     artist: "artist",
     album: "album",
     duration: "duration",
+    plays: "plays",
   };
   const SORT_DIR: Record<LibSort, SortDir> = {
     recent: "desc",
@@ -308,6 +310,7 @@
     artist: "asc",
     album: "asc",
     duration: "asc",
+    plays: "desc",
   };
   const rememberedSort = ((): LibSort => {
     try {
@@ -1254,7 +1257,8 @@
 
   // The wall and the album list are drawn from the server's own order, so a sort has to be
   // applied here. Song lists sort themselves (`SongTable`), and nothing else does.
-  const orderedAlbums = $derived(sortAlbums(filteredResults(library.albums, library.results.albums, (album) => namedMatch(album.name, album.artist)), sort, dir));
+  const albumSort = $derived<AlbumSortKey>(sort === "plays" ? "title" : sort);
+  const orderedAlbums = $derived(sortAlbums(filteredResults(library.albums, library.results.albums, (album) => namedMatch(album.name, album.artist)), albumSort, dir));
 
   function openSongAlbum(song: Song, index: number): void {
     if (song.albumId) void openAlbumDetail(song.albumId);
@@ -2135,9 +2139,10 @@
 </nav>
       {#if hasFilters}
     <button type="button" id="filterbtn" class="chip small" aria-expanded={filtersOpen} class:on={filtersOpen} aria-controls="libfilters"
-      title="Filters" aria-label="Filters" onclick={() => (filtersOpen = !filtersOpen)}>
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"
-        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16l-6.4 7.6V19l-3.2-1.8v-4.6z"/></svg>
+      title="Sort and refresh" aria-label="Sort" onclick={() => (filtersOpen = !filtersOpen)}>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14"/><path d="m4.5 8.5 3.5-3.5 3.5 3.5"/><path d="M16 19V5"/><path d="m12.5 15.5 3.5 3.5 3.5-3.5"/></svg>
+      <span class="sortbtn-label">Sort</span>
     </button>
       {/if}
     </div>
@@ -2735,6 +2740,13 @@
   :global(:root[data-playerpos="top"] body:has(#player.on)) .library-header {
     top: calc(118px + env(safe-area-inset-top, 0px));
   }
+  /* Art behind the page: the page owns the wash from the status bar down. Scroll the title
+     with the content instead of painting an opaque bar across the art. */
+  :global(:root[data-bgart="on"]) .library-header {
+    position: static;
+    background: transparent;
+    box-shadow: none;
+  }
 
   .library-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .heading-text { container-type: inline-size; flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
@@ -2789,7 +2801,8 @@
   .context-search button { border: 0; background: none; color: var(--dim); font-size: 22px; min-width: 32px; min-height: 40px; }
   .header-button.active { color: var(--accent); }
   .player-shell .libbar { position: relative; flex-wrap: nowrap; }
-  .player-shell .libbar #filterbtn { flex: 0 0 34px; width: 34px; min-width: 34px; height: 34px; min-height: 34px; padding: 0; margin: 0; display: grid; place-items: center; }
+  .player-shell .libbar #filterbtn { flex: 0 0 auto; width: auto; min-width: 0; height: 34px; min-height: 34px; padding: 0 11px 0 9px; margin: 0; display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .player-shell .libbar #filterbtn svg { flex: none; }
   @media (max-width: 360px) {
     .library-heading { gap: 4px; }
     .heading-text { gap: 4px; }
@@ -2798,6 +2811,7 @@
     .player-shell .libbar { gap: 6px; }
     .player-shell .libbar #libviews { gap: 2px; }
     .player-shell .libbar #libviews button { width: 40px; min-width: 40px; }
+    .player-shell .libbar #filterbtn { padding: 0 8px; gap: 4px; font-size: 11px; }
   }
   @container (max-width: 220px) {
     .heading-text h1 { font-size: clamp(20px, 16cqw, 27px); letter-spacing: -.6px; }

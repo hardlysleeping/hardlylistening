@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortSongEntries } from "./sort";
+import { sortSongEntries, sortSongs } from "./sort";
 import type { Song } from "../subsonic";
 
 describe("sortSongEntries", () => {
@@ -11,6 +11,23 @@ describe("sortSongEntries", () => {
       { song: other, sourceIndex: 1 },
       { song: duplicate, sourceIndex: 0 },
       { song: duplicate, sourceIndex: 2 },
+    ]);
+  });
+});
+
+describe("sortSongs", () => {
+  it("orders by play count, with unplayed songs as zero and a title tie-break", () => {
+    const songs: Song[] = [
+      { id: "1", title: "Rare", playCount: 2 },
+      { id: "2", title: "Never" },
+      { id: "3", title: "Top", playCount: 9 },
+      { id: "4", title: "Also rare", playCount: 2 },
+    ];
+    expect(sortSongs(songs, "plays", "desc").map((song) => song.title)).toEqual([
+      "Top",
+      "Also rare",
+      "Rare",
+      "Never",
     ]);
   });
 });

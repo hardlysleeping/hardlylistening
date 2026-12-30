@@ -317,14 +317,14 @@ async function testPhone(browser, width, height) {
     assert(searchBox.x + searchBox.width < shuffleBox.x && Math.abs(searchBox.y - shuffleBox.y) < 2);
     assert.equal(await page.locator(".libbar > #filterbtn").count(), 1);
     await shot("library");
-    await button("Filters").click();
+    await button("Sort").click();
     const upArrow = await page.locator("#libsortdir svg").innerHTML();
     await button("Reverse the order").click();
     assert.equal(await page.locator(".album-card").first().getAttribute("data-album"), "al0");
     assert.notEqual(await page.locator("#libsortdir svg").innerHTML(), upArrow);
     await button("Reverse the order").click();
     assert.equal(await page.locator("#libsortdir svg").innerHTML(), upArrow);
-    await button("Filters").click();
+    await button("Sort").click();
     await button("Show search").click();
     await search.fill("winter");
     assert.equal(await page.locator(".album-card").count(), 1);
