@@ -21,27 +21,25 @@ There is no build step: the files above are what the server serves. A change is 
 reload; there is nothing to compile. Components read the entry point's imports; never add a
 second stylesheet to `index.html`.
 
-## Bottom glass menu and expanding search
+## Bottom navigation and search
 
-The app and site bottom navigation are a fixed glass menu adapted from Uiverse's Apple's
-Innovative Glass Card UI (credit comment at the top of `player/ui/src/lib/ui/glass-menu.css`
-and `web/styles/components/glass-menu.css`). It owns the glass nav pill, the decorative shapes
-behind it, and the round search button that expands into a glass search capsule in place of the
-nav while searching. The Uiverse `.music-bar` block is deliberately not used so compact playback
-UI (`CompactPlayer.svelte`, `web/styles/components/player.css`, `#player`) stays unchanged.
+The app uses the original flat full-width bottom bar (`#appnav.player-destinations` in
+`Shell.svelte`), flush beneath the compact player's half-pill shape. It slides down out of view
+on a downward scroll and slides back up on an upward scroll; there is no mini-button replacement
+and no decorative background shapes. The old site bottom navigation remains in
+`web/styles/components/glass-menu.css`.
+
+App search lives in the top library header: `#btn-search` toggles `.context-search` with
+`#libsearch`, and closing clears the query. Search state remains `searchInput`/`searchOpen` in
+`Shell.svelte`.
 
 | Piece | Owner |
 | --- | --- |
-| App bottom menu styles | `player/ui/src/lib/ui/glass-menu.css` |
-| App expanding search behavior | `player/ui/src/components/player/ExpandingSearch.svelte` |
-| App wiring / nav items / minimize | `player/ui/src/components/Shell.svelte` (`#appnav`, `.hl-glass-menu`, `nav-mini`) |
+| App bottom navigation | `player/ui/src/components/Shell.svelte` (`#appnav`, `.player-destinations`) |
+| App compact player surface | `player/ui/src/components/player/CompactPlayer.svelte`, `web/styles/components/player.css` |
+| App scroll-direction bar state | `player/ui/src/components/Shell.svelte` (`navMini`, `data-nav-minimized`) |
 | Site bottom menu styles | `web/styles/components/glass-menu.css` (imported from `web/styles/app.css`) |
-| Site expanding search | `web/index.html` (`#hl-glass-menu`, `#hl-exp-search`, `#btn-search`, `#libsearch`, `toggleSearchDock`) |
-
-Search state remains the existing `searchInput`/`searchOpen` in `Shell.svelte` and the existing
-`#libsearch` input in the site; closing search clears the query. The menu is at the bottom at
-all widths on the site and player, and keeps the scroll-minimize-to-glass-button behavior beside
-the compact player on the app when search is closed.
+| Site bottom menu/search (unchanged in this app batch) | `web/index.html` (`#hl-glass-menu`, `#hl-exp-search`, `toggleSearchDock`) |
 
 ## Concerts
 

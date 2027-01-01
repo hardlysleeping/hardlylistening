@@ -1427,11 +1427,15 @@ body #player.on.compact-reduced :is(.ptime,.plwave-seek,#plseek){display:none}
    its top edge. Read-only: it never takes pointer events and it is absent on the full bar. */
 body #player.on > .pl-edge-progress{display:none}
 body #player.on.compact-reduced > .pl-edge-progress{
-  display:block;position:absolute;top:0;left:0;right:0;height:2px;z-index:4;
-  overflow:hidden;pointer-events:none;
+  display:block;position:absolute;top:0;left:0;right:0;height:18px;z-index:4;
+  overflow:hidden;border-radius:inherit;pointer-events:none;background:transparent}
+body #player.on.compact-reduced > .pl-edge-progress::before,
+body #player.on.compact-reduced > .pl-edge-progress::after{
+  content:"";position:absolute;top:0;left:0;right:0;height:2px}
+body #player.on.compact-reduced > .pl-edge-progress::before{
   background:color-mix(in srgb,var(--line) 55%,transparent)}
 body #player.on.compact-reduced > .pl-edge-progress::after{
-  content:"";position:absolute;inset:0;transform-origin:left center;
+  transform-origin:left center;
   transform:scaleX(var(--pl-progress,0));background:var(--accent)}
 :root:not([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-reduced{
   height:80px;

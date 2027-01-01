@@ -26,7 +26,6 @@
   import type { Appearance } from "../lib/app/appearance.svelte";
   import Settings from "./Settings.svelte";
   import SphereView from "./SphereView.svelte";
-  import ExpandingSearch from "./player/ExpandingSearch.svelte";
   import PageBackground from "./PageBackground.svelte";
   import type { Album, Artist, ListeningActivity, Song } from "../lib/subsonic";
   import { matches, sortAlbums, sortSongs, type AlbumSortKey, type SongSortKey, type SortDir } from "../lib/library/sort";
@@ -103,8 +102,6 @@
   let sphereOpen = $state(false);
   let activityOpen = $state(false);
   let localOpen = $state(false);
-  let navEl = $state<HTMLElement>();
-  let navThumb = $state({ x: 0, w: 0, ready: false });
   let viewsEl = $state<HTMLElement>();
   let viewsThumb = $state({ x: 0, w: 0, ready: false });
   let layoutEl = $state<HTMLElement>();
@@ -140,29 +137,7 @@
     return () => observer.disconnect();
   });
 
-  // The bottom nav's glass segment thumb slides/snaps to the active destination.
-  function measureNavThumb(): void {
-    if (!navEl) return;
-    const active = navEl.querySelector<HTMLElement>("button.active");
-    if (!active) { navThumb = { x: 0, w: 0, ready: false }; return; }
-    const base = navEl.getBoundingClientRect();
-    const rect = active.getBoundingClientRect();
-    if (!rect.width) { navThumb = { x: 0, w: 0, ready: false }; return; }
-    navThumb = { x: rect.left - base.left, w: rect.width, ready: true };
-  }
-
-  $effect(() => {
-    void navEl; void settingsOpen; void sphereOpen; void activityOpen; void viewLocal;
-    void libraryDestination; void tab; void detail; void menuSession.orders; void standalone;
-    void tick().then(() => untrack(measureNavThumb));
-    if (!navEl) return;
-    const observer = new ResizeObserver(() => measureNavThumb());
-    observer.observe(navEl);
-    window.addEventListener("resize", measureNavThumb);
-    return () => { observer.disconnect(); window.removeEventListener("resize", measureNavThumb); };
-  });
-
-  // Scrolling minimizes the bottom menu; stopping brings it back.
+  // The old bottom bar slides away while scrolling down and returns when scrolling up.
   $effect(() => {
     const root = document.documentElement;
     root.dataset.navMinimized = navMini ? "on" : "off";
@@ -170,20 +145,18 @@
   });
 
   $effect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let last = window.scrollY;
     const onScroll = () => {
       if (settingsOpen || sphereOpen || searchOpen || document.body.classList.contains("fullplayer")) return;
       const y = window.scrollY;
+      if (y <= 4) { last = y; navMini = false; return; }
       if (Math.abs(y - last) > 3) {
+        navMini = y > last;
         last = y;
-        navMini = true;
       }
-      clearTimeout(timer);
-      timer = setTimeout(() => { navMini = false; }, 480);
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => { window.removeEventListener("scroll", onScroll); clearTimeout(timer); };
+    return () => { window.removeEventListener("scroll", onScroll); };
   });
   let pinsOpen = $state(false);
   const pinsEnabled = $derived(library.pinsSupported && socialPreferences.enabled);
@@ -193,7 +166,7 @@
   const menuGroups = $derived({
     main: ["library", ...(hasLocal ? ["local"] : []), ...(socialPreferences.enabled ? ["activity"] : []), "kept", "settings"],
     library: ["playlists", "artists", "albums", "songs", "favorites"],
-    tools: [...(pinsEnabled ? ["pins"] : []), "shuffle"],
+    tools: ["search", ...(pinsEnabled ? ["pins"] : []), "shuffle"],
     layout: ["cards", "grid", "list"],
   });
   const menuSession = $derived.by(() => {
@@ -326,7 +299,15 @@
 
   let tab = $state<Tab>("albums");
   let searchInput = $state("");
+  let searchField = $state<HTMLInputElement>();
   let searchOpen = $state(false);
+  async function toggleSearch(): Promise<void> {
+    searchOpen = !searchOpen;
+    if (searchOpen) {
+      await tick();
+      searchField?.focus();
+    } else searchInput = "";
+  }
   const phoneWidth = matchMedia("(max-width: 760px)");
   let mobileHeader = $state(phoneWidth.matches);
   $effect(() => {
@@ -2029,7 +2010,11 @@
         {#if titleCount}<span class="title-count">{titleCount}</span>{/if}
       </div>
       {#each ordered(menuGroups.tools, menuSession.orders.tools) as item (item)}
-        {#if item === "pins"}
+        {#if item === "search"}
+          <button type="button" id="btn-search" class="header-button" class:active={searchOpen} aria-label={searchOpen ? "Hide search" : "Search"} aria-expanded={searchOpen} aria-controls="context-search" onclick={() => void toggleSearch()}>
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
+          </button>
+        {:else if item === "pins"}
           <button type="button" id="btn-pins" class="header-button" class:active={pinsOpen} aria-label={pinsOpen ? "Hide pins" : "Show pins"} aria-expanded={pinsOpen} aria-controls="pins-panel" onclick={togglePins}>
                     <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
                   </button>
@@ -2053,6 +2038,12 @@
         {/if}
       {/each}
     </div>
+    {#if searchOpen}
+      <form class="context-search" id="context-search" onsubmit={submitSearch} role="search">
+        <input class="libsearch" bind:this={searchField} type="search" placeholder={searchLabel} aria-label={searchLabel} bind:value={searchInput} autocomplete="off" enterkeyhint="search" />
+        {#if searching}<button type="button" aria-label="Clear search" onclick={() => (searchInput = "")}>×</button>{/if}
+      </form>
+    {/if}
   </div>
     {#if pinsOpen && pinsEnabled}
       <div class="pins-pop" id="pins-panel">
@@ -2086,25 +2077,7 @@
     onsphere={() => { settingsOpen = false; sphereOpen = true; window.scrollTo(0, 0); }}
   />
 
-  <!-- Glass bottom menu adapted from Uiverse.io by narmesh_sah — https://uiverse.io/narmesh_sah/purple-quail-14
-       MIT License, Copyright (c) narmesh_sah (Narmesh Kumar Sah) -->
-  <div class="hl-glass-menu" class:search-open={searchOpen}>
-    <div class="hl-glass-shapes" aria-hidden="true">
-      <div class="hl-glass-shape--triangle">
-        <svg viewBox="0 0 512 512" fill="none" aria-hidden="true"><path fill="#27b4be" d="M278.3 48.3c6.6 3.8 12.1 9.3 15.9 15.9l182.5 319.3c11.7 20.5 4.6 46.5-15.9 58.2-6.4 3.7-13.7 5.6-21.2 5.6H42.7C19.1 447.3 0 428.2 0 404.7c0-7.4 1.9-14.7 5.6-21.2L188.1 64.2c11.7-20.5 37.7-27.6 58.2-15.9Z"/></svg>
-      </div>
-      <div class="hl-glass-shape--circle"></div>
-      <div class="hl-glass-shape--square"></div>
-    </div>
-    <div class="hl-glass-menu__bar">
-  <nav id="appnav" class="player-destinations" aria-label="Main navigation" bind:this={navEl}>
-    <span
-      class="nav-thumb"
-      class:ready={navThumb.ready}
-      aria-hidden="true"
-      style:--thumb-x={`${navThumb.x}px`}
-      style:--thumb-w={`${navThumb.w}px`}
-    ></span>
+  <nav id="appnav" class="player-destinations" aria-label="Main navigation">
     {#if standalone}
       <button type="button" class:active={!settingsOpen} aria-current={!settingsOpen ? "page" : undefined} onclick={openLocal}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18h3"/></svg><span class="dest-label">On this device</span>
@@ -2143,17 +2116,6 @@
       {/each}
     {/if}
   </nav>
-      <ExpandingSearch
-        bind:value={searchInput}
-        bind:open={searchOpen}
-        prompt={searchLabel}
-        onsubmit={(event) => void submitSearch(event)}
-      />
-    </div>
-  </div>
-  <button type="button" class="nav-mini" aria-label="Show navigation" title="Show navigation" onclick={() => (navMini = false)}>
-    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h10"/></svg>
-  </button>
   {#if notice}
     <div id="toast" class="on" role="status" aria-live="polite">
       <span>{notice}</span>
@@ -3233,58 +3195,45 @@
   .activity-copy b, .activity-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .activity-copy span, .activity-copy small { color: var(--dim); }
   .search-status { color: var(--dim); font-size: 12px; margin: 0; }
+  .context-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 46px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 0 12px;
+    color: var(--dim);
+  }
+  .context-search:focus-within { border-color: var(--accent); }
+  .context-search input {
+    margin: 0;
+    flex: 1; min-width: 0; width: 100%;
+    border: 0; background: none; outline: 0;
+    font: inherit; font-size: 16px; color: var(--text);
+    padding: 10px 0;
+  }
+  .context-search input::-webkit-search-cancel-button { display: none; }
+  .context-search button { border: 0; background: none; color: var(--dim); font-size: 22px; min-width: 32px; min-height: 40px; }
   .player-destinations {
     display: flex; justify-content: space-evenly;
-    position: relative;
-    height: 100%;
-    padding: 2px;
-    transition: opacity .2s ease;
+    position: fixed; inset: auto 0 0; z-index: 80;
+    height: calc(var(--nav-h) + var(--safe-b, 0px));
+    padding: 3px 8px var(--safe-b, 0px);
+    border-top: 1px solid var(--line); background: var(--bg);
+    transition: transform .2s cubic-bezier(.22,.8,.3,1);
   }
+  :global(:root[data-nav-minimized="on"]) .player-destinations { transform: translateY(100%); }
   .player-destinations button {
-    position: relative; z-index: 1;
     display: flex; flex: 1; min-width: 0;
     flex-direction: column; align-items: center; justify-content: center; gap: 3px;
     border: 0; background: none; color: var(--dim);
     font: inherit; font-size: 11px; font-weight: 600;
   }
-  .nav-thumb {
-    position: absolute; top: 2px; bottom: 2px; left: 0;
-    z-index: 0; width: var(--thumb-w, 0px); pointer-events: none;
-    transform: translateX(var(--thumb-x, 0px)); opacity: 0;
-    border-radius: 999px;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--panel2) 72%, transparent), color-mix(in srgb, var(--panel) 58%, transparent));
-    border: 1px solid color-mix(in srgb, #fff 20%, transparent);
-    box-shadow: 0 4px 14px -6px #000b, inset 0 1px 0 color-mix(in srgb, #fff 22%, transparent);
-    -webkit-backdrop-filter: blur(16px) saturate(1.5);
-    backdrop-filter: blur(16px) saturate(1.5);
-    transition: transform .42s cubic-bezier(.34,1.56,.64,1), width .34s cubic-bezier(.34,1.56,.64,1), opacity .18s ease;
-  }
-  .nav-thumb.ready { opacity: 1; }
   .player-destinations svg { width: 24px; height: 24px; flex: 0 0 24px; }
   .player-destinations .active { color: var(--accent-text, var(--accent)); }
   .header-button:active, .player-destinations button:active { opacity: .65; }
-  .nav-mini {
-    display: none;
-    position: fixed; left: 10px; bottom: calc(44px + var(--safe-b, 0px)); z-index: 85;
-    width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0;
-    place-items: center; border-radius: 50%;
-    border: 1px solid color-mix(in srgb, #fff 20%, var(--line));
-    background: color-mix(in srgb, var(--panel) 68%, transparent);
-    color: var(--text);
-    -webkit-backdrop-filter: blur(18px) saturate(1.5);
-    backdrop-filter: blur(18px) saturate(1.5);
-    box-shadow: 0 8px 22px -10px #000c, inset 0 1px 0 color-mix(in srgb, #fff 24%, transparent);
-  }
-  :global(:root[data-nav-minimized="on"]) .nav-mini { display: grid; animation: nav-mini-in .22s ease-out; }
-
-  @keyframes nav-mini-in {
-    from { opacity: 0; transform: translateY(8px) scale(.9); }
-    to { opacity: 1; transform: none; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .nav-thumb { transition: none; }
-    :global(:root[data-nav-minimized="on"]) .nav-mini { animation: none; }
-  }
   /* A phone bar is icons only: shorter than the labelled dock, with the label kept in the
      accessibility tree so the buttons still announce their destination. */
   @media (max-width: 760px) {
@@ -3297,6 +3246,7 @@
   }
 
   @media (min-width: 761px) and (hover:hover) {
+    .player-destinations { position: static; height: 48px; order: -1; padding: 0; border: 0; transition: none; transform: none !important; }
     .player-destinations button { flex-direction: row; gap: 8px; font-size: 14px; }
   }
 

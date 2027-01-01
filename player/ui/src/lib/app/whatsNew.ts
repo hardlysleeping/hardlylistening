@@ -11,6 +11,17 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.7.10",
+    title: "What's new",
+    items: [
+      "The original full-width bottom bar is back, with the compact player's half-pill shape; it slides away while scrolling down and returns when scrolling up.",
+      "Search is back at the top of the library header.",
+      "The fullscreen player opens and closes with a slide and fade instead of the squashing effect.",
+      "On this device now shares the same header styling as the other library pages.",
+      "Fixed the compact progress light and background edges so everything follows the rounded player corners.",
+    ],
+  },
+  {
     version: "0.7.9",
     title: "What's new",
     items: [

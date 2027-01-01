@@ -115,6 +115,15 @@ function nativeFixture(withPins = false) {
     if (cmd === "keep_source") return getKept().some((row) => row.id === args.songId) ? audio : null;
     if (cmd === "subsonic_source") return { url: audio, songId: args.songId, transcoded: false };
     if (cmd === "native_audio_available") return false;
+    if (cmd === "local_status") return window.fixtureLocal ? { available: true, platform: "ios" } : { available: false, platform: "" };
+    if (cmd === "local_list") return window.fixtureLocal ? {
+      tracks: [{
+        id: "ll:fixture-one", sourceId: "src:fixture", title: "Local Fixture", artist: "Fixture Artist",
+        album: "On Device", albumArtist: "Fixture Artist", trackNumber: 1, discNumber: 1, year: 2026,
+        durationMs: 204000, suffix: "mp3", bytes: 3145728, status: "ready", reason: "", hasCover: false,
+      }],
+      sources: [{ id: "src:fixture", kind: "folder", label: "Fixtures", lastOkAt: null, trackCount: 1, readyCount: 1 }],
+    } : { tracks: [], sources: [] };
     if (cmd !== "subsonic_request") return null;
     const { endpoint, params = {} } = args;
     const id = Array.isArray(params.id) ? params.id[0] : params.id;
@@ -310,7 +319,7 @@ async function testPhone(browser, width, height) {
   const heading = (name) => page.getByRole("heading", { name, exact: true }).first();
   const search = page.getByRole("searchbox");
   async function closeSearch() {
-    if (await button("Close search").count()) await button("Close search").click();
+    if (await button("Hide search").count()) await button("Hide search").click();
   }
   async function root() { await closeSearch(); await button("Library").click(); await heading("Albums").waitFor(); }
   async function album() { await button("Winter Static").click(); await heading("Winter Static").waitFor(); }
@@ -329,10 +338,10 @@ async function testPhone(browser, width, height) {
     await fits();
     assert.equal(await search.count(), 0, "search starts collapsed");
     const searchBox = await button("Search").boundingBox();
-    const navBox = await page.locator("#appnav").boundingBox();
+    const headerBox = await page.locator(".library-header").boundingBox();
     const shuffleBox = await page.locator("#btn-shuffle-mobile").boundingBox();
-    assert(searchBox.y > shuffleBox.y && searchBox.x >= navBox.x + navBox.width - 2);
-    assert(Math.abs((searchBox.y + searchBox.height / 2) - (navBox.y + navBox.height / 2)) < 4);
+    assert(searchBox.y >= headerBox.y && searchBox.y < headerBox.y + headerBox.height);
+    assert(searchBox.x < shuffleBox.x);
     assert.equal(await page.locator(".liblayout .libtoolright > #filterbtn").count(), 1);
     await shot("library");
     await button("Sort").click();
@@ -1013,7 +1022,7 @@ async function testEdgeProgress(browser) {
         top: edgeBox.top - barBox.top,
         width: edgeBox.width,
         barWidth: barBox.width,
-        height: edgeBox.height,
+        height: parseFloat(after.height),
         progress: Number(getComputedStyle(edge).getPropertyValue("--pl-progress")),
         scaleX: Number(new DOMMatrix(after.transform === "none" ? undefined : after.transform).a),
       };
@@ -1055,6 +1064,8 @@ async function testConcerts(browser) {
     assert.equal(await artist.getByRole("link").count(), 3);
     assert.equal(await artist.getByRole("link").first().getAttribute("href"),
       "https://www.ticketmaster.com/event/show-0");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => document.documentElement.dataset.navMinimized === "off");
     await button("Activity").click();
     await button("Concerts").click();
     await page.getByLabel("Location").fill("93706");
@@ -1109,7 +1120,7 @@ async function testFullscreenLayers(browser) {
       };
       return {
         particles: document.querySelectorAll(".page-effect.particles").length,
-        menu: document.querySelector(".hl-glass-menu") && getComputedStyle(document.querySelector(".hl-glass-menu")).display,
+        menu: document.querySelector("#appnav") && getComputedStyle(document.querySelector("#appnav")).display,
         radius: panel && getComputedStyle(panel).borderRadius,
         wash: clip(wash),
         washLayer: wash && getComputedStyle(wash, "::before").content,
@@ -1130,11 +1141,116 @@ async function testFullscreenLayers(browser) {
   } finally { await page.close(); }
 }
 
+async function testUiFixes(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(8000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const heading = name => page.getByRole("heading", { name, exact: true }).first();
+  const shot = name => page.screenshot({ path: path.join(output, `390-${name}.png`) });
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.addInitScript(() => { window.fixtureLocal = true; });
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await heading("Albums").waitFor();
+
+    // Search is back in the top header and filters the open view.
+    await button("Search").click();
+    assert.equal(await page.locator(".library-header #context-search").count(), 1);
+    await page.getByRole("searchbox").fill("winter");
+    assert.equal(await page.locator(".album-card").count(), 1);
+    await button("Hide search").click();
+    assert.equal(await page.locator(".album-card").count(), 6);
+
+    // The old flat bottom bar replaces the glass pill, with no decorative shapes.
+    assert.equal(await page.locator(".hl-glass-menu, .hl-glass-shapes, .nav-mini").count(), 0);
+    const bar = await page.locator("#appnav").evaluate(el => {
+      const style = getComputedStyle(el);
+      return { position: style.position, background: style.backgroundColor, borderRadius: style.borderRadius };
+    });
+    assert.equal(bar.position, "fixed");
+    assert.equal(bar.borderRadius, "0px");
+
+    // On this device uses the shared header styling, not an opaque separate header.
+    await button("On this device").click();
+    await heading("On this device").waitFor();
+    await page.waitForTimeout(100);
+    const localHeader = await page.evaluate(() => {
+      const header = document.querySelector(".local-header");
+      const title = document.querySelector("#local-title");
+      const style = getComputedStyle(header);
+      return {
+        position: style.position,
+        background: style.backgroundColor,
+        fontSize: getComputedStyle(title).fontSize,
+        shadow: style.boxShadow,
+      };
+    });
+    assert.equal(localHeader.fontSize, "32px");
+    assert(localHeader.position === "static" || localHeader.background === "rgba(0, 0, 0, 0)");
+    await shot("on-this-device");
+
+    await button("Library").click();
+    await heading("Albums").waitFor();
+    await button("Winter Static").click();
+    await button("Play").first().click();
+    await page.locator("#player.on").waitFor();
+    await page.waitForFunction(() => document.querySelector("#plart")?.naturalWidth > 1);
+    await shot("compact-with-nav");
+
+    // The bottom bar slides down on a downward scroll and returns on upward scroll.
+    await page.evaluate(() => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 0); });
+    await page.waitForTimeout(80);
+    await page.evaluate(() => window.scrollTo(0, 170));
+    await page.waitForFunction(() => document.documentElement.dataset.navMinimized === "on");
+    await page.waitForTimeout(260);
+    const hidden = await page.locator("#appnav").boundingBox();
+    assert(hidden.y >= 844 - 2, `bottom bar should slide out of view: ${JSON.stringify(hidden)}`);
+    await page.waitForSelector("#player.compact-reduced");
+    const rim = await page.evaluate(() => {
+      const bar = document.querySelector("#player");
+      const edge = bar.querySelector(".pl-edge-progress");
+      const e = getComputedStyle(edge), b = getComputedStyle(bar);
+      return {
+        radius: e.borderTopLeftRadius,
+        barRadius: b.borderTopLeftRadius,
+        height: e.height,
+        overflow: e.overflow,
+      };
+    });
+    assert.equal(rim.radius, rim.barRadius, `rim must follow top rounding: ${JSON.stringify(rim)}`);
+    assert.equal(rim.overflow, "hidden");
+    await shot("compact-reduced");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForFunction(() => document.documentElement.dataset.navMinimized === "off");
+    await page.waitForTimeout(260);
+    const shown = await page.locator("#appnav").boundingBox();
+    assert(Math.abs(shown.y + shown.height - 844) <= 2, `bottom bar should slide back: ${JSON.stringify(shown)}`);
+
+    // Tapping open uses slide+fade, not the squash transform.
+    await page.locator("#pltitle").click();
+    await page.locator("#player-full.on").waitFor();
+    assert.equal(await page.locator("#player-full.drag-preview").count(), 0);
+    await page.waitForTimeout(320);
+    const openTransform = await page.locator("#player-full").evaluate(el => getComputedStyle(el).transform);
+    assert.equal(openTransform, "none");
+    assert.equal(await page.locator("#player-full").evaluate(el => el.getAnimations().length), 0);
+    await shot("fullscreen-slide");
+    await page.locator("#pfclose").click();
+    await page.locator("#player-full.on").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#player-full").evaluate(el => getComputedStyle(el).display), "none");
+  } finally { await page.close(); }
+}
+
 (async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let browser;
   try {
     browser = await engine.launch({ headless: process.env.HL_PHONE_HEADED !== "1" });
+    if (process.argv.includes("--ui-fixes")) {
+      await testUiFixes(browser);
+      console.log("PASS UI fixes");
+      return;
+    }
     if (process.argv.includes("--fullscreen-layers")) {
       await testFullscreenLayers(browser);
       console.log("PASS fullscreen clipping and stable underlay");

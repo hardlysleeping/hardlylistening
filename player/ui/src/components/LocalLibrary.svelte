@@ -260,26 +260,44 @@
     box-shadow: 16px 0 var(--bg), -16px 0 var(--bg);
   }
 
+  /* Keep this header aligned with Shell's shared library header, including art-background
+     and top-docked-player behaviour. */
+  :global(:root[data-bgart="on"]) .local-header {
+    position: static;
+    background: transparent;
+    box-shadow: none;
+  }
+  :global(:root[data-playerpos="top"] body:has(#player.on)) .local-header {
+    top: calc(118px + env(safe-area-inset-top, 0px));
+  }
+
   .local-heading {
     display: flex;
     align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
+    justify-content: flex-start;
+    gap: 8px;
     flex-wrap: wrap;
+    min-width: 0;
   }
 
   .local-heading h1 {
     margin: 0;
-    font-size: 28px;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 32px;
     font-weight: 750;
     line-height: 1.12;
-    letter-spacing: -0.8px;
+    letter-spacing: -1.1px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .local-summary {
     margin: 0;
     color: var(--dim);
     font-size: 13px;
+    white-space: nowrap;
   }
 
   .local-actions {
@@ -617,11 +635,20 @@
     gap: 8px;
   }
 
-  @media (max-width: 760px) {
-    .local-heading h1 {
-      font-size: 28px;
+  @media (max-width: 430px) {
+    .local-heading {
+      flex-direction: column;
+      gap: 1px;
+      align-items: flex-start;
     }
-
+  }
+  @media (max-width: 360px) {
+    .local-heading h1 {
+      font-size: 26px;
+      letter-spacing: -0.8px;
+    }
+  }
+  @media (max-width: 760px) {
     .local-row {
       grid-template-columns: 44px minmax(0, 1fr) auto auto;
       gap: 10px;

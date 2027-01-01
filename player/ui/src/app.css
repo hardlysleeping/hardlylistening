@@ -540,23 +540,22 @@ body #player.on .plsave .keep-control.armed {
   #libviews .seg-blob, #layoutseg .seg-blob, #libviews button, #layoutseg button { transition: none; }
 }
 
-/* When scrolling minimizes the bottom menu, the compact player slides down and leaves room
-   for the minimized glass menu on its left. Stopping restores both. */
+/* The old bottom bar and compact player share one half-pill silhouette. When scrolling
+   down slides the menu away, the player drops into its freed space without changing shape. */
 @media (max-width: 760px) {
-  :root[data-nav-minimized="on"][data-playerpos="bottom"] {
-    --compact-nav-clearance: 10px;
-  }
   body #player.on {
-    transition: left .26s cubic-bezier(.22,.8,.3,1), right .26s cubic-bezier(.22,.8,.3,1), bottom .26s cubic-bezier(.22,.8,.3,1), border-radius .26s ease;
+    transition: bottom .2s cubic-bezier(.22,.8,.3,1);
   }
   :root[data-nav-minimized="on"][data-playerpos="bottom"] body #player.on {
-    left: 62px;
-    right: 12px;
-    bottom: calc(var(--compact-nav-clearance) + var(--safe-b, 0px));
-    border-radius: 16px !important;
+    bottom: var(--safe-b, 0px);
   }
-  :root[data-nav-minimized="on"] body:not(:has(#player.on)) .nav-mini {
-    bottom: calc(12px + var(--safe-b, 0px));
+  :root[data-nav-minimized="on"][data-playerpos="bottom"] body #player.on::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; top: 100%;
+    height: var(--safe-b, 0px);
+    background: var(--bg);
+    pointer-events: none;
   }
   @media (prefers-reduced-motion: reduce) {
     body #player.on { transition: none; }

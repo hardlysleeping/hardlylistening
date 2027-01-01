@@ -5,7 +5,7 @@
    * no repo tab, no acquisition, no download queue. The library is asked for one page of albums
    * and nothing more, which is the whole point of P1.
    */
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { PlayerStore } from "./lib/player/store.svelte";
   import { Session } from "./lib/app/session.svelte";
   import { Library } from "./lib/library/store.svelte";
@@ -13,7 +13,7 @@
   import { WidgetStore } from "./lib/widgets/store.svelte";
   import { LocalLibraryStore, isLocalId } from "./lib/local/store.svelte";
   import { Appearance } from "./lib/app/appearance.svelte";
-  import { beginPlayerMotion, PLAYER_MOTION } from "./lib/ui/player-transition";
+  import { PLAYER_MOTION } from "./lib/ui/player-transition";
   import { lockPlayerScroll } from "./lib/ui/fullscreen";
   import { APP_VERSION } from "./lib/app/version";
   import { seedPreviewDetail, seedPreviewLibrary } from "./lib/app/preview-library";
@@ -261,11 +261,16 @@
     const surface = document.getElementById("player-full");
     if (!surface) return;
     compactQueueOpen = false;
-    if (!fromDrag) {
-      const motion = beginPlayerMotion(surface, 0);
-      void motion.settle(1).finally(() => motion.clear());
-    }
     fullscreen = true;
+    if (!fromDrag) {
+      void tick().then(() => {
+        if (!fullscreen || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        surface.animate([
+          { opacity: 0, transform: "translateY(28px)" },
+          { opacity: 1, transform: "translateY(0)" },
+        ], { duration: 260, easing: "cubic-bezier(.2,.7,.3,1)" });
+      });
+    }
   }
 
   function closeCompactQueue(): void {

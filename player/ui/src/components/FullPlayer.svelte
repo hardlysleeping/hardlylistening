@@ -109,16 +109,32 @@
   let pull: ReturnType<typeof beginPlayerMotion> | undefined;
   async function close(pulled?: ReturnType<typeof beginPlayerMotion>): Promise<void> {
     if (settling || !full) return;
-    const motion = pulled ?? pull ?? beginPlayerMotion(full, 1);
     settling = true;
     try {
-      if (await motion.settle(0)) {
+      const motion = pulled ?? pull;
+      if (motion) {
+        if (await motion.settle(0)) {
+          onclose();
+          await tick();
+        }
+        motion.clear();
+        if (pull === motion) pull = undefined;
+        return;
+      }
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const animation = full.animate([
+          { opacity: 1, transform: "translateY(0)" },
+          { opacity: 0, transform: "translateY(28px)" },
+        ], { duration: 200, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" });
+        await animation.finished.catch(() => {});
+        onclose();
+        await tick();
+        animation.cancel();
+      } else {
         onclose();
         await tick();
       }
     } finally {
-      motion.clear();
-      if (pull === motion) pull = undefined;
       settling = false;
     }
   }

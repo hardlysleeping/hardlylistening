@@ -6,7 +6,6 @@ import "../../../web/styles/app.css";
 import "../../../web/js/player-bg.js";
 import "../../../web/js/compact-scroll.js";
 import "./app.css";
-import "./lib/ui/glass-menu.css";
 import App from "./App.svelte";
 
 const target = document.getElementById("app");
