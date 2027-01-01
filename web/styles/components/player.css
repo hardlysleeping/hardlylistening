@@ -139,7 +139,9 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);--pf-panel-w:75vw;--pf-panel-h:75vh}
 
 #player-full.on{display:flex}
-#player-full.drag-preview{display:flex;pointer-events:none;animation:none;will-change:transform}
+#app #player-full.drag-preview{display:flex;pointer-events:none;animation:none;will-change:transform,opacity;
+  background:color-mix(in srgb,var(--bg) 85%,transparent)!important;
+  -webkit-backdrop-filter:none;backdrop-filter:none}
 
 /* Fullscreen page glow: the same three shader tones as the compact bar and page halo. */
 :root:not([data-glow="accent"]):not([data-glow="off"]) #player-full.has-art{
@@ -176,6 +178,15 @@ body:has(#player.on){padding-bottom:calc(92px + env(safe-area-inset-bottom))}
   -webkit-backdrop-filter:blur(28px) saturate(145%);backdrop-filter:blur(28px) saturate(145%);
   box-shadow:0 32px 90px -24px rgba(0,0,0,.8),0 0 0 1px rgba(255,255,255,.04),inset 0 1px 0 rgba(255,255,255,.14);
   overflow:hidden;isolation:isolate}
+
+#app #player-full.drag-preview .pf-panel{
+  background:var(--panel)!important;
+  -webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:none}
+#app #player-full.drag-preview .pf-artwash,
+#app #player-full.drag-preview :is(.pf-noise,.player-effect,.dither-backdrop){display:none}
+#app #player-full.drag-preview #pf-disc{animation-play-state:paused}
+#app #player-full.drag-preview :is(.pf-cue-pad,.pf-eq,#playback-panel,.pf-autodj){
+  -webkit-backdrop-filter:none;backdrop-filter:none}
 
 @media(prefers-reduced-motion:reduce){
   #player.on,#player-full.on{animation:none}
@@ -746,12 +757,14 @@ body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-
 #player-full .pf-panel > canvas.pf-noise{
   position:absolute;inset:0;z-index:0;display:block;width:100%;height:100%;
   pointer-events:none;border-radius:inherit}
-/* iOS WebKit composites a WebGL canvas in its own layer and does not always honour the
-   parent's rounded overflow for it, so the square drawing buffer poked past the panel's
-   corners. Clip the canvas itself to the same rounded outline at each dock shape. */
-#player-full .pf-panel > canvas.pf-noise{
+/* iOS WebKit composites filtered canvases and transformed background layers separately and
+   does not always honour the parent's rounded overflow, so their square edges poke past the
+   panel border. Every fullscreen background layer owns the same rounded clip as the panel. */
+#player-full .pf-panel > :is(canvas.pf-noise,.dither-backdrop,.player-effect,.pf-artwash){
   -webkit-clip-path:inset(0 round var(--pf-radius,28px));
   clip-path:inset(0 round var(--pf-radius,28px))}
+#player-full .pf-artwash{
+  position:absolute;inset:0;z-index:1;overflow:hidden;border-radius:inherit;pointer-events:none}
 #player > canvas.pl-noise{
   -webkit-clip-path:inset(0 round var(--cbar-r,14px) var(--cbar-r,14px) 0 0);
   clip-path:inset(0 round var(--cbar-r,14px) var(--cbar-r,14px) 0 0)}
@@ -763,6 +776,16 @@ body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-
   clip-path:inset(0 round 18px)}
 #player > canvas.pl-noise{opacity:.46}
 #player-full .pf-panel > canvas.pf-noise{opacity:.54}
+#player[data-background]:not([data-background="plasma"]) > canvas.pl-noise{display:none}
+#player > .player-effect,
+#player-full .pf-panel > .player-effect{
+  position:absolute;inset:0;z-index:0;overflow:hidden;border-radius:inherit;pointer-events:none}
+#player > .player-effect{position:absolute;inset:0;opacity:.30}
+:root:is([data-playerpos="left"],[data-playerpos="right"]) body #player.on > .player-effect{
+  position:absolute;inset:0;grid-area:auto}
+#player-full .pf-panel > .player-effect{opacity:.65}
+:root[data-theme="light"] #player-full .pf-panel > .player-effect{opacity:.28}
+:root[data-theme="light"] #player > .player-effect{opacity:.20}
 :root{
   --glow-1:var(--accent);
   --glow-2:color-mix(in srgb,var(--accent) 55%,#ff5fa2);
@@ -784,16 +807,16 @@ body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-
 :root[data-theme="light"] #app #player-full{background:rgba(16,16,20,.28)}
 :root[data-theme="light"] #app #player-full .pf-panel{background:color-mix(in srgb,var(--panel) 88%,transparent)}
 
-/* The fullscreen art wash and shine are layers of the glass panel itself: above the neural
-   canvas (z-index 0), below every control (content starts at 2). The panel's own overflow
-   clips the scaled pseudo-elements to its rounded outline. */
-#player-full.has-art .pf-panel::before{
+/* The fullscreen art wash and shine live in `.pf-artwash`: above the neural canvas (z-index 0),
+   below every control (content starts at 2). The wrapper clips the scaled pseudo-elements to
+   the panel's rounded outline on WebKit as well as the panel's own overflow. */
+#player-full.has-art:is(:not([data-background]),[data-background="plasma"]) .pf-artwash::before{
   content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
   background-image:var(--player-art);background-size:cover;background-position:center;
   filter:blur(48px) saturate(1.6) brightness(.7);transform:scale(1.25);opacity:.55;
   animation:hl-wash 52s ease-in-out infinite}
 
-#player-full.has-art .pf-panel::after{
+#player-full.has-art:is(:not([data-background]),[data-background="plasma"]) .pf-artwash::after{
   content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
   background-image:var(--player-art);background-size:cover;background-position:center;
   filter:blur(56px) saturate(2.2) brightness(1.12);transform:scale(1.5);opacity:.5;
@@ -822,15 +845,15 @@ body.fullplayer #player-full .pf-panel{padding-bottom:calc(16px + env(safe-area-
 }
 
 @media(prefers-reduced-motion:reduce){
-  #player-full.has-art .pf-panel::before,
-  #player-full.has-art .pf-panel::after{animation:none}
+  #player-full.has-art .pf-artwash::before,
+  #player-full.has-art .pf-artwash::after{animation:none}
 }
-:root[data-theme="light"] #player-full.has-art .pf-panel::before,
-:root[data-theme="light"] #player-full.has-art .pf-panel::after{opacity:.1}
+:root[data-theme="light"] #player-full.has-art .pf-artwash::before,
+:root[data-theme="light"] #player-full.has-art .pf-artwash::after{opacity:.1}
 
 #player-full .pf-panel{z-index:1}
-#player-full .pf-panel>*:not(.pf-autodj):not(.pf-noise):not(.pf-queue-slot):not(.pf-eq){position:relative;z-index:2}
-#player>*:not(.pl-noise){position:relative;z-index:1}
+#player-full .pf-panel>*:not(.pf-autodj):not(.pf-noise):not(.player-effect):not(.pf-artwash):not(.pf-queue-slot):not(.pf-eq){position:relative;z-index:2}
+#player>*:not(.pl-noise):not(.player-effect){position:relative;z-index:1}
 /* These two are positioned overlays above the art layers; keep their own absolute placement. */
 #player-full .pf-panel>.pf-queue-slot,
 #player-full .pf-panel>.pf-eq{z-index:2}
@@ -934,6 +957,7 @@ body.fullplayer #player-full{touch-action:pan-y;overscroll-behavior:contain}
 
 /* The pull-up belongs to the bar: horizontal stays native for the scrubber. */
 #player{touch-action:pan-x}
+:root:is([data-playerpos="left"],[data-playerpos="right"]) #app #player{touch-action:pan-y}
 #player input[type=range]{touch-action:auto}
 
 /* List rows scroll their cut-off title the same way cards do: the clip stays on the <b>. */
@@ -1399,6 +1423,16 @@ body #player.on.compact-v2 .qgrip{left:calc(50% + var(--cb-art-w) / 2)}
 /* Shrink only the player. Keeping document padding stable prevents a
    scroll-height change from immediately reversing the gesture. */
 body #player.on.compact-reduced :is(.ptime,.plwave-seek,#plseek){display:none}
+/* The scrub hides with the wave, so the reduced bar keeps playback progress as a thin light on
+   its top edge. Read-only: it never takes pointer events and it is absent on the full bar. */
+body #player.on > .pl-edge-progress{display:none}
+body #player.on.compact-reduced > .pl-edge-progress{
+  display:block;position:absolute;top:0;left:0;right:0;height:2px;z-index:4;
+  overflow:hidden;pointer-events:none;
+  background:color-mix(in srgb,var(--line) 55%,transparent)}
+body #player.on.compact-reduced > .pl-edge-progress::after{
+  content:"";position:absolute;inset:0;transform-origin:left center;
+  transform:scaleX(var(--pl-progress,0));background:var(--accent)}
 :root:not([data-playerpos="left"],[data-playerpos="right"]) body #player.on.compact-reduced{
   height:80px;
   #pllike{top:1px}

@@ -8,7 +8,8 @@
    */
   import { menuEditor, type EditorOptions } from "../../../../web/js/menu-order.js";
   import type { Appearance, Accent, Density, Theme, Glow, PlayerPosition } from "../lib/app/appearance.svelte";
-  import { ACCENTS } from "../lib/app/appearance.svelte";
+  import { ACCENTS, PAGE_BACKGROUNDS, PLAYER_BACKGROUNDS } from "../lib/app/appearance.svelte";
+  import { DITHER_PALETTES, DITHER_TYPES, type DitherPalette, type DitherType } from "../lib/app/ditherSettings.svelte";
   import type { KeepStore } from "../lib/keep/store.svelte";
   import { storageLocation, storageNote } from "../lib/keep/store.svelte";
   import type { WidgetStore } from "../lib/widgets/store.svelte";
@@ -17,6 +18,11 @@
   import { socialPreferences } from "../lib/app/socialPrefs.svelte";
   import type { Playlist } from "../lib/subsonic";
   import StorageProgress from "./StorageProgress.svelte";
+
+  const playerBackgroundFields = [
+    ["compactBackground", "Compact player background"],
+    ["fullscreenBackground", "Fullscreen player background"],
+  ] as const;
 
   interface Props {
     appearance: Appearance;
@@ -38,9 +44,11 @@
     onclose: () => void;
     onsignout: () => void;
     onrename: (name: string) => void;
+    /** Opens the experimental 3D sphere page (the player shell provides it). */
+    onsphere?: () => void;
   }
 
-  let { appearance, open, inline = false, standalone = false, who, name, serverLabel, released, keep, widgets, library, menus, onclose, onsignout, onrename }: Props = $props();
+  let { appearance, open, inline = false, standalone = false, who, name, serverLabel, released, keep, widgets, library, menus, onclose, onsignout, onrename, onsphere }: Props = $props();
   let confirming = $state(false);
   /* The field commits on blur and on Enter, not per keystroke: a write to the account record on
      every character would put a dozen entries in the save's history for one name. */
@@ -196,6 +204,12 @@
         </label>
       </div>
 
+      <label class="row">
+        <span>Accent from album art</span>
+        <input type="checkbox" role="switch" checked={appearance.accentFromArt} aria-label="Accent from album art" onchange={(event) => appearance.set({ accentFromArt: event.currentTarget.checked })} />
+      </label>
+      <p class="hint">Uses the playing cover's colour when it can be sampled; otherwise your chosen accent.</p>
+
       <h3>Theme</h3>
       <div class="seg themes" role="group" aria-label="Theme">
         {#each [["system", "System"], ["light", "Light"], ["dark", "Dark"], ["oled", "OLED black"]] as [id, label] (id)}
@@ -206,7 +220,64 @@
         <span>Art behind the page</span>
         <input type="checkbox" role="switch" checked={appearance.artBackground} aria-label="Art behind the page" onchange={(event) => appearance.set({ artBackground: event.currentTarget.checked })} />
       </label>
+      <label class="row background-choice">
+        <span>Page background</span>
+        <select class="select" disabled={!appearance.artBackground} value={appearance.pageBackground} onchange={(event) => {
+          const choice = PAGE_BACKGROUNDS.find(([id]) => id === event.currentTarget.value);
+          if (choice) appearance.set({ pageBackground: choice[0] });
+        }}>
+          {#each PAGE_BACKGROUNDS as [id, label] (id)}
+            <option value={id}>{label}</option>
+          {/each}
+        </select>
+      </label>
       <p class="hint">Off uses the plain semi-transparent glass background.</p>
+      {#each playerBackgroundFields as [field, label] (field)}
+        <label class="row background-choice">
+          <span>{label}</span>
+          <select class="select" value={appearance[field]} onchange={(event) => {
+            const choice = PLAYER_BACKGROUNDS.find(([id]) => id === event.currentTarget.value);
+            if (choice) appearance.set({ [field]: choice[0] });
+          }}>
+            {#each PLAYER_BACKGROUNDS as [id, name] (id)}
+              <option value={id}>{name}</option>
+            {/each}
+          </select>
+        </label>
+      {/each}
+      <label class="row">
+        <span>Chromatic glitch visualizer</span>
+        <input type="checkbox" role="switch" checked={appearance.glitchVisualizer} aria-label="Chromatic glitch visualizer" onchange={(event) => appearance.set({ glitchVisualizer: event.currentTarget.checked })} />
+      </label>
+      <p class="hint">Breaks the playing artwork into glitching colour bands, stronger on louder, heavier and brighter passages. Off shows plain artwork.</p>
+
+      <h3>Dither</h3>
+      <label class="row">
+        <span>Bayer dither</span>
+        <input type="checkbox" role="switch" checked={appearance.dither} aria-label="Bayer dither" onchange={(event) => appearance.set({ dither: event.currentTarget.checked })} />
+      </label>
+      <p class="hint">Quantises player backgrounds and artwork to a small ordered-dither palette. Default is 2-bit · 64 colours with Bayer 4×4.</p>
+      <label class="row background-choice">
+        <span>Dither filter</span>
+        <select class="select" disabled={!appearance.dither} value={appearance.ditherType} onchange={(event) => appearance.set({ ditherType: event.currentTarget.value as DitherType })}>
+          {#each DITHER_TYPES as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+        </select>
+      </label>
+      <label class="row background-choice">
+        <span>Dither palette</span>
+        <select class="select" disabled={!appearance.dither} value={appearance.ditherPalette} onchange={(event) => appearance.set({ ditherPalette: event.currentTarget.value as DitherPalette })}>
+          {#each DITHER_PALETTES as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+        </select>
+      </label>
+      <label class="row">
+        <span>Dither player artwork</span>
+        <input type="checkbox" role="switch" checked={appearance.ditherPlayerArt} disabled={!appearance.dither} aria-label="Dither player artwork" onchange={(event) => appearance.set({ ditherPlayerArt: event.currentTarget.checked })} />
+      </label>
+      <label class="row">
+        <span>Dither all album artwork</span>
+        <input type="checkbox" role="switch" checked={appearance.ditherAllArt} disabled={!appearance.dither} aria-label="Dither all album artwork" onchange={(event) => appearance.set({ ditherAllArt: event.currentTarget.checked })} />
+      </label>
+
       <h3>Glow</h3>
       <div class="seg glow" role="group" aria-label="Glow">
         {#each [["accent", "Single colour"], ["art", "Artwork colours"], ["off", "Off"]] as [id, label] (id)}
@@ -246,6 +317,12 @@
         <span>Cover corners <b>{appearance.coverRadius}px</b></span>
         <input type="range" min="0" max="22" step="1" value={appearance.coverRadius} aria-label="Cover corner radius" oninput={(event) => round(Number(event.currentTarget.value))} />
       </label>
+
+      {#if onsphere}
+        <h3>Experimental</h3>
+        <button type="button" class="ghost sphere-open" onclick={onsphere}>3D sphere…</button>
+        <p class="hint">A turning sphere of your artists, albums or songs as circular icons. Drag to spin it; tap one to bring it forward.</p>
+      {/if}
 
       {#if socialSupported}
         <h3>Social</h3>
@@ -333,28 +410,37 @@
         {/if}
       {/if}
 
-      {#if !standalone && keep.storage.canChoose}
+      {#if !standalone && (keep.storage.canChoose || keep.rows.length)}
         <h3>Downloads</h3>
-        <div class="downloads-storage">
-          <b>{storageLocation(keep.storage)}</b>
-          <span>{keep.storage.connected ? storageNote(keep.storage) : (keep.storage.reason || "Choose the folder again to reconnect.")}</span>
+        {#if keep.storage.canChoose}
+          <div class="downloads-storage">
+            <b>{storageLocation(keep.storage)}</b>
+            <span>{keep.storage.connected ? storageNote(keep.storage) : (keep.storage.reason || "Choose the folder again to reconnect.")}</span>
+          </div>
+          {#if keep.storageBusy}<StorageProgress {keep} />{/if}
+          {#if keep.storage.mode === "app" && keep.rows.length}
+            <p class="hint">Existing downloads will be moved into the chosen folder.</p>
+          {/if}
+          {#if keep.storage.mode === "folder" && keep.storage.connected}
+            <p class="hint downloads-reconnect">Files stay in this folder. After reinstalling the app, choose this folder again to reconnect its kept songs; existing files are recognized from the folder.</p>
+          {:else if keep.storage.mode === "folder"}
+            <p class="hint downloads-reconnect">Kept files stay in the folder. Choose it again to reconnect; files already there are recognized as kept songs.</p>
+          {:else}
+            <p class="hint downloads-reconnect">If you delete the app, songs kept inside it go with it. Reinstalled? Choose the folder that holds your kept songs to reconnect them.</p>
+          {/if}
+          <p class="hint">Choose iCloud Drive or On My iPhone in the folder picker.</p>
+          {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
+        {/if}
+        <div class="downloads-actions">
+          {#if keep.storage.canChoose}
+            <button type="button" class="ghost downloads-choose" disabled={keep.storageBusy} onclick={() => void keep.chooseStorage()}>
+              {keep.storage.mode === "folder" && keep.storage.connected ? "Change folder…" : "Choose folder…"}
+            </button>
+          {/if}
+          {#if keep.rows.length}
+            <button type="button" class="ghost downloads-remove" onclick={() => keep.requestDelete("all", [])}>Remove all</button>
+          {/if}
         </div>
-        {#if keep.storageBusy}<StorageProgress {keep} />{/if}
-        {#if keep.storage.mode === "app" && keep.rows.length}
-          <p class="hint">Existing downloads will be moved into the chosen folder.</p>
-        {/if}
-        {#if keep.storage.mode === "folder" && keep.storage.connected}
-          <p class="hint downloads-reconnect">Files stay in this folder. After reinstalling the app, choose this folder again to reconnect its kept songs; existing files are recognized from the folder.</p>
-        {:else if keep.storage.mode === "folder"}
-          <p class="hint downloads-reconnect">Kept files stay in the folder. Choose it again to reconnect; files already there are recognized as kept songs.</p>
-        {:else}
-          <p class="hint downloads-reconnect">If you delete the app, songs kept inside it go with it. Reinstalled? Choose the folder that holds your kept songs to reconnect them.</p>
-        {/if}
-        <p class="hint">Choose iCloud Drive or On My iPhone in the folder picker.</p>
-        {#if keep.storageError}<p class="hint" role="alert">{keep.storageError}</p>{/if}
-        <button type="button" class="ghost downloads-choose" disabled={keep.storageBusy} onclick={() => void keep.chooseStorage()}>
-          {keep.storage.mode === "folder" && keep.storage.connected ? "Change folder…" : "Choose folder…"}
-        </button>
       {/if}
 
       {#if !standalone}
@@ -584,6 +670,22 @@
     padding: 4px 0;
   }
 
+  .background-choice select {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 42px;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--panel2);
+    color: var(--text);
+    font-size: 16px;
+  }
+  .background-choice select:disabled { opacity: .55; }
+  @media (max-width: 360px) {
+    .background-choice { grid-template-columns: 1fr; padding-block: 8px; }
+  }
+
   .row input[type="checkbox"] {
     appearance: none;
     -webkit-appearance: none;
@@ -679,8 +781,15 @@
     line-height: 1.4;
   }
 
-  .downloads-choose {
-    justify-self: start;
+  .downloads-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .downloads-choose,
+  .downloads-remove {
     min-height: 44px;
     padding-inline: 16px;
   }

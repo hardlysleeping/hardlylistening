@@ -195,8 +195,9 @@
   background: transparent;
 }
 
-:root[data-bgart="on"] body::before,
-:root[data-bgart="on"] body::after {
+:root[data-bgart="on"][data-page-background="wash"] body::before,
+:root[data-bgart="on"][data-page-background="wash"] body::after,
+:root[data-bgart="on"]:is([data-glow="art"],[data-glow="accent"]) body::after {
   content: "";
   position: fixed;
   inset: 0;
@@ -207,7 +208,7 @@
   z-index: -2;
 }
 
-:root[data-bgart="on"] body::before {
+:root[data-bgart="on"][data-page-background="wash"] body::before {
   filter: blur(54px) saturate(1.2) brightness(0.42);
   transform: scale(1.08);
 }
@@ -225,7 +226,7 @@
   50% { transform: translate3d(-1%, -0.8%, 0) scale(1.12); }
 }
 
-:root[data-bgart="on"][data-artmotion="on"] body::before {
+:root[data-bgart="on"][data-page-background="wash"][data-artmotion="on"] body::before {
   animation: page-art-drift-a 42s ease-in-out infinite;
   will-change: transform;
 }
@@ -306,6 +307,25 @@
   will-change: transform;
 }
 
+/* The page is covered while the fullscreen player is up; hold its drift in place. */
+:root[data-bgart="on"] body:has(#player-full:is(.on,.drag-preview))::before,
+:root[data-bgart="on"] body:has(#player-full:is(.on,.drag-preview))::after,
+:root[data-bgart="on"][data-document-hidden] body::before,
+:root[data-bgart="on"][data-document-hidden] body::after { animation-play-state: paused; }
+
+/* Paused or hidden: ambient CSS motion rests too, so no blurred layer keeps waking the GPU. */
+:root[data-playing="off"] body::before,
+:root[data-playing="off"] body::after,
+:root[data-playing="off"] #player-full.has-art .pf-artwash::before,
+:root[data-playing="off"] #player-full.has-art .pf-artwash::after,
+:root[data-playing="off"] #player #pllike.on > svg,
+:root[data-playing="off"] body #player.on.has-art > .pl-artwash::before,
+:root[data-playing="off"] body #player.on.has-art > .pl-artwash::after,
+:root[data-document-hidden] #player-full.has-art .pf-artwash::before,
+:root[data-document-hidden] #player-full.has-art .pf-artwash::after,
+:root[data-document-hidden] body #player.on.has-art > .pl-artwash::before,
+:root[data-document-hidden] body #player.on.has-art > .pl-artwash::after { animation-play-state: paused !important; }
+
 @media (prefers-reduced-transparency: reduce) {
   :root[data-bgart="on"] body::before {
     filter: blur(30px) saturate(1.05) brightness(0.34);
@@ -324,10 +344,6 @@
   }
 }
 
-/* Keep the same desktop condition as Shell's static destination row. */
-@media (min-width: 761px) and (hover: hover) {
-  :root { --nav-h: 0px; --safe-b: 0px; }
-}
 body:has(.player-shell):not(:has(#player.on)) { padding-bottom: calc(24px + var(--nav-h) + var(--safe-b)); }
 
 /* ---- player surface polish, scoped to this app ----------------------------------------- */
@@ -443,13 +459,110 @@ body #player.on .plsave .keep-control.armed {
 }
 
 /* ---- album-art wash over the neural shader ---------------------------------------------
-   The fullscreen panel's wash and corner blooms are pseudo-elements of `.pf-panel` owned by
-   the shared `web/styles/components/player.css` (the authoritative block for that surface).
+   The fullscreen panel's wash and corner blooms are pseudo-elements of `.pf-artwash` inside
+   `.pf-panel`, owned by the shared `web/styles/components/player.css` (the authoritative block
+   for that surface). The wrapper clips the scaled wash to the panel's rounded outline.
    The app adds a tighter, clipped wash layer inside its compact-v2 pill; the canvas stays the
    bottom layer, this extra layer sits above the shader and below the controls, and the wash
    does not form its own stacking context so the screened bloom blends with the shader and glass
    underneath instead of flattening to an opaque picture.
    `--player-art` is written on the root from `player.cover` by App.svelte. */
+/* Scramble title text: real words stay in the accessibility tree while the visual letters resolve. */
+.scramble-sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+.scramble-visible { white-space: pre; }
+
+/* Music-reactive glitch overlay over the playing artwork. It only exists while playing with an
+   analysis; absent, the plain artwork underneath shows through. */
+#player .plartwrap { position: relative; }
+#player .plartwrap :is(canvas.glitch-art, img.dither-art) {
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2;
+  display: block; pointer-events: none; border-radius: inherit;
+}
+#player-full #pf-disc :is(canvas.glitch-art, img.dither-art) {
+  position: absolute; width: 44%; height: 44%; left: 28%; top: 28%;
+  border-radius: 50%; pointer-events: none; z-index: 1;
+}
+#player-full.artmode #pf-disc :is(canvas.glitch-art, img.dither-art) {
+  width: 100%; height: 100%; left: 0; top: 0; border-radius: inherit;
+}
+#player-full #pf-disc .pf-spindle { z-index: 2; }
+#player .plartwrap canvas.art-transition,
+#player-full #pf-disc canvas.art-transition { z-index: 3; }
+#player .plartwrap img.dither-art,
+#player-full #pf-disc img.dither-art {
+  object-fit: cover; display: block;
+}
+.dither-backdrop {
+  position: absolute !important; inset: 0 !important; z-index: 0 !important;
+  width: 100%; height: 100%; pointer-events: none;
+  opacity: .58; image-rendering: pixelated;
+}
+
+/* Top menu bars (section icons and layout icons): the active segment carries a raised accent
+   blob that springs between choices, while the icon lifts and takes the ink colour. */
+#libviews.seg, #layoutseg.seg {
+  position: relative;
+  isolation: isolate;
+}
+#libviews .seg-blob, #layoutseg .seg-blob {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  z-index: 0;
+  width: var(--blob-w, 0px);
+  border-radius: 8px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(var(--blob-x, 0px));
+  background: linear-gradient(180deg, color-mix(in srgb, #fff 16%, transparent), transparent 55%, color-mix(in srgb, #000 14%, transparent)), var(--accent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 38%, transparent), inset 0 -1px 0 color-mix(in srgb, #000 22%, transparent),
+    0 1px 1px #0007, 0 4px 9px -3px color-mix(in srgb, var(--accent) 45%, #000a);
+  transition: transform .52s cubic-bezier(.34, 1.56, .64, 1), width .28s cubic-bezier(.34, 1.56, .64, 1), opacity .16s ease;
+}
+#libviews .seg-blob.ready, #layoutseg .seg-blob.ready { opacity: 1; }
+#libviews button, #layoutseg button {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--dim) !important;
+  transition: color .24s ease, transform .28s cubic-bezier(.34, 1.56, .64, 1);
+}
+#libviews button.on, #layoutseg button.on {
+  color: var(--accent-ink, #08110d) !important;
+  transform: translateY(-1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  #libviews .seg-blob, #layoutseg .seg-blob, #libviews button, #layoutseg button { transition: none; }
+}
+
+/* When scrolling minimizes the bottom menu, the compact player slides down and leaves room
+   for the minimized glass menu on its left. Stopping restores both. */
+@media (max-width: 760px) {
+  :root[data-nav-minimized="on"][data-playerpos="bottom"] {
+    --compact-nav-clearance: 10px;
+  }
+  body #player.on {
+    transition: left .26s cubic-bezier(.22,.8,.3,1), right .26s cubic-bezier(.22,.8,.3,1), bottom .26s cubic-bezier(.22,.8,.3,1), border-radius .26s ease;
+  }
+  :root[data-nav-minimized="on"][data-playerpos="bottom"] body #player.on {
+    left: 62px;
+    right: 12px;
+    bottom: calc(var(--compact-nav-clearance) + var(--safe-b, 0px));
+    border-radius: 16px !important;
+  }
+  :root[data-nav-minimized="on"] body:not(:has(#player.on)) .nav-mini {
+    bottom: calc(12px + var(--safe-b, 0px));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    body #player.on { transition: none; }
+  }
+}
+
 .pl-artwash { display: none; }
 body #player.on.has-art > .pl-artwash {
   display: block;

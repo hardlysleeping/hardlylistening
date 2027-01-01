@@ -528,6 +528,25 @@ describe("opening one thing with no server", () => {
     expect(library.error).toBeNull();
   });
 
+  it("opens a saved detail before the server responds and then paints the fresh detail", async () => {
+    let finish!: (answer: Album) => void;
+    const pending = new Promise<Album>((resolve) => { finish = resolve; });
+    const { invoke } = deviceWith(saved);
+    const library = new Library();
+    library.attach(fake({ album: () => pending }), { accountId: "acc_1", invoke, refresh: false });
+    await library.resume();
+
+    const opening = library.openAlbum("al-1");
+    try {
+      expect(library.album?.name).toBe("Held Album");
+      expect(library.loadingDetail).toBe(false);
+    } finally {
+      finish({ ...album("al-1"), name: "Fresh Album", song: [] });
+    }
+    await opening;
+    expect(library.album?.name).toBe("Fresh Album");
+  });
+
   it("still reports a refusal from the server", async () => {
     const server = fake({
       album: vi.fn(async () => {
@@ -539,8 +558,7 @@ describe("opening one thing with no server", () => {
     library.attach(server, { accountId: "acc_1", invoke, refresh: false });
     await library.resume();
 
-    const open = await library.openAlbum("al-1");
-    expect(open).toBeNull();
+    await library.openAlbum("al-1");
     expect(library.album).toBeNull();
     expect(library.error).toBe("Album not found");
     expect(library.detailFromDevice).toBe(false);

@@ -22,7 +22,27 @@
     uniform vec3 uBase;
     uniform vec3 uMid;
     uniform vec3 uAccent;
+    uniform float uDither;
+    uniform float uDitherType;
+    uniform float uDitherLevels;
     varying vec2 vUv;
+
+    float bayer2(vec2 a) {
+      a = floor(a);
+      return fract(a.x / 2.0 + a.y * a.y * 0.75);
+    }
+    float bayer4(vec2 a) { return bayer2(0.5 * a) * 0.25 + bayer2(a); }
+    float bayer8(vec2 a) { return bayer4(0.5 * a) * 0.25 + bayer2(a); }
+    float ditherThreshold(vec2 p) {
+      if (uDitherType > 4.5) return 0.5;
+      if (uDitherType > 3.5) {
+        return fract(sin(dot(floor(p), vec2(12.9898, 78.233))) * 43758.5453);
+      }
+      if (uDitherType > 2.5) return 0.5;
+      if (uDitherType > 1.5) return bayer8(p);
+      if (uDitherType > 0.5) return bayer4(p);
+      return bayer2(p);
+    }
 
     void main() {
       vec2 p = (vUv - 0.5) * 4.0;
@@ -36,7 +56,20 @@
       vec3 tint = mix(uBase, uMid, smoothstep(0.08, 0.55, field));
       tint = mix(tint, uAccent, smoothstep(0.55, 0.98, field));
       float grain = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));
-      gl_FragColor = vec4(tint + (grain - 0.5) * 0.045, 1.0);
+      tint += (grain - 0.5) * 0.045;
+      if (uDither > 0.5) {
+        float t = ditherThreshold(gl_FragCoord.xy);
+        if (uDitherLevels < 2.5) {
+          float lum = dot(tint, vec3(0.299, 0.587, 0.114));
+          float v = lum + (t - 0.5) > 0.5 ? 1.0 : 0.0;
+          tint = vec3(v);
+        } else {
+          float steps = uDitherLevels - 1.0;
+          vec3 q = floor(clamp(tint, 0.0, 1.0) * steps + t) / steps;
+          tint = q;
+        }
+      }
+      gl_FragColor = vec4(tint, 1.0);
     }
   `;
 
@@ -122,6 +155,9 @@
       uBase: gl.getUniformLocation(program, "uBase"),
       uMid: gl.getUniformLocation(program, "uMid"),
       uAccent: gl.getUniformLocation(program, "uAccent"),
+      uDither: gl.getUniformLocation(program, "uDither"),
+      uDitherType: gl.getUniformLocation(program, "uDitherType"),
+      uDitherLevels: gl.getUniformLocation(program, "uDitherLevels"),
       destroy() {
         try {
           gl.deleteBuffer(buffer);
@@ -385,9 +421,14 @@
     let rendererFailed = false;
     let palette = fallbackPalette("");
     let active = false;
+    let animate = true;
+    let dither = false;
+    let ditherType = 1;
+    let ditherLevels = 4;
     let inView = true;
     let raf = 0;
     let previous = 0;
+    let lastDraw = 0;
     let clock = 0;
     let lastUrl = null;
     let lastTitle = null;
@@ -402,7 +443,7 @@
     let reduced = !!(motion && motion.matches);
 
     function shouldRun() {
-      return !destroyed && active && inView && !document.hidden && !reduced;
+      return !destroyed && active && animate && inView && !document.hidden && !reduced;
     }
 
     function setUniforms() {
@@ -411,6 +452,9 @@
       gl.uniform3f(renderer.uBase, palette.base[0], palette.base[1], palette.base[2]);
       gl.uniform3f(renderer.uMid, palette.mid[0], palette.mid[1], palette.mid[2]);
       gl.uniform3f(renderer.uAccent, palette.accent[0], palette.accent[1], palette.accent[2]);
+      gl.uniform1f(renderer.uDither, dither ? 1 : 0);
+      gl.uniform1f(renderer.uDitherType, ditherType);
+      gl.uniform1f(renderer.uDitherLevels, ditherLevels);
     }
 
     function ensureRenderer() {
@@ -439,6 +483,8 @@
       return true;
     }
 
+    const FRAME_MS = 1000 / 30;
+
     function frame(now) {
       raf = 0;
       if (!shouldRun()) return;
@@ -446,18 +492,24 @@
       const delta = Math.min(0.05, Math.max(0, (now - previous) / 1000));
       previous = now;
       clock += delta;
-      if (!draw(clock)) return;
       raf = window.requestAnimationFrame(frame);
+      // The ambient shader moves slowly: 30 fps reads the same and costs half the GPU work.
+      if (now - lastDraw < FRAME_MS - 1) return;
+      lastDraw = now;
+      if (!draw(clock)) {
+        window.cancelAnimationFrame(raf);
+        raf = 0;
+      }
     }
 
     function sync() {
       if (destroyed) return;
       if (shouldRun()) {
-        if (!raf) { previous = 0; raf = window.requestAnimationFrame(frame); }
+        if (!raf) { previous = 0; lastDraw = 0; raf = window.requestAnimationFrame(frame); }
       } else {
         if (raf) { window.cancelAnimationFrame(raf); raf = 0; }
-        // Reduced motion: one static frame at the current point of the loop.
-        if (active && inView && !document.hidden && reduced) draw(0);
+        // Paused, reduced motion, or off-screen: paint one static frame and stop.
+        if (active && inView && !document.hidden) draw(reduced ? 0 : clock);
       }
     }
 
@@ -500,6 +552,13 @@
       next = !!next;
       if (active === next) return;
       active = next;
+      sync();
+    }
+
+    function setAnimate(next) {
+      next = !!next;
+      if (animate === next) return;
+      animate = next;
       sync();
     }
 
@@ -551,6 +610,17 @@
         const o = options || {};
         if (o.url !== undefined || o.title !== undefined) setArt(o.url, o.title, o.image);
         if (o.active !== undefined) setActive(o.active);
+        if (o.animate !== undefined) setAnimate(o.animate);
+        if (o.dither !== undefined || o.ditherType !== undefined || o.ditherLevels !== undefined) {
+          const nextDither = o.dither !== undefined ? !!o.dither : dither;
+          const nextType = o.ditherType !== undefined ? Number(o.ditherType) || 0 : ditherType;
+          const nextLevels = o.ditherLevels !== undefined ? Math.max(2, Number(o.ditherLevels) || 4) : ditherLevels;
+          if (nextDither !== dither || nextType !== ditherType || nextLevels !== ditherLevels) {
+            dither = nextDither; ditherType = nextType; ditherLevels = nextLevels;
+            if (!raf && active && inView && !document.hidden) draw(clock);
+            else if (reduced && active && inView && !document.hidden) draw(0);
+          }
+        }
       },
       setArt,
       setActive,
@@ -593,7 +663,7 @@
     controllers.delete(canvas);
   }
 
-  const api = { apply, release, paletteFor, fallbackPalette };
+  const api = { apply, release, paletteFor, artworkPalette: samplePalette, fallbackPalette };
   if (typeof window !== "undefined") window.PlayerBg = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 
@@ -610,12 +680,15 @@
       const sync = image => {
         if (image !== undefined) art.image = image;
         const img = art.image && (art.image.currentSrc || art.image.src) ? art.image : null;
+        const playing = document.body.classList.contains("is-playing");
         if (barCanvas) apply(barCanvas, {
           url: art.url, title: art.title, image: img,
+          animate: playing,
           active: !!(bar && bar.classList.contains("on"))
         });
         if (fullCanvas) apply(fullCanvas, {
           url: art.url, title: art.title, image: img,
+          animate: playing,
           active: !!(full && full.classList.contains("on"))
         });
       };

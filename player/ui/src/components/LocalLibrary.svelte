@@ -70,7 +70,7 @@
 
   function playTrack(track: LocalTrack): void {
     if (track.status === "missing" || track.status === "unreadable") return;
-    if (player.track?.id === track.id) {
+    if (player.track?.id === track.id && !player.error) {
       void player.toggle();
       return;
     }
@@ -122,6 +122,9 @@
   </div>
   <p class="local-explainer">{LOCAL_SEPARATE_NOTE}</p>
 
+  {#if player.error && player.track?.id.startsWith("ll:")}
+    <p class="local-error" role="status">{player.error}</p>
+  {/if}
   {#if local.error}
     <p class="local-error" role="status">{local.error}</p>
   {/if}

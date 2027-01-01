@@ -965,14 +965,14 @@ describe("listening activity", () => {
     player.engineEvents.playing(true);
     player.engineEvents.time(90, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
-    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 70000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 70000, durationMs: 200000 });
     await player.next();
     player.engineEvents.playing(true);
     player.engineEvents.time(1, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
     player.engineEvents.time(70, 200);
     expect(server.scrobble).toHaveBeenCalledTimes(2);
-    expect(server.scrobble).toHaveBeenLastCalledWith(next.id, { listenedMs: 70000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(next.id, { listenedMs: 70000, durationMs: 200000 });
   });
 
   it("counts playback across seeks without adding skipped audio", async () => {
@@ -987,7 +987,7 @@ describe("listening activity", () => {
     expect(server.scrobble).not.toHaveBeenCalled();
     player.engineEvents.time(5, 200, true);
     player.engineEvents.time(55, 200);
-    expect(server.scrobble).toHaveBeenCalledWith(SONG.id, { listenedMs: 70000 });
+    expect(server.scrobble).toHaveBeenCalledWith(SONG.id, { listenedMs: 70000, durationMs: 200000 });
   });
 
   it("does not turn a seek to the end into a completed listen", async () => {
@@ -1012,7 +1012,7 @@ describe("listening activity", () => {
     player.engineEvents.playing(false);
     player.engineEvents.ended();
     expect(server.scrobble).toHaveBeenCalledTimes(1);
-    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 200000 });
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 200000, durationMs: 200000 });
   });
 
   it("falls back to four minutes when a song carries no duration", async () => {
@@ -1027,6 +1027,30 @@ describe("listening activity", () => {
     player.engineEvents.time(240, 0);
     expect(server.scrobble).toHaveBeenCalledTimes(1);
     expect(server.scrobble).toHaveBeenLastCalledWith(untimed.id, { listenedMs: 240000 });
+  });
+
+  it("sends the media duration and retries a failed scrobble without repeating the handler", async () => {
+    let attempts = 0;
+    const server = okServer();
+    server.scrobble = vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("offline");
+    });
+    const { player } = store(server);
+    const handler = vi.fn();
+    player.useScrobbleHandler(handler);
+    await player.playQueue([SONG], 0);
+    player.engineEvents.playing(true);
+    player.engineEvents.time(70, 200);
+    await vi.waitFor(() => expect(server.scrobble).toHaveBeenCalledTimes(1));
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 70000, durationMs: 200000 });
+    expect(handler).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    player.engineEvents.playing(false);
+    player.engineEvents.ended();
+    await vi.waitFor(() => expect(server.scrobble).toHaveBeenCalledTimes(2));
+    expect(server.scrobble).toHaveBeenLastCalledWith(SONG.id, { listenedMs: 200000, durationMs: 200000 });
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it("tells the scrobble handler once the play qualifies, without waiting for the server", async () => {

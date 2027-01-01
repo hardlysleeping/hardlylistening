@@ -485,11 +485,12 @@ describe("play history", () => {
       });
       const client = new SubsonicClient({ transport });
       await client.ping();
-      await client.scrobble("1", { listenedMs: 70000 });
+      await client.scrobble("1", { listenedMs: 70000, durationMs: 200000 });
       const request = transport.calls.at(-1)!;
       expect(request.endpoint).toBe("scrobble");
       expect(request.params?.time).toBeUndefined();
       expect(request.params?.listenedMs).toBe(supported ? 70000 : undefined);
+      expect(request.params?.durationMs).toBe(supported ? 200000 : undefined);
     }
   });
 

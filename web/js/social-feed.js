@@ -350,7 +350,7 @@ function bindActivityCards(list){
 // One play log, two readings: Activity is the log itself, Popular is the chart built
 // from it across every member. Both selectors are the Repository's own row, so a feed
 // section and a repo section are chosen the same way. The pane in use is remembered.
-const FEED_TABS = ["activity", "popular"];
+const FEED_TABS = ["activity", "popular", "concerts"];
 const CHART_PERIODS = ["day", "week", "month", "year", "all"];
 let feedTab = "activity";
 let popularPeriod = "day";
@@ -391,7 +391,14 @@ function openFeedTab(){
   popularPeriod = feedStored("hl.chartPeriod", "day", CHART_PERIODS);
   paintFeedTab();
   paintChartPeriod();
-  if (feedTab === "popular") loadPopular(); else loadActivity();
+  if (typeof ConcertViews !== "undefined") void ConcertViews.available().then(enabled => {
+    const button = document.getElementById("ftab-concerts");
+    if (button) button.hidden = !enabled;
+    if (!enabled && feedTab === "concerts") setFeedTab("activity");
+    else if (enabled && feedTab === "concerts") ConcertViews.nearby();
+  });
+  if (feedTab === "popular") loadPopular();
+  else if (feedTab === "activity") loadActivity();
 }
 
 function setFeedTab(key){
@@ -399,7 +406,9 @@ function setFeedTab(key){
   feedTab = key;
   try { localStorage.setItem("hl.feedTab", feedTab); } catch (_) {}
   paintFeedTab();
-  if (feedTab === "popular") loadPopular(); else loadActivity();
+  if (feedTab === "popular") loadPopular();
+  else if (feedTab === "concerts") ConcertViews.nearby();
+  else loadActivity();
 }
 
 function setPopularPeriod(period){
@@ -782,7 +791,7 @@ function memberShowView(){
   if (top) top.hidden = true;
   const tabs = memberEl("feedtabs");
   if (tabs) tabs.hidden = true;
-  for (const key of ["activity", "popular"]){
+  for (const key of FEED_TABS){
     const pane = memberEl("feedpane-" + key);
     if (pane) pane.hidden = true;
   }

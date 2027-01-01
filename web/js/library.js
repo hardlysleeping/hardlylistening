@@ -177,9 +177,14 @@ function renderLibrary(){
   }
 
   if (html !== lastLibraryHtml){
+    const concerts = host.querySelector('[data-concert-artist]');
     host.innerHTML = html;
+    const nextConcerts = host.querySelector('[data-concert-artist]');
+    if (nextConcerts && concerts && nextConcerts.dataset.concertArtist === concerts.dataset.concertArtist)
+      nextConcerts.replaceWith(concerts);
     lastLibraryHtml = html;
   }
+  if (typeof ConcertViews !== "undefined") void ConcertViews.artist(host.querySelector('[data-concert-artist]'));
   $("#view-library").classList.toggle("detail-open", !!detail);
   restoreSocial();
   paintBubbles();
@@ -968,7 +973,8 @@ function renderDetail(rows){
             : libSongLayout === 'grid'
               ? albumCoverWall(renderedAlbums)
               : `<div class="songgrid">${renderedAlbums.map((a, i) => albumCard(a, i)).join("")}</div>`)
-        : renderSongs(artistTracks, "")}`;
+        : renderSongs(artistTracks, "")}
+      <section class="concerts" data-concert-artist="${esc(artist.name)}" aria-label="Artist concerts" hidden></section>`;
   }
   // playlist
   const playlist = scopedPlaylists().find(p => String(p.id) === String(detail.key));

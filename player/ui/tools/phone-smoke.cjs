@@ -52,6 +52,7 @@ function nativeFixture(withPins = false) {
     albums: [...albums, { ...albums[0], name: "Old duplicate" }], albumsDone: true,
     artists, playlists, songs, starred, starredIds: [songs[0].id],
   };
+  localStorage.setItem("hl.player.whatsNewSeen", "999.0.0");
   localStorage.setItem("hl.player.accounts", JSON.stringify({
     version: 1, activeId: "acc1",
     accounts: [{ id: "acc1", server: "https://music.example", username: "alex", label: "Preview", form: "token", added: "2026-12-01" }],
@@ -134,10 +135,22 @@ function nativeFixture(withPins = false) {
           pins = pins.filter(pin => pin.kind !== String(params.kind) || pin.target !== String(params.target));
         payload = { hardlyPins: { pins } }; break;
       case "getHardlyPins": payload = { hardlyPins: { pins } }; break;
+      case "getHardlyConcerts": {
+        const shows = ["Fresno", "San Diego", "Sacramento"].map((city, index) => ({
+          id: `show-${index}`, name: `Fixture artist live in ${city}`,
+          url: `https://www.ticketmaster.com/event/show-${index}`, venue: "The Hall",
+          city, region: "CA", localDate: `2030-02-0${index + 2}`, localTime: "21:00",
+          daysAway: index + 2, distanceMiles: 12 + index, status: "onsale",
+        }));
+        const events = params.mode === "artist" ? shows : params.mode === "library" ? shows.slice(0, 1) : shows;
+        payload = { hardlyConcerts: { events, location: "Fresno, California", radiusMiles: 100 } };
+        break;
+      }
       case "ping": if (!withPins) await new Promise((resolve) => setTimeout(resolve, 2200));
         payload = { openSubsonic: true, openSubsonicExtensions: [{ name: "hardlyActivity", versions: [1] }, ...(localStorage.getItem("fixture.noHistory") === "1" ? [] : [{ name: "hardlyHistory", versions: [1] }])] };
         if (withPins) payload.openSubsonicExtensions.push({ name: "hardlyPins", versions: [1] });
         if (window.fixtureMenus) payload.openSubsonicExtensions.push({ name:"hardlyMenus", versions:[1] });
+        if (window.fixtureConcerts) payload.openSubsonicExtensions.push({ name: "hardlyConcerts", versions: [1] });
         if (window.fixtureMenus === false) payload.openSubsonicExtensions = [];
         window.fixturePingExtensions = payload.openSubsonicExtensions.map((extension) => extension.name);
         window.fixturePingDone = true;
@@ -296,7 +309,10 @@ async function testPhone(browser, width, height) {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const heading = (name) => page.getByRole("heading", { name, exact: true }).first();
   const search = page.getByRole("searchbox");
-  async function root() { await button("Library").click(); await heading("Albums").waitFor(); }
+  async function closeSearch() {
+    if (await button("Close search").count()) await button("Close search").click();
+  }
+  async function root() { await closeSearch(); await button("Library").click(); await heading("Albums").waitFor(); }
   async function album() { await button("Winter Static").click(); await heading("Winter Static").waitFor(); }
   async function fits() {
     const sizes = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
@@ -312,10 +328,12 @@ async function testPhone(browser, width, height) {
     assert.equal(await page.locator(".album-card").count(), 6, "old snapshot is deduplicated before ping");
     await fits();
     assert.equal(await search.count(), 0, "search starts collapsed");
-    const searchBox = await button("Show search").boundingBox();
+    const searchBox = await button("Search").boundingBox();
+    const navBox = await page.locator("#appnav").boundingBox();
     const shuffleBox = await page.locator("#btn-shuffle-mobile").boundingBox();
-    assert(searchBox.x + searchBox.width < shuffleBox.x && Math.abs(searchBox.y - shuffleBox.y) < 2);
-    assert.equal(await page.locator(".libbar > #filterbtn").count(), 1);
+    assert(searchBox.y > shuffleBox.y && searchBox.x >= navBox.x + navBox.width - 2);
+    assert(Math.abs((searchBox.y + searchBox.height / 2) - (navBox.y + navBox.height / 2)) < 4);
+    assert.equal(await page.locator(".liblayout .libtoolright > #filterbtn").count(), 1);
     await shot("library");
     await button("Sort").click();
     const upArrow = await page.locator("#libsortdir svg").innerHTML();
@@ -325,7 +343,7 @@ async function testPhone(browser, width, height) {
     await button("Reverse the order").click();
     assert.equal(await page.locator("#libsortdir svg").innerHTML(), upArrow);
     await button("Sort").click();
-    await button("Show search").click();
+    await button("Search").click();
     await search.fill("winter");
     assert.equal(await page.locator(".album-card").count(), 1);
     await album();
@@ -337,6 +355,7 @@ async function testPhone(browser, width, height) {
     const openingRow = page.locator(".songrow", {hasText: "Opening"});
     await openingRow.locator(".sdl").click();
     await page.locator("#toast").getByText("Available offline", { exact: true }).waitFor();
+    await closeSearch();
     await button("Downloads").click();
     await heading("Downloads").waitFor();
     await page.locator(".song-card-grid .songcard").first().waitFor();
@@ -347,13 +366,13 @@ async function testPhone(browser, width, height) {
     await button("Cards").click();
     await fits();
     await page.getByText("Opening", { exact: true }).first().waitFor();
+    await button("Search").click();
     await search.fill("does not match");
     assert.equal(await page.locator(".songrow").count(), 0);
     await button("Clear search").click();
     await root();
-    await button("Hide search").click();
     assert.equal(await search.count(), 0);
-    await button("Show search").click();
+    await button("Search").click();
     await page.locator(".album-card[data-album=al1] .sdl").click();
     await page.locator(".album-card[data-album=al1] .sdl[aria-pressed=true]").waitFor();
     await shot("album-cards");
@@ -385,17 +404,24 @@ async function testPhone(browser, width, height) {
     await page.evaluate(() => { window.fixtureHoldAlbum = true; });
     await button("Winter Static").click();
     await page.waitForFunction(() => typeof window.fixtureReleaseAlbum === "function");
+    await closeSearch();
     await button("Settings").click();
     await page.evaluate(() => { window.fixtureHoldAlbum = false; window.fixtureReleaseAlbum(); });
     await page.waitForTimeout(150);
     await page.getByRole("region", { name: "Settings" }).waitFor();
     await button("Close settings").click();
+    // A cached album may already be open behind Settings; return to the list first.
+    if (await page.getByRole("heading", { name: "Winter Static", exact: true }).count()) {
+      await button("Back").click();
+      await page.waitForTimeout(120);
+    }
     await button("Winter Static").click();
     await heading("Winter Static").waitFor();
     await root();
     await button("Cards").click();
 
     await button("Artists").click();
+    await button("Search").click();
     await search.fill("Aiko");
     await page.getByRole("button", { name: /Aiko Marsh/ }).first().click();
     await heading("Aiko Marsh").waitFor();
@@ -421,6 +447,7 @@ async function testPhone(browser, width, height) {
     await page.locator(".trackrow").first().waitFor();
     await button("Cards").click();
     await page.locator(".song-card-grid .songcard").first().waitFor();
+    await button("Search").click();
     await search.fill("does not match");
     assert.equal(await page.locator(".songrow").count(), 0);
     await button("Playlists").click();
@@ -465,6 +492,7 @@ async function testPhone(browser, width, height) {
     assert.equal(await page.getByText("Track 6", { exact: true }).count(), 0);
     await button("Show 1 more").click();
     await page.getByText("Track 6", { exact: true }).waitFor();
+    await button("Search").click();
     await search.fill("nobody matches");
     await page.getByText("No matching activity.").waitFor();
     await button("Clear search").click();
@@ -478,6 +506,7 @@ async function testPhone(browser, width, height) {
     await shot("member-profile");
     await page.locator(".mpback").click();
     await page.locator(".actday").first().waitFor();
+    await closeSearch();
     await button("Settings").click();
     await page.getByRole("region", { name: "Settings" }).waitFor();
     await page.getByRole("switch", { name: "Art behind the page" }).uncheck();
@@ -512,6 +541,8 @@ async function testPhone(browser, width, height) {
     assert.equal(await wash(), "none");
     await artToggle.check();
     assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--page-art")), "");
+    const pageBgSelect = page.getByLabel("Page background");
+    if (await pageBgSelect.count() && await pageBgSelect.isEnabled()) await pageBgSelect.selectOption("wash");
     assert.match(await wash(), /data:image/);
     assert.equal(await page.locator(".sheet.inline").evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
     await shot("settings-playing");
@@ -939,11 +970,181 @@ async function testDrawer(browser, width, height, top, bottom) {
   } finally { await page.close(); }
 }
 
+async function testEdgeProgress(browser) {
+  const width = 390, height = 844;
+  const page = await browser.newPage({
+    viewport: { width, height }, isMobile: true, hasTouch: true, deviceScaleFactor: 1,
+    reducedMotion: "reduce", colorScheme: "dark",
+    userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+  });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const shot = (name) => page.screenshot({ path: path.join(output, `${width}-${name}.png`) });
+  try {
+    await page.addInitScript(nativeFixture);
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await button("Winter Static").click();
+    await button("Play").first().click();
+    await page.locator("#player.on").waitFor();
+    await page.waitForFunction(() => document.querySelector("#pldur")?.textContent?.trim() === "0:20");
+    await page.locator("#plplay").click();
+    await page.waitForFunction(() => document.querySelector("#plplay")?.getAttribute("aria-label") === "Play");
+    await page.locator("#plseek").evaluate((el) => {
+      el.value = "400";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.evaluate(() => { document.body.style.minHeight = "3000px"; window.scrollTo(0, 170); });
+    await page.waitForSelector("#player.compact-reduced");
+    await page.waitForTimeout(240);
+    const reduced = await page.evaluate(() => {
+      const bar = document.querySelector("#player");
+      const edge = bar?.querySelector(".pl-edge-progress");
+      if (!bar || !edge) return { found: false };
+      const barBox = bar.getBoundingClientRect(), edgeBox = edge.getBoundingClientRect();
+      const style = getComputedStyle(edge);
+      const after = getComputedStyle(edge, "::after");
+      return {
+        found: true,
+        display: style.display,
+        pointerEvents: style.pointerEvents,
+        top: edgeBox.top - barBox.top,
+        width: edgeBox.width,
+        barWidth: barBox.width,
+        height: edgeBox.height,
+        progress: Number(getComputedStyle(edge).getPropertyValue("--pl-progress")),
+        scaleX: Number(new DOMMatrix(after.transform === "none" ? undefined : after.transform).a),
+      };
+    });
+    assert(reduced.found, "the reduced compact player needs a .pl-edge-progress light");
+    assert.notEqual(reduced.display, "none", "the edge progress must be shown while reduced");
+    assert.equal(reduced.pointerEvents, "none", "the edge progress is read-only");
+    assert(Math.abs(reduced.top) <= 1, `the edge light must sit on the top edge: ${reduced.top}`);
+    assert(Math.abs(reduced.width - reduced.barWidth) <= 2, `edge light must span the bar: ${reduced.width}/${reduced.barWidth}`);
+    assert(reduced.height >= 1 && reduced.height <= 4, `thin edge light expected, got ${reduced.height}px`);
+    assert(Math.abs(reduced.progress - 0.4) < 0.05, `edge progress should follow playback: ${reduced.progress}`);
+    assert(Math.abs(reduced.scaleX - reduced.progress) < 0.05, `edge fill should match progress: ${reduced.scaleX}/${reduced.progress}`);
+    await shot("edge-reduced");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForSelector("#player:not(.compact-reduced)");
+    await page.waitForTimeout(240);
+    assert.equal(await page.evaluate(() => {
+      const edge = document.querySelector("#player .pl-edge-progress");
+      return edge ? getComputedStyle(edge).display : "missing";
+    }), "none", "edge progress must disappear when the scrub returns");
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function testConcerts(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(8000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.addInitScript(() => { window.fixtureConcerts = true; });
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await button("Artists").click();
+    await page.getByText("Aiko Marsh", { exact: true }).first().click();
+    const artist = page.getByRole("region", { name: "Aiko Marsh concerts" });
+    await artist.getByRole("link").first().waitFor();
+    assert.equal(await artist.getByRole("link").count(), 2);
+    await button("All Upcoming Concerts ›").click();
+    assert.equal(await artist.getByRole("link").count(), 3);
+    assert.equal(await artist.getByRole("link").first().getAttribute("href"),
+      "https://www.ticketmaster.com/event/show-0");
+    await button("Activity").click();
+    await button("Concerts").click();
+    await page.getByLabel("Location").fill("93706");
+    await button("Find concerts").click();
+    const nearby = page.getByRole("region", { name: "Nearby concerts" });
+    await nearby.getByText("In 2 days · 12 mi away").waitFor();
+    assert.equal(await nearby.getByRole("link").count(), 1);
+    await page.getByRole("combobox", { name: "Show", exact: true }).selectOption("nearby");
+    await button("Find concerts").click();
+    await nearby.getByText("Fixture artist live in Sacramento").waitFor();
+    assert.equal(await nearby.getByRole("link").count(), 3);
+    assert.equal(await page.evaluate(() => localStorage.getItem("hl.concerts.location")), "93706");
+  } finally { await page.close(); }
+}
+
+async function testFullscreenLayers(browser) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  page.setDefaultTimeout(8000);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const shot = name => page.screenshot({ path: path.join(output, `390-${name}.png`) });
+  try {
+    await page.addInitScript(nativeFixture, true);
+    await page.addInitScript(() => {
+      const raw = JSON.parse(localStorage.getItem("hl.player.appearance.v1") || "{}");
+      localStorage.setItem("hl.player.appearance.v1", JSON.stringify({ ...raw, pageBackground: "particles" }));
+    });
+    await page.goto("http://127.0.0.1:" + server.address().port + "/");
+    await button("Winter Static").click();
+    await button("Play").first().click();
+    await page.locator("#player.on").waitFor();
+    await page.waitForFunction(() => document.querySelector("#plart")?.naturalWidth > 1);
+    assert(await page.locator(".page-effect.particles").count(), "particle page background should be visible before fullscreen");
+    await page.locator("#pltitle").click();
+    await page.locator("#player-full.on").waitFor();
+    await page.waitForFunction(() => !document.querySelector("#player-full").classList.contains("drag-preview"));
+    await page.waitForTimeout(200);
+    const result = await page.evaluate(() => {
+      const panel = document.querySelector("#player-full .pf-panel");
+      const wash = panel?.querySelector(".pf-artwash");
+      const clip = el => {
+        if (!el) return "missing";
+        const style = getComputedStyle(el);
+        return style.clipPath !== "none" ? style.clipPath : style.webkitClipPath;
+      };
+      const probe = (className, tag = "div") => {
+        const node = document.createElement(tag);
+        node.className = className;
+        panel?.append(node);
+        const path = clip(node);
+        node.remove();
+        return path;
+      };
+      return {
+        particles: document.querySelectorAll(".page-effect.particles").length,
+        menu: document.querySelector(".hl-glass-menu") && getComputedStyle(document.querySelector(".hl-glass-menu")).display,
+        radius: panel && getComputedStyle(panel).borderRadius,
+        wash: clip(wash),
+        washLayer: wash && getComputedStyle(wash, "::before").content,
+        noise: clip(panel?.querySelector("canvas.pf-noise")),
+        effect: probe("player-effect"),
+        dither: probe("dither-backdrop", "canvas"),
+      };
+    });
+    assert.equal(result.particles, 1, "particle background must remain mounted behind fullscreen");
+    assert.notEqual(result.menu, "none", "bottom menu must remain rendered behind fullscreen");
+    assert.match(result.radius, /\d+px/);
+    for (const [name, value] of Object.entries({ wash: result.wash, noise: result.noise, effect: result.effect, dither: result.dither })) {
+      assert.match(value, /round/, `${name} must clip to the panel's rounded outline: ${value}`);
+      assert.match(value, new RegExp(result.radius), `${name} must use the panel's radius ${result.radius}: ${value}`);
+    }
+    assert.notEqual(result.washLayer, "none", "fullscreen art wash should still render on the clipped layer");
+    await shot("fullscreen-layers");
+  } finally { await page.close(); }
+}
+
 (async () => {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   let browser;
   try {
     browser = await engine.launch({ headless: process.env.HL_PHONE_HEADED !== "1" });
+    if (process.argv.includes("--fullscreen-layers")) {
+      await testFullscreenLayers(browser);
+      console.log("PASS fullscreen clipping and stable underlay");
+      return;
+    }
+    if (process.argv.includes("--concerts")) {
+      await testConcerts(browser);
+      console.log("PASS artist and Activity concerts");
+      return;
+    }
     if (process.argv.includes("--menus")) {
       for (const sync of [false,true]) await testMenuOrder(browser, sync);
       return;
@@ -953,6 +1154,11 @@ async function testDrawer(browser, width, height, top, bottom) {
       for (const size of [[390,844],[320,568],[430,932],[844,390],[1280,800]])
         errors.push(...await testDock(browser,...size));
       assert.deepEqual(errors, []);
+      return;
+    }
+    if (process.argv.includes("--edge")) {
+      await testEdgeProgress(browser);
+      console.log("PASS compact player reduced edge progress");
       return;
     }
     if (process.argv.includes("--drawer")) {

@@ -228,6 +228,9 @@ dialog#dlg-lyrics-edit{width:min(560px,calc(100vw - 20px))}
 .colourgrid input[type=color]{width:100%;height:38px;padding:2px;border-radius:9px;
   border:1px solid var(--line);background:var(--panel2)}
 
+.colourcheck{display:flex;align-items:center;gap:8px;margin:2px 0 10px;font-size:12.5px;color:var(--text)}
+.colourcheck input{accent-color:var(--accent)}
+
 /* The toolbar "+" only creates: hide the existing-playlist picker in that mode. Editing
    an existing playlist starts from the playlist page's own Edit button. */
 #playlist-editor.create-only #playlist-choice-label{display:none}

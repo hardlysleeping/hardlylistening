@@ -79,6 +79,8 @@ import type {
   Song,
 } from "./types";
 
+import { concertResults, type ConcertQuery, type ConcertResults } from "../hardly/concerts";
+
 type Bag = Record<string, unknown>;
 
 /** The seam the app talks to. A test can satisfy it with a fixture; nothing else may. */
@@ -91,6 +93,8 @@ export interface MusicServer {
   album(id: Id): Promise<Album>;
   playlists(): Promise<Playlist[]>;
   activity?(): Promise<SocialItem[] | null>;
+  concertsEnabled?(): boolean;
+  concerts?(query: ConcertQuery): Promise<ConcertResults>;
   memberProfile?(id: string, period: ProfilePeriod): Promise<MemberProfile>;
   /** The member's own play history, or `null` when the server has no such read. */
   history?(): Promise<PlayHistory | null>;
@@ -134,7 +138,7 @@ export interface MusicServer {
   createBookmark?(id: Id, positionMs: number, comment?: string): Promise<void>;
   deleteBookmark?(id: Id): Promise<void>;
   nowPlaying?(): Promise<ListeningActivity[]>;
-  scrobble?(id: Id, options?: { time?: number; listenedMs?: number; submission?: boolean }): Promise<void>;
+  scrobble?(id: Id, options?: { time?: number; listenedMs?: number; durationMs?: number; submission?: boolean }): Promise<void>;
   playlist(id: Id): Promise<Playlist>;
   /** Make a playlist on the server, owned by this account and saved into this account's scope. */
   createPlaylist(name: string): Promise<Playlist>;
@@ -314,6 +318,15 @@ export class SubsonicClient implements MusicServer {
   }
 
   /** HardlyListening's shared feed, available through authenticated device requests. */
+  concertsEnabled(): boolean {
+    return this.#capabilities?.has("hardlyConcerts") ?? false;
+  }
+
+  async concerts(query: ConcertQuery): Promise<ConcertResults> {
+    if (!this.concertsEnabled()) throw new Error("Concerts are not configured on this server.");
+    return concertResults((await this.#call("getHardlyConcerts", { ...query }))["hardlyConcerts"]);
+  }
+
   async activity(): Promise<SocialItem[] | null> {
     const capabilities = await this.ensureCapabilities();
     if (!capabilities.has("hardlyActivity")) {
@@ -715,12 +728,16 @@ export class SubsonicClient implements MusicServer {
   }
 
   /** A play tells the server something was played. `submission` is the "this counted" flag. */
-  async scrobble(id: Id, options: { time?: number; listenedMs?: number; submission?: boolean } = {}): Promise<void> {
+  async scrobble(id: Id, options: { time?: number; listenedMs?: number; durationMs?: number; submission?: boolean } = {}): Promise<void> {
+    const history = this.#capabilities?.has("hardlyHistory");
     await this.#call("scrobble", {
       id,
       time: options.time,
       // Plain Subsonic servers supply the current timestamp when time is omitted.
-      listenedMs: this.#capabilities?.has("hardlyHistory") ? options.listenedMs : undefined,
+      listenedMs: history ? options.listenedMs : undefined,
+      // The duration the audio actually played; a transcoded stream can differ from the
+      // library's stored length, and the server's one-third gate needs the real one.
+      durationMs: history ? options.durationMs : undefined,
       submission: options.submission === false ? "false" : undefined,
     });
   }

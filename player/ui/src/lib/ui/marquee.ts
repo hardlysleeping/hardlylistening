@@ -37,8 +37,61 @@ export function resetMarquee(el: HTMLElement | undefined | null, text: string): 
   el.textContent = text;
 }
 
-export function fitMarquee(el: HTMLElement | undefined | null, text: string, fit: MarqueeFit): void {
+const scrambleTimers = new WeakMap<HTMLElement, ReturnType<typeof setInterval>>();
+const SCRAMBLE_GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&*";
+
+function animateScramble(el: HTMLElement, text: string, durationMs: number): void {
+  const existing = scrambleTimers.get(el);
+  if (existing) clearInterval(existing);
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches || !text) {
+    el.textContent = text;
+    return;
+  }
+  const hidden = document.createElement("span");
+  hidden.className = "scramble-sr";
+  hidden.textContent = text;
+  const visible = document.createElement("span");
+  visible.className = "scramble-visible";
+  visible.setAttribute("aria-hidden", "true");
+  el.replaceChildren(hidden, visible);
+  const started = performance.now();
+  const step = () => {
+    const elapsed = performance.now() - started;
+    const progress = Math.min(1, elapsed / durationMs);
+    if (progress >= 1) {
+      const timer = scrambleTimers.get(el);
+      if (timer) clearInterval(timer);
+      scrambleTimers.delete(el);
+      el.textContent = text;
+      return;
+    }
+    const revealed = Math.floor(text.length * progress);
+    let out = "";
+    for (let index = 0; index < text.length; index += 1) {
+      const char = text[index]!;
+      if (/\s/.test(char) || index < revealed) out += char;
+      else out += SCRAMBLE_GLYPHS[Math.floor(Math.random() * SCRAMBLE_GLYPHS.length)];
+    }
+    visible.textContent = out;
+  };
+  step();
+  scrambleTimers.set(el, setInterval(step, 30));
+}
+
+export interface MarqueeScramble {
+  key: unknown;
+  durationMs?: number;
+}
+
+export function fitMarquee(
+  el: HTMLElement | undefined | null,
+  text: string,
+  fit: MarqueeFit,
+  scramble?: MarqueeScramble,
+): void {
   if (!el) return;
+  const activeTimer = scrambleTimers.get(el);
+  if (activeTimer) { clearInterval(activeTimer); scrambleTimers.delete(el); }
   /* Reset first: the marquee's own width is not the text's width, so every measurement below
      has to start from the plain line. */
   resetMarquee(el, text);
@@ -63,7 +116,13 @@ export function fitMarquee(el: HTMLElement | undefined | null, text: string, fit
      anyway, and a stopped two-copy marquee is a line with its end cut off. */
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
 
-  if (el.scrollWidth <= el.clientWidth + 2) return;
+  if (el.scrollWidth <= el.clientWidth + 2) {
+    if (scramble && el.dataset.mqScrambleKey !== String(scramble.key)) {
+      el.dataset.mqScrambleKey = String(scramble.key);
+      animateScramble(el, text, scramble.durationMs ?? 620);
+    }
+    return;
+  }
 
   const wrap = document.createElement("span");
   wrap.className = fit.wrapClass;

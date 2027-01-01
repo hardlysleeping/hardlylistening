@@ -223,6 +223,9 @@ export function bindSwipe(
   }
 
   function onCancel(event: PointerEvent): void {
+    // `lostpointercapture` bubbles: a child releasing its implicit capture when the surface
+    // takes over must not cancel the gesture.
+    if (event.type === "lostpointercapture" && event.target !== el) return;
     if (gesture && gesture.id === event.pointerId) {
       if (gesture.axis === "y") options.onVerticalEnd?.(gesture.dist, false);
       gesture = null;
@@ -234,6 +237,7 @@ export function bindSwipe(
   el.addEventListener("pointermove", onMove, { passive: true });
   el.addEventListener("pointerup", onUp);
   el.addEventListener("pointercancel", onCancel);
+  el.addEventListener("lostpointercapture", onCancel);
 
   return () => {
     gesture = null;
@@ -241,6 +245,7 @@ export function bindSwipe(
     el.removeEventListener("pointermove", onMove);
     el.removeEventListener("pointerup", onUp);
     el.removeEventListener("pointercancel", onCancel);
+    el.removeEventListener("lostpointercapture", onCancel);
     releaseShield(doc);
   };
 }

@@ -383,6 +383,8 @@ needed a bundle and an auth-mode decision; the bundle landed and the loopback au
   can issue (Ticketmaster `apikey`, org-scoped Eventbrite OAuth, per-artist Bandsintown key), and
   scraping public pages is what the plan forbids, so the card could never leave Blocked without a
   key nobody wanted. `PLAN.md` § *Stretch goal: California shows* records it as dropped, not parked.
+  Its 2027-01-01 replacement is the location-based Activity tab and artist concert lists. Those
+  are implemented and fixture-tested; a Ticketmaster key is needed for live use.
 - Private folders (`listening_folders`, the Folders tab, the folder menu entries) were
   built unrequested and removed on request. The tables remain untouched.
 - Compact card mode and its toggle were removed; cards always render full.

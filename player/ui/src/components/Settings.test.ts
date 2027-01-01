@@ -68,6 +68,17 @@ describe("Settings Downloads section", () => {
     expect(html).not.toContain("Existing downloads will be moved");
   });
 
+  it("offers Remove all in Settings only when downloads exist", () => {
+    expect(renderSettings({ ...APP, canChoose: true }, 0)).not.toContain("Remove all");
+    expect(renderSettings({ ...APP, canChoose: true }, 1)).toContain("Remove all");
+  });
+
+  it("keeps Remove all reachable when this build cannot choose a folder", () => {
+    const html = renderSettings(APP, 1);
+    expect(html).toContain("Downloads");
+    expect(html).toContain("Remove all");
+  });
+
   it("asks to choose the folder again when access was lost", () => {
     const html = renderSettings({
       mode: "folder", label: "Music", connected: false, canChoose: true,

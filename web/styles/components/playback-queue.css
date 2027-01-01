@@ -425,7 +425,7 @@ body.fullplayer #playback-panel{left:8px;right:8px;bottom:0;width:auto}
 }
 
 @media (max-width:760px),(display-mode:standalone) and (pointer:coarse){
-  #playback-panel{right:auto;bottom:calc(131px + var(--nav-h) + var(--safe-b))}
+  #playback-panel{right:auto;bottom:calc(131px + var(--compact-nav-clearance,var(--nav-h)) + var(--safe-b))}
 }
 
 #playlist-editor .pq-toolbar{

@@ -445,8 +445,11 @@ export class KeepStore {
         await this.refresh();
         return this.has(song.id);
       } catch (error) {
-        if (generation === this.#generation)
-          this.error = error instanceof Error ? error.message : "That song could not be kept";
+        if (generation === this.#generation) {
+          const message = (error as { message?: unknown } | null)?.message;
+          this.error = typeof message === "string" && !message.includes("://")
+            ? message : "That song could not be kept";
+        }
         return false;
       } finally {
         if (this.#pending.get(song.id) === request) {

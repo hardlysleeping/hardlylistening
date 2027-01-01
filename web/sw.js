@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'hardlylistening-static-v21';   // v21: cached styles/scripts served first, then refreshed
+const CACHE = 'hardlylistening-static-v22';   // v22: concerts assets; cached styles/scripts refreshed behind the page
 const AUDIO = 'hardlylistening-audio-v1';   // named in web/index.html as well
 const ART = 'hardlylistening-artwork-v1';   // named in web/index.html as well
 // The app's stylesheet is a tree (app.css imports each owner under @layer). Every file in it
@@ -13,13 +13,15 @@ const STYLES = [
   '/styles/components/social.css', '/styles/components/player.css',
   '/styles/components/playback-queue.css', '/styles/components/queue-view.css',
   '/styles/components/feed.css', '/styles/components/member.css', '/styles/components/artist.css',
-  '/styles/components/activity.css', '/styles/components/dialogs.css',
+  '/styles/components/activity.css', '/styles/components/concerts.css',
+  '/styles/components/glass-menu.css', '/styles/components/dialogs.css',
   '/styles/components/status.css', '/styles/components/preferences.css',
   '/styles/components/genres.css', '/styles/components/lyrics.css',
 ];
 // Feature scripts the shell loads by URL. index.html is never cached (it is authenticated HTML),
 // but a cached copy of its scripts is what lets a same-origin reload paint without the network.
-const SCRIPTS = ['/js/playback-queue.js', '/js/playback.js', '/js/repo-discovery.js', '/js/social-feed.js', '/js/library.js'];
+const SCRIPTS = ['/js/playback-queue.js', '/js/playback.js', '/js/player-bg.js',
+                 '/js/repo-discovery.js', '/js/concerts.js', '/js/social-feed.js', '/js/library.js'];
 // The head's own scripts. They are not under /js/, but the shell cannot boot without them:
 // preferences paints the save controls, genres the filter chip, lyrics the song pane.
 const HEAD_SCRIPTS = ['/preferences.js', '/genres.js', '/lyrics.js'];

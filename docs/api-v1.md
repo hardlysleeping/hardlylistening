@@ -31,7 +31,7 @@ wrong method is `405` and names the method that would have answered.
 
 The same rule the unversioned routes beside it follow:
 
-* **Shared reads** (`repo/*`, `social/activity`) — a session when accounts are on; no session
+* **Reader-auth reads** (`repo/*`, `social/activity`, `discovery/concerts`) — a session when accounts are on; no session
   when `HARDLYLISTENING_AUTH_REQUIRED` is off (local mode). `handler.member` stays `None`, so
   ownership fields say "nobody" rather than being invented.
 * **Personal reads and writes** (`library/*`, `playback/*`, `social/comments`, `social/summary`) —
@@ -67,6 +67,7 @@ dispatcher so a client can ask what the server does before it holds a session.
 | `GET /api/v1/playback/now` | `track_id`, `position`, `updated`; `null` if never saved | `nowplaying.get` |
 | `GET /api/v1/playback/stream/<id>` | `track_id`, `url` (`/api/track/<id>/audio`), `available` | `library.playback.available` |
 | `GET /api/v1/social/activity?limit=` | the Activity feed (limit 1–200) | `social.service.feed` |
+| `GET /api/v1/discovery/concerts?mode=&artist=&location=` | upcoming shows; `artist` mode takes an artist name, `library` and `nearby` take a US ZIP or city and state | `library.concerts.for_listener` |
 | `GET /api/v1/social/comments?kind=&target=&after=` | one page of comments with their likes and the target's summary | `social.service.comments` |
 | `GET /api/v1/social/summary?kind=&target=` | score, counts and named voters for one target | `social.service.summary` |
 | `GET /api/v1/social/summary?kind=&targets=a,b,c` | the same counts for many targets at once | `social.service.batch` |
@@ -82,6 +83,12 @@ the account-wide incognito setting are on the unversioned routes: `/api/listenin
 and the browser Activity/profile reads pass the signed-in member as viewer. Incognito visibility
 and the `hardlyIncognito` Subsonic extension are documented in
 [`player/social.md`](player/social.md).
+
+Concerts are advertised by `features.discovery.concerts` when the server has a Ticketmaster key.
+The response is `data: {events, location?, radiusMiles?}`. The `library` mode filters against the
+signed-in member's catalog; local mode has no personal catalog. The `nearby` mode includes all
+matching listings at the requested location. `getHardlyConcerts` offers the same data to an
+authenticated player device.
 
 ## What v1 does not cover yet
 

@@ -76,10 +76,14 @@ class ListeningHTTP(unittest.TestCase):
         self.assertEqual((code, body['state']['view'], body['state']['pins']), (200, 'library', 1))
         self.assertEqual(self.api('ui', {'nope': 1})[0], 400)
 
-        theme = {'base': '#101014', 'accent': '#58d3a8', 'trim': '#343641'}
+        theme = {'base': '#101014', 'accent': '#58d3a8', 'trim': '#343641', 'accent_art': False}
         self.assertEqual(self.api('theme', theme)[0], 200)
         self.assertEqual(self.api('theme')[1]['theme'], theme)
         self.assertEqual(self.api('theme', {'base': 'red'})[0], 400)
+        art_theme = dict(theme, accent_art=True)
+        self.assertEqual(self.api('theme', art_theme)[0], 200)
+        self.assertEqual(self.api('theme')[1]['theme'], art_theme)
+        self.assertEqual(self.api('theme', dict(theme, accent_art='yes'))[0], 400)
 
     def test_scope_snapshot_guessed_ids_and_no_admin_bypass(self):
         self.assertEqual(self.response('search3')['searchResult3']['song'], [])

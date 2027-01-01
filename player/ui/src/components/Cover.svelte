@@ -7,6 +7,8 @@
    */
   import { untrack } from "svelte";
   import type { Library } from "../lib/library/store.svelte";
+  import { ditherImageUrl } from "../lib/app/dither";
+  import { ditherState } from "../lib/app/ditherSettings.svelte";
 
   interface Props {
     /** The server library's display cache; absent where there is no server. */
@@ -24,6 +26,24 @@
   let failed = $state(false);
   let visible = $state(false);
   const imageUrl = $derived((library && coverArt ? library.covers[coverArt] : null) ?? url);
+  let dithered = $state<string | null>(null);
+  let ditheredFor = "";
+  $effect(() => {
+    const source = imageUrl;
+    if (!source || failed || !ditherState.enabled || !ditherState.allArt) {
+      dithered = null;
+      ditheredFor = "";
+      return;
+    }
+    let alive = true;
+    void ditherImageUrl(source, ditherState.type, ditherState.palette).then((next) => {
+      if (!alive || !next) return;
+      dithered = next;
+      ditheredFor = source;
+    });
+    return () => { alive = false; };
+  });
+  const shownUrl = $derived(dithered && ditheredFor === imageUrl ? dithered : imageUrl);
   $effect(() => { void imageUrl; failed = false; });
 
   function hue(text: string): number {
@@ -91,7 +111,7 @@
   {#if imageUrl && !failed}
     <img
       class="cover"
-      src={imageUrl}
+      src={shownUrl ?? imageUrl}
       alt=""
       draggable="false"
       onerror={() => {

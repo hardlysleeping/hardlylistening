@@ -376,7 +376,9 @@ fn cleanup_parts(dir: &Path, files: &[(String, u64)]) -> bool {
         if parse_display_name(inner).is_none() {
             continue;
         }
-        if crate::folders::remove_file(&dir.join(name)).is_ok() {
+        let path = dir.join(name);
+        let active = ACTIVE_PARTS.lock().unwrap_or_else(|e| e.into_inner());
+        if !active.contains(&path) && crate::folders::remove_file(&path).is_ok() {
             removed = true;
         }
     }
@@ -1185,6 +1187,26 @@ pub fn part_name(file_name: &str) -> String {
     format!(".{file_name}.part")
 }
 
+// Folder scans can run during a transfer, including just before its final rename.
+// Register before creating the file and release on success, error or cancellation.
+static ACTIVE_PARTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+struct DownloadPart(PathBuf);
+
+impl DownloadPart {
+    fn register(path: PathBuf) -> Self {
+        ACTIVE_PARTS.lock().unwrap_or_else(|e| e.into_inner()).push(path.clone());
+        Self(path)
+    }
+}
+
+impl Drop for DownloadPart {
+    fn drop(&mut self) {
+        let mut active = ACTIVE_PARTS.lock().unwrap_or_else(|e| e.into_inner());
+        active.retain(|path| path != &self.0);
+    }
+}
+
 /// The extension to store a stream under, from what the server said it is.
 pub fn suffix_from(content_type: &str, fallback: &str) -> String {
     let kind = content_type
@@ -1741,6 +1763,7 @@ async fn fetch_into(
         StorageMode::Folder => part_name(&final_name),
     };
     let part = dir.join(part_name_on_disk);
+    let _guard = (mode == StorageMode::Folder).then(|| DownloadPart::register(part.clone()));
     let mut body = response;
     let mut written = 0u64;
     let mut announced = 0u64;
@@ -2556,6 +2579,24 @@ mod tests {
         let missing_parent = dir.join("absent").join("copy.mp3");
         assert!(copy_verify(&src, &missing_parent).is_err());
         assert_eq!(std::fs::read(&src).expect("read"), bytes, "the original is untouched");
+    }
+
+    #[test]
+    fn folder_reconciliation_preserves_a_download_until_commit() {
+        let dir = temp_dir("reconcile-download");
+        let name = "Someone - A song [42].mp3";
+        let part = dir.join(part_name(name));
+        let _guard = DownloadPart::register(part.clone());
+        let stale = dir.join(part_name("Someone - Old song [19].mp3"));
+        std::fs::write(&part, b"downloaded bytes").expect("staged download");
+        std::fs::write(&stale, b"old bytes").expect("stale part");
+
+        let mut manifest = sync_folder(&dir).expect("reconciled");
+        assert!(!stale.exists(), "stale parts still get cleaned up");
+        commit_folder_song(&dir, &mut manifest, &part, manifest_entry("42", name))
+            .expect("the completed download can still be committed");
+        assert_eq!(std::fs::read(dir.join(name)).expect("kept audio"), b"downloaded bytes");
+        assert!(sync_folder(&dir).expect("reloaded").get("42").is_some());
     }
 
     #[test]

@@ -52,7 +52,14 @@ async function render(page, state) {
   await page.waitForTimeout(250);
   if (state !== "compact") await page.evaluate(() => { if (typeof openFullPlayer === "function") openFullPlayer(); });
   await page.waitForTimeout(250);
-  if (state === "queue") await page.evaluate(() => { if (typeof showFullQueue === "function") showFullQueue(true); });
+  if (state === "queue") {
+    await page.evaluate(() => showFullQueue(true));
+    await page.waitForFunction(() => {
+      const panel = document.querySelector("#player-full.queue-open #playback-panel");
+      return panel?.querySelector("#playback-items")?.style.maxHeight &&
+        !panel.getAnimations().some(animation => animation.playState === "running");
+    });
+  }
   await page.evaluate(FREEZE);
   await page.waitForTimeout(200);
   await page.evaluate(() => { window.requestAnimationFrame = () => 0; });

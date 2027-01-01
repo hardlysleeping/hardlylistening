@@ -1,0 +1,241 @@
+/* From Uiverse.io by narmesh_sah - https://uiverse.io/narmesh_sah/purple-quail-14
+   MIT License, Copyright (c) narmesh_sah (Narmesh Kumar Sah)
+   Scoped and adapted for HardlyListening's site bottom menu. The source's music-bar block is
+   intentionally omitted so compact playback UI is untouched. */
+
+.hl-glass-menu {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 80;
+  width: min(calc(100vw - 16px), 720px);
+  height: calc(var(--nav-h, 58px) + var(--safe-b));
+  padding: 0 4px var(--safe-b);
+  box-sizing: border-box;
+  transform: translateX(-50%);
+}
+.hl-glass-menu__bar { position: relative; display: flex; align-items: center; gap: 4px; width: 100%; height: 100%; }
+.hl-glass-menu #appnav.tabs {
+  position: relative !important;
+  inset: auto !important;
+  flex: 1 1 auto;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-evenly;
+  width: auto !important;
+  max-width: none !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 2px !important;
+  gap: 2px;
+  transform: none !important;
+  flex-wrap: nowrap;
+  overflow: visible !important;
+  background: rgba(255, 255, 255, .15) !important;
+  box-shadow: 0 8px 32px 0 #0d2626;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .18) !important;
+  border-radius: 60Q !important;
+  z-index: 80;
+}
+@supports not ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
+  .hl-glass-menu #appnav.tabs,
+  .hl-exp-search__button,
+  .hl-exp-search__form { background: color-mix(in srgb, var(--panel) 88%, #fff 12%) !important; }
+}
+.hl-glass-menu #appnav .navmain { display: flex; align-items: center; justify-content: space-evenly; gap: 2px; width: 100%; height: 100%; }
+.hl-glass-menu #appnav .grow { display: none; }
+.hl-glass-menu #appnav .tab {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 0 6px !important;
+  display: grid !important;
+  place-items: center;
+  border: 1px solid transparent !important;
+  border-radius: 60Q;
+  background: transparent !important;
+  color: var(--dim) !important;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -.1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color .1s ease-in-out, background .1s ease-in-out, transform .1s ease-in-out;
+}
+.hl-glass-menu #appnav .tab:hover { background: rgba(255, 255, 255, .15) !important; color: #fff !important; transform: translateY(-2px); }
+.hl-glass-menu #appnav .tab:active { transform: scale(.9); }
+.hl-glass-menu #appnav .tab.on {
+  color: var(--accent-ink, #08110d) !important;
+  background: var(--accent) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 34%, transparent), 0 4px 12px -4px color-mix(in srgb, var(--accent) 55%, #000a) !important;
+}
+.hl-glass-menu #appnav #btn-more { display: inline-flex !important; }
+.hl-glass-menu #appnav.more-open #navpanel {
+  display: flex !important;
+  flex-direction: column;
+  gap: 4px;
+  position: fixed !important;
+  left: 50% !important;
+  top: auto !important;
+  bottom: calc(var(--nav-h, 58px) + var(--safe-b) + 8px) !important;
+  width: min(270px, calc(100vw - 16px)) !important;
+  max-height: 60vh;
+  overflow: auto;
+  transform: translateX(-50%);
+  padding: 8px !important;
+  background: rgba(28, 29, 36, .88) !important;
+  border: 1px solid rgba(255, 255, 255, .18) !important;
+  border-radius: 18px !important;
+  box-shadow: 0 18px 44px #000b !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  z-index: 85 !important;
+}
+.hl-glass-menu #appnav.more-open #navpanel .tab {
+  flex: none !important;
+  justify-content: flex-start !important;
+  text-align: left;
+  width: 100%;
+  min-height: 44px;
+  height: auto;
+  padding: 10px 12px !important;
+  font-size: 13.5px;
+  color: var(--text) !important;
+}
+@media (max-width: 345px) {
+  .hl-glass-menu #appnav .tab { font-size: 10px; padding: 0 2px !important; }
+}
+
+/* Decorative shapes, behind the menu. */
+.hl-glass-shapes {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: min(600px, 100vw);
+  height: 240px;
+  transform: translateX(-50%);
+  z-index: -1;
+  pointer-events: none;
+  overflow: visible;
+}
+.hl-glass-shape--triangle {
+  position: absolute; top: 12%; left: 8%; width: 72px; height: 72px;
+  transform: rotate(-45deg); animation: hl-glass-move 12s linear infinite;
+}
+.hl-glass-shape--triangle svg { width: 100%; height: 100%; display: block; }
+.hl-glass-shape--circle {
+  position: absolute; top: 24%; right: 28%; width: 58px; height: 58px;
+  background-color: #c436eb; border-radius: 50%;
+  animation: hl-glass-move 12s linear infinite; animation-delay: 2s;
+}
+.hl-glass-shape--square {
+  position: absolute; bottom: 26%; right: 58%; width: 36px; height: 36px;
+  background-color: #def92e; border-radius: 12Q; transform: rotate(45deg);
+  animation: hl-glass-move 12s alternate-reverse infinite; animation-delay: 6s;
+}
+@keyframes hl-glass-move {
+  from, to { transform: rotate(-45deg); }
+  25%, 75% { transform: translateX(30px) translateY(10px) rotate(30deg); }
+  50% { transform: translateX(60px) translateY(20px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hl-glass-shape--triangle, .hl-glass-shape--circle, .hl-glass-shape--square { animation: none; }
+}
+:root[data-document-hidden] .hl-glass-shape--triangle,
+:root[data-document-hidden] .hl-glass-shape--circle,
+:root[data-document-hidden] .hl-glass-shape--square { animation-play-state: paused; }
+
+/* Expanding search control. */
+.hl-exp-search {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 3;
+  width: auto;
+  aspect-ratio: 1;
+  height: 100%;
+  max-width: 56px;
+  max-height: 56px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.hl-exp-search__button {
+  width: 100%; height: 100%; min-width: 44px; min-height: 44px; padding: 0;
+  display: grid; place-items: center; color: #fff; cursor: pointer;
+  background: rgba(255, 255, 255, .15);
+  box-shadow: 0 8px 32px 0 #0d2626;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 60Q;
+}
+.hl-exp-search__button svg { width: 22px; height: 22px; display: block; transition: transform .1s ease-in-out; }
+.hl-exp-search__button:hover { transform: translateY(-2px); }
+.hl-exp-search__button:hover svg { transform: translateY(-2px); }
+.hl-exp-search__button:active svg { transform: scale(.9); }
+.hl-exp-search__form {
+  display: none;
+  position: absolute;
+  inset: 0 0 0 auto;
+  right: 0;
+  width: calc(100vw - 24px);
+  max-width: 712px;
+  height: 100%;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 12px;
+  box-sizing: border-box;
+  color: #fff;
+  background: rgba(255, 255, 255, .15);
+  box-shadow: 0 8px 32px 0 #0d2626;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 60Q;
+  animation: hl-exp-search-in .45s cubic-bezier(.34, 1.56, .64, 1);
+  transform-origin: right center;
+}
+.hl-exp-search.open .hl-exp-search__button { display: none; }
+.hl-exp-search.open .hl-exp-search__form { display: flex; }
+.hl-exp-search__form form { display: contents; margin: 0; }
+.hl-exp-search__form input {
+  flex: 1 1 auto; min-width: 0; width: auto; align-self: stretch; height: auto; margin: 0; padding: 0;
+  border: 0; outline: 0; background: transparent; color: #fff;
+  font: inherit; font-size: 16px !important; -webkit-appearance: none; appearance: none;
+  user-select: text; -webkit-user-select: text;
+}
+.hl-exp-search__form #libsearch {
+  height: auto !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.hl-exp-search__form input::placeholder { color: rgba(255, 255, 255, .76); }
+.hl-exp-search__form input::-webkit-search-cancel-button { display: none; }
+.hl-exp-search__form button {
+  flex: 0 0 auto; width: 38px; height: 38px; min-width: 38px; min-height: 38px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: transparent; color: #fff; font-size: 22px; line-height: 1;
+}
+.hl-exp-search__form button:hover { background: rgba(255, 255, 255, .15); }
+.hl-exp-search__form button:active { transform: scale(.9); }
+@keyframes hl-exp-search-in {
+  from { transform: scaleX(.14); opacity: .45; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .hl-exp-search__form { animation: none; } }
+.hl-glass-menu.search-open #appnav { opacity: 0; pointer-events: none; }
+.hl-glass-menu.search-open .hl-glass-search { z-index: 4; }
+@media (prefers-reduced-motion: reduce) {
+  .hl-glass-menu #appnav .tab { transition: none; }
+}
+
+/* Keep page content clear of the fixed bottom menu at every width. */
+@media (min-width: 761px) {
+  body { padding-bottom: calc(var(--nav-h, 58px) + 20px + var(--safe-b)); }
+}

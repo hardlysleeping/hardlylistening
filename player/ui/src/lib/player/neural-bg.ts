@@ -7,6 +7,10 @@ export interface PlayerBgOptions {
   title?: string;
   image?: HTMLImageElement;
   active?: boolean;
+  animate?: boolean;
+  dither?: boolean;
+  ditherType?: number;
+  ditherLevels?: number;
 }
 
 export interface PlayerBgController {
@@ -26,6 +30,8 @@ export interface PlayerBgApi {
   apply(canvas: HTMLCanvasElement, options?: PlayerBgOptions): PlayerBgController | null;
   release(canvas: HTMLCanvasElement): void;
   paletteFor?(url: string, title: string, image?: HTMLImageElement): Promise<PlayerPalette | null>;
+  /** Like `paletteFor` but null when the cover could not be sampled (never a title fallback). */
+  artworkPalette?(url: string, image?: HTMLImageElement | null): Promise<PlayerPalette | null>;
   fallbackPalette?(title: string): PlayerPalette;
   setArt?: (url: string, title: string, image?: HTMLImageElement) => void;
 }

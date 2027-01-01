@@ -3017,6 +3017,13 @@ EVENTS-CA / backlog 57: California performances on artist profiles, ticket links
 then a personal Shows page prioritizing most-listened artists with upcoming dates.
 Gate: verified artist/event sources + actual per-user listening history. No implementation now.
 
+**2027-01-01 replacement, source verified:** Ticketmaster-backed artist concert previews and a
+Concerts tab under Activity on the site and app. Location is a US ZIP or city and state;
+nearby lists show days and distance with Library artists and All nearby filters. Both browser
+fixtures passed, as did 38 focused backend/API/store-safety/PWA tests. Ambiguous library artist
+names are omitted from nearby results unless mapped to a verified attraction. The app bundle was
+rebuilt. Live use needs `HARDLYLISTENING_TICKETMASTER_KEY`; no deployment was performed.
+
 | DJQ-1 preload queues | done 0.9.5 | Two drag-ordered queues (A/B) fed by one search. Every queued track is fetched to a Blob up front — status chip queued → preloading NN% → ready (or "no preload" on failure), 3 px progress bar per row, live header count, 2 downloads at a time in queue order. Copy a row to the other deck (→B/→A) or duplicate it in place (⧉) with no second download; same track may sit on both decks and shares one blob. Queue order persists in localStorage. Tests: tests/test_dj_queue.cjs + live browser checks at 1280 px and 390 px. |
 
 ## 0.11.0 — UI, playlists, queue, mixer and Party

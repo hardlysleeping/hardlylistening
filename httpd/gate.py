@@ -421,6 +421,7 @@ class Gate:
                 # that implement them — this endpoint cannot claim more than the server does.
                 import subsonic
                 import oauth_google
+                from library import concerts
                 self.json({
                     'server': {'name': subsonic.SERVER_TYPE, 'version': db.VERSION,
                                'api': 'v1', 'requires_members': bool(security().required)},
@@ -429,7 +430,7 @@ class Gate:
                                  'version': subsonic.PROTOCOL_VERSION,
                                  'server_version': subsonic.SERVER_VERSION,
                                  'open_subsonic': True,
-                                 'extensions': subsonic.EXTENSIONS,
+                                 'extensions': subsonic.extensions(),
                                  'transcode_targets': sorted(subsonic.TRANSCODE_TARGETS),
                                  'default_transcode': subsonic.DEFAULT_TRANSCODE},
                     'features': {
@@ -442,7 +443,8 @@ class Gate:
                         'party': {'enabled': True, 'chat': True, 'jukebox': False},
                         'social': {'comments': True, 'votes': True, 'likes': True,
                                    'activity': True, 'shares': True},
-                        'discovery': {'search': True, 'sonic_analysis': False},
+                        'discovery': {'search': True, 'sonic_analysis': False,
+                                      'concerts': concerts.available()},
                     },
                 })
                 return False

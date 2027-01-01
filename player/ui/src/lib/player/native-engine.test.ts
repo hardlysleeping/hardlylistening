@@ -88,6 +88,20 @@ describe("the native audio engine", () => {
     expect(JSON.stringify(recorded)).not.toContain("://");
   });
 
+  it("receives wrapped device events and reports rejected playback commands", async () => {
+    const seen = events();
+    const bus = channel();
+    const native = new NativeAudioEngine({
+      invoke: async () => { throw { kind: "config", message: "File unavailable" }; },
+      listen: bus.listen, events: seen,
+    });
+    bus.emit(NATIVE_AUDIO_EVENT, { payload: { kind: "position", position: 40, duration: 90 } });
+    expect(seen.time).toHaveBeenCalledWith(40, 90);
+    native.playAt(0);
+    await Promise.resolve();
+    expect(seen.error).toHaveBeenCalledWith("File unavailable");
+  });
+
   it("owns the queue, and says so", () => {
     const { native } = engine([]);
     expect(native.ownsQueue).toBe(true);

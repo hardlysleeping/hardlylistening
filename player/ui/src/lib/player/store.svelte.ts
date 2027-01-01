@@ -111,10 +111,14 @@ export class PlayerStore {
   cover = $state<string | null>(null);
   waveSource = $state<string | null>(null);
   envelope = $state<Float32Array | null>(null);
+  /** Loudness / bass / treble envelopes for the music-reactive visualizer. */
+  analysis = $state<import("./envelope").TrackAnalysis | null>(null);
   /** The current song's lyrics, once the server has answered. `null` means none, as usual. */
   lyrics = $state<Lyrics | null>(null);
   /** Whether the overlay is showing. It lives here because both surfaces can open it. */
   lyricsOpen = $state(false);
+  /** True when the last track change came from the song ending (not a manual skip). */
+  lastNaturalChange = $state(false);
   error = $state<string | null>(null);
 
   #engine: AudioEngine;
@@ -129,6 +133,9 @@ export class PlayerStore {
   #presentationSeq = 0;
   #startedPresentation = -1;
   #reportedPresentation = -1;
+  #handledPresentation = -1;
+  #reportingPresentation = -1;
+  #reportRetryAt = 0;
   #listened = 0;
   /** The address of the server the queue came from; the saved copy is filed under it. */
   #origin = "";
@@ -356,6 +363,7 @@ export class PlayerStore {
     this.position = 0;
     this.duration = 0;
     this.cover = null;
+    this.analysis = null;
     this.lyrics = null;
     this.lyricsOpen = false;
     this.liked = false;
@@ -774,13 +782,35 @@ export class PlayerStore {
     if (Number.isFinite(delta)) this.#listened += delta;
     if (this.#listened <= 0) return;
     if ((!ended || length > 0) && this.#listened < playThreshold(length)) return;
-    // A resume, seek or buffering event cannot send another report for the same play.
-    this.#reportedPresentation = this.#presentationSeq;
+    const seq = this.#presentationSeq;
     const songId = this.track.id;
-    this.#scrobbleHandler?.(songId);
-    if (this.#server?.scrobble) {
-      void this.#server.scrobble(songId, { listenedMs: Math.ceil(this.#listened * 1000) }).catch(() => {});
+    // The local history line and the server report are separate: the handler runs once per
+    // presentation, while a failed server write stays eligible for a throttled retry.
+    if (this.#handledPresentation !== seq) {
+      this.#handledPresentation = seq;
+      this.#scrobbleHandler?.(songId);
     }
+    const scrobble = this.#server?.scrobble;
+    if (!scrobble) {
+      this.#reportedPresentation = seq;
+      return;
+    }
+    if (this.#reportingPresentation === seq) return;
+    const now = Date.now();
+    if (!ended && now < this.#reportRetryAt) return;
+    this.#reportingPresentation = seq;
+    this.#reportRetryAt = now + 4000;
+    const report: { listenedMs: number; durationMs?: number } = {
+      listenedMs: Math.ceil(this.#listened * 1000),
+    };
+    if (length > 0) report.durationMs = Math.round(length * 1000);
+    void scrobble(songId, report).then(() => {
+      if (this.#reportingPresentation === seq) this.#reportingPresentation = -1;
+      this.#reportedPresentation = seq;
+    }).catch(() => {
+      // Keep the play eligible; the next time update or the end of the song tries again.
+      if (this.#reportingPresentation === seq) this.#reportingPresentation = -1;
+    });
   }
 
   /* ---- what a song looks like, and what starts it ------------------------------------------ */
@@ -815,15 +845,22 @@ export class PlayerStore {
     this.error = null;
     const seq = ++this.#presentationSeq;
     this.#listened = 0;
+    this.#reportRetryAt = 0;
     const coverId = song.coverArt || song.albumId;
     this.#failedCovers.clear();
-    const previousId = this.track?.coverArt || this.track?.albumId;
+    const previous = this.track;
+    const previousId = previous?.coverArt || previous?.albumId;
+    this.lastNaturalChange = Boolean(
+      previous && previous.id !== song.id && this.duration > 0 &&
+      this.position >= this.duration - 2.5
+    );
     this.track = song;
     // Tracks on the same album can retain their cover as the title changes. A different
     // album must never inherit the artwork from the song that just finished.
     if (!coverId || coverId !== previousId) this.cover = null;
     this.waveSource = null;
     this.envelope = null;
+    this.analysis = null;
     this.position = 0;
     this.duration = song.duration ?? 0;
     this.liked = Boolean(song.starred);

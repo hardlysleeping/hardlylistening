@@ -109,6 +109,11 @@ EXTENSIONS = [{'name': 'formPost', 'versions': [1]},
               {'name': 'hardlyImport', 'versions': [1]},
               {'name': 'hardlyShare', 'versions': [1]}]
 
+
+def extensions():
+    from library import concerts
+    return EXTENSIONS + ([{'name': 'hardlyConcerts', 'versions': [1]}] if concerts.available() else [])
+
 NOT_IMPLEMENTED = {
     'hls',
     'getVideos', 'getVideoInfo', 'getCaptions',
@@ -526,6 +531,11 @@ def handle(endpoint, params, multi, ctx):
     songs, albums, artists, tracks = ctx['songs'], ctx['albums'], ctx['artists'], ctx['tracks']
     page, find, playlist_of = ctx['page'], ctx['find'], ctx['playlist']
     identity = params.get('id', '')
+    if endpoint == 'getHardlyConcerts':
+        from library import concerts
+        ctx['security'].limit(uid, 'concerts', 20)
+        return {'hardlyConcerts': concerts.for_listener(
+            params.get('mode', 'library'), params.get('artist', ''), params.get('location', ''), tracks)}
     schema(store)
     import podcasts
     import radio
@@ -1119,7 +1129,7 @@ def handle(endpoint, params, multi, ctx):
         key = 'getSimilarSongs2' if endpoint == 'getSimilarSongs2' else 'getSimilarSongs'
         return {key: {'song': page(pool)}}
     if endpoint == 'getOpenSubsonicExtensions':
-        return {'openSubsonicExtensions': EXTENSIONS}
+        return {'openSubsonicExtensions': extensions()}
     if endpoint in ('getScanStatus', 'startScan'):
         return {'scanStatus': {'scanning': False, 'count': len(tracks), 'folderCount': 1,
                                'lastScan': iso(time.time())}}

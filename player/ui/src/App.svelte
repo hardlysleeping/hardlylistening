@@ -13,7 +13,7 @@
   import { WidgetStore } from "./lib/widgets/store.svelte";
   import { LocalLibraryStore, isLocalId } from "./lib/local/store.svelte";
   import { Appearance } from "./lib/app/appearance.svelte";
-  import { clearPlayerFrame, paintPlayerFrame, settlePlayer } from "./lib/ui/player-transition";
+  import { beginPlayerMotion, PLAYER_MOTION } from "./lib/ui/player-transition";
   import { lockPlayerScroll } from "./lib/ui/fullscreen";
   import { APP_VERSION } from "./lib/app/version";
   import { seedPreviewDetail, seedPreviewLibrary } from "./lib/app/preview-library";
@@ -21,6 +21,10 @@
   import { nativeListen } from "./lib/player/native-engine";
   import { useNativeAudioIfPresent } from "./lib/player/select";
   import { artworkUri, NowPlaying } from "./lib/player/media";
+  import { playerBg } from "./lib/player/neural-bg";
+  import { loadAnalysis } from "./lib/player/envelope";
+  import WhatsNew from "./components/WhatsNew.svelte";
+  import { WHATS_NEW_KEY, versionNewer } from "./lib/app/whatsNew";
   import Connect from "./components/Connect.svelte";
   import Shell from "./components/Shell.svelte";
   import CompactPlayer from "./components/player/CompactPlayer.svelte";
@@ -168,17 +172,98 @@
   let fullscreen = $state(preview === "fullscreen" || preview === "queue" || preview === "lyrics");
   let queueOpen = $state(preview === "queue");
   let compactQueueOpen = $state(false);
+  let playerMoving = $state(false);
+  const pageBackgroundActive = $derived(!fullscreen && !playerMoving);
+  const pageBackgroundAnimate = $derived(!fullscreen && !playerMoving);
 
-  function openFullPlayer(): void {
-    compactQueueOpen = false;
+  $effect(() => {
+    const onMotion = (event: Event) => { playerMoving = (event as CustomEvent<boolean>).detail; };
+    const onVisibility = () => document.documentElement.toggleAttribute("data-document-hidden", document.hidden);
+    document.addEventListener(PLAYER_MOTION, onMotion);
+    document.addEventListener("visibilitychange", onVisibility);
+    onVisibility();
+    return () => {
+      document.removeEventListener(PLAYER_MOTION, onMotion);
+      document.removeEventListener("visibilitychange", onVisibility);
+      document.documentElement.removeAttribute("data-document-hidden");
+    };
+  });
+
+  // Decorative motion rests while playback is paused; only playback runs the ambient effects.
+  $effect(() => {
+    const root = document.documentElement;
+    root.dataset.playing = player.playing ? "on" : "off";
+    return () => { delete root.dataset.playing; };
+  });
+
+  // One decode per playing track powers both the compact wave envelope and the glitch
+  // visualizer. It is bounded to tracks under 20 minutes, cancelled on pause/track change, and
+  // uses the same normalized RMS bands the waveform already draws.
+  let analysisKey = "";
+  let analysisJob = 0;
+  $effect(() => {
+    const track = player.track;
+    const playing = player.playing;
+    const source = player.waveSource;
+    const duration = player.duration;
+    if (!track || !playing || duration > 1200) return;
+    const key = `${track.id}:${source ?? (session.native ? "native" : "web")}`;
+    if (analysisKey === key) return;
+    const job = ++analysisJob;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      let url = source;
+      if (!url && session.client) {
+        try {
+          const options = player.engine.streamOptions ?? (session.native ? { format: "mp3" } : {});
+          url = (await session.client.source(track.id, options)).url;
+        } catch { url = null; }
+      }
+      if (!url || controller.signal.aborted) return;
+      const result = await loadAnalysis(url, controller.signal);
+      if (!result || controller.signal.aborted || job !== analysisJob || player.track?.id !== track.id) return;
+      analysisKey = key;
+      player.envelope = result.envelope;
+      player.analysis = result;
+    }, 700);
+    return () => { clearTimeout(timer); controller.abort(); };
+  });
+
+  // Optional: take the accent from the playing cover. Sampling is cached per cover URL, and a
+  // cover that cannot be sampled (or no track at all) keeps the person's chosen accent.
+  $effect(() => {
+    if (!appearance.accentFromArt) {
+      appearance.setArtAccent(null);
+      return;
+    }
+    const cover = player.cover;
+    if (!cover) {
+      appearance.setArtAccent(null);
+      return;
+    }
+    const api = playerBg();
+    if (!api?.artworkPalette) {
+      appearance.setArtAccent(null);
+      return;
+    }
+    let cancelled = false;
+    void api.artworkPalette(cover).then((palette) => {
+      if (cancelled) return;
+      appearance.setArtAccent(palette ? `#${palette.accent.map((value) => Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16).padStart(2, "0")).join("")}` : null);
+    }).catch(() => {
+      if (!cancelled) appearance.setArtAccent(null);
+    });
+    return () => { cancelled = true; };
+  });
+
+  function openFullPlayer(fromDrag = false): void {
+    if (fullscreen) return;
     const surface = document.getElementById("player-full");
-    if (surface && !surface.classList.contains("drag-preview")) {
-      surface.classList.add("drag-preview");
-      paintPlayerFrame(surface, 0);
-      void settlePlayer(surface, 0, 1).finally(() => {
-        clearPlayerFrame(surface);
-        surface.classList.remove("drag-preview");
-      });
+    if (!surface) return;
+    compactQueueOpen = false;
+    if (!fromDrag) {
+      const motion = beginPlayerMotion(surface, 0);
+      void motion.settle(1).finally(() => motion.clear());
     }
     fullscreen = true;
   }
@@ -198,6 +283,19 @@
 
   const standaloneReady = $derived(session.standalone && local.available);
   const ready = $derived(session.status === "ready" || standaloneReady);
+  let whatsNewOpen = $state(false);
+  let whatsNewChecked = false;
+  $effect(() => {
+    if (isPreview || !ready || whatsNewChecked) return;
+    whatsNewChecked = true;
+    let seen: string | null = null;
+    try { seen = localStorage.getItem(WHATS_NEW_KEY); } catch { /* private storage */ }
+    if (versionNewer(APP_VERSION, seen)) whatsNewOpen = true;
+  });
+  function closeWhatsNew(): void {
+    whatsNewOpen = false;
+    try { localStorage.setItem(WHATS_NEW_KEY, APP_VERSION); } catch { /* private storage */ }
+  }
   const canUpload = $derived(Boolean(session.server?.extensions.includes(EXTENSIONS.hardlyImport)));
   const who = $derived(session.standalone ? "You" : session.active?.name || session.active?.label || "You");
   const name = $derived(session.standalone ? "" : session.active?.name ?? "");
@@ -389,6 +487,8 @@
 {#if preview === "compact"}
   <CompactPlayer
     {player}
+    background={appearance.compactBackground}
+    glitch={appearance.glitchVisualizer}
     onqueue={() => {}}
     onopen={() => {}}
     hideVolume={isNativePhone}
@@ -400,6 +500,9 @@
   <div class="app-surface" inert={fullscreen}>
     <CompactPlayer
       {player}
+      background={appearance.compactBackground}
+    glitch={appearance.glitchVisualizer}
+      backgroundActive={pageBackgroundActive}
       onqueue={toggleCompactQueue}
       onopen={openFullPlayer}
       queueOpen={compactQueueOpen}
@@ -415,6 +518,9 @@
   <FullPlayer
     {player}
     open={fullscreen}
+    background={appearance.fullscreenBackground}
+    glitch={appearance.glitchVisualizer}
+    backgroundActive={!playerMoving}
     onclose={() => {
       fullscreen = false;
       queueOpen = false;
@@ -433,6 +539,8 @@
     {keep}
     {widgets}
     {appearance}
+    backgroundActive={true}
+    backgroundAnimate={pageBackgroundAnimate}
     who="You"
     name=""
     released={`v${APP_VERSION}`}
@@ -443,6 +551,9 @@
   />
   <CompactPlayer
     {player}
+    background={appearance.compactBackground}
+    glitch={appearance.glitchVisualizer}
+    backgroundActive={pageBackgroundActive}
     onqueue={toggleCompactQueue}
     onopen={openFullPlayer}
     queueOpen={compactQueueOpen}
@@ -475,6 +586,8 @@
       {widgets}
       {local}
       {appearance}
+      backgroundActive={true}
+      backgroundAnimate={pageBackgroundAnimate}
       standalone={session.standalone}
       canUpload={canUpload}
       accountId={session.activeId ?? ""}
@@ -492,6 +605,9 @@
     />
     <CompactPlayer
       {player}
+      background={appearance.compactBackground}
+    glitch={appearance.glitchVisualizer}
+      backgroundActive={pageBackgroundActive}
       onqueue={toggleCompactQueue}
       onopen={openFullPlayer}
       queueOpen={compactQueueOpen}
@@ -508,6 +624,9 @@
   <FullPlayer
     {player}
     open={fullscreen}
+    background={appearance.fullscreenBackground}
+    glitch={appearance.glitchVisualizer}
+    backgroundActive={!playerMoving}
     onclose={() => {
       fullscreen = false;
       queueOpen = false;
@@ -523,6 +642,8 @@
     onalbum={openAlbum}
   />
 {/if}
+
+<WhatsNew open={whatsNewOpen} version={APP_VERSION} onclose={closeWhatsNew} />
 
 <style>
   /* The boot screen: the same surface as the sign-in card, so a launch does not flash between

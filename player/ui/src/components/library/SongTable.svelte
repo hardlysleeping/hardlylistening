@@ -128,6 +128,7 @@
       <SongRow
         {song}
         {index}
+        {library}
         art={covers[song.coverArt || song.albumId || ""] ?? ""}
         {playing}
         {canStar}

@@ -259,6 +259,17 @@ def social_activity(handler, store, security, query):
     envelope(handler, 'social.activity', rows, len(rows))
 
 
+def concerts(handler, store, security, query):
+    from library import concerts as service, service as library_service
+    member = _reader(handler, store, security)
+    security.limit(member['id'] if member else security.client_ip(handler), 'concerts', 20)
+    mode = _text(query, 'mode', default='library', limit=10)
+    tracks = library_service.catalog(store, member['id']) if member and mode == 'library' else []
+    result = service.for_listener(mode, _text(query, 'artist', limit=150),
+                                  _text(query, 'location', limit=80), tracks)
+    envelope(handler, 'discovery.concerts', result)
+
+
 def social_thread(handler, store, security, query):
     from social import service
     member = _member(handler, store, security)
@@ -303,6 +314,7 @@ ROUTES = (
     ('GET', r'/api/v1/playback/now', playback_now),
     ('GET', r'/api/v1/playback/stream/([1-9][0-9]*)', playback_stream),
     ('GET', r'/api/v1/social/activity', social_activity),
+    ('GET', r'/api/v1/discovery/concerts', concerts),
     ('GET', r'/api/v1/social/comments', social_thread),
     ('GET', r'/api/v1/social/summary', social_summary),
 )

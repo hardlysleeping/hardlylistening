@@ -6,6 +6,8 @@
  * accents, and signing out must not repaint the login screen.
  */
 
+import { syncDitherState, type DitherPalette, type DitherType } from "./ditherSettings.svelte";
+
 export type Accent = "mint" | "violet" | "amber" | "rose" | "ice" | "custom";
 export type Density = "roomy" | "cozy";
 export type Theme = "system" | "light" | "dark" | "oled";
@@ -13,6 +15,17 @@ export type Theme = "system" | "light" | "dark" | "oled";
 export type Glow = "accent" | "art" | "off";
 /** Where the compact player docks: bottom is the original floating bar; left/right are vertical. */
 export type PlayerPosition = "bottom" | "top" | "left" | "right";
+
+export const PLAYER_BACKGROUNDS = [
+  ["plasma", "Plasma"], ["gradient", "Animated Gradient"], ["aurora", "Aurora Mesh"],
+  ["orbs", "Color Orbs"], ["waves", "Waves"], ["topographic", "Topographic Lines"],
+] as const;
+export const PAGE_BACKGROUNDS = [
+  ["gradient", "Album Art Gradient"], ["wash", "Artwork Wash"], ["particles", "Particle Field"],
+  ["topographic", "Topographic Lines"],
+] as const;
+export type PlayerBackground = typeof PLAYER_BACKGROUNDS[number][0];
+export type PageBackground = typeof PAGE_BACKGROUNDS[number][0];
 
 export const ACCENTS: { id: Accent; name: string; value: string; ink: string }[] = [
   { id: "mint", name: "Mint", value: "#3ddc97", ink: "#08110d" },
@@ -33,8 +46,34 @@ interface Stored {
   glass: boolean;
   artMotion: boolean;
   artBackground: boolean;
+  accentFromArt: boolean;
+  glitchVisualizer: boolean;
+  dither: boolean;
+  ditherType: DitherType;
+  ditherPalette: DitherPalette;
+  ditherPlayerArt: boolean;
+  ditherAllArt: boolean;
   glow: Glow;
   playerPosition: PlayerPosition;
+  compactBackground: PlayerBackground;
+  fullscreenBackground: PlayerBackground;
+  pageBackground: PageBackground;
+}
+
+const defaults: Stored = {
+  accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system",
+  glass: true, artMotion: true, artBackground: true, accentFromArt: false, glitchVisualizer: true,
+  dither: false, ditherType: "bayer4", ditherPalette: "2bit", ditherPlayerArt: true, ditherAllArt: false,
+  glow: "art", playerPosition: "bottom",
+  compactBackground: "plasma", fullscreenBackground: "plasma", pageBackground: "gradient",
+};
+
+function inkFor(color: string): string {
+  const hex = color.slice(1);
+  const r = Number.parseInt(hex.slice(0, 2), 16);
+  const g = Number.parseInt(hex.slice(2, 4), 16);
+  const b = Number.parseInt(hex.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#08110d" : "#ffffff";
 }
 
 function load(): Stored {
@@ -49,12 +88,22 @@ function load(): Stored {
       glass: raw?.glass !== false,
       artMotion: raw?.artMotion !== false,
       artBackground: raw?.artBackground !== false,
+      accentFromArt: raw?.accentFromArt === true,
+      glitchVisualizer: raw?.glitchVisualizer !== false,
+      dither: raw?.dither === true,
+      ditherType: (["bayer2", "bayer4", "bayer8", "noise", "threshold"] as const).includes(raw?.ditherType as DitherType) ? (raw!.ditherType as DitherType) : "bayer4",
+      ditherPalette: (["1bit", "2bit", "3bit", "4bit"] as const).includes(raw?.ditherPalette as DitherPalette) ? (raw!.ditherPalette as DitherPalette) : "2bit",
+      ditherPlayerArt: raw?.ditherPlayerArt !== false,
+      ditherAllArt: raw?.ditherAllArt === true,
       glow: (["accent", "art", "off"] as const).includes(raw?.glow as Glow) ? (raw!.glow as Glow) : "art",
       playerPosition: (["bottom", "top", "left", "right"] as const).includes(raw?.playerPosition as PlayerPosition)
         ? (raw!.playerPosition as PlayerPosition) : "bottom",
+      compactBackground: PLAYER_BACKGROUNDS.find(([id]) => id === raw?.compactBackground)?.[0] ?? defaults.compactBackground,
+      fullscreenBackground: PLAYER_BACKGROUNDS.find(([id]) => id === raw?.fullscreenBackground)?.[0] ?? defaults.fullscreenBackground,
+      pageBackground: PAGE_BACKGROUNDS.find(([id]) => id === raw?.pageBackground)?.[0] ?? defaults.pageBackground,
     };
   } catch {
-    return { accent: "mint", customAccent: "#3ddc97", density: "roomy", coverRadius: 12, theme: "system", glass: true, artMotion: true, artBackground: true, glow: "art", playerPosition: "bottom" };
+    return defaults;
   }
 }
 
@@ -65,8 +114,23 @@ export class Appearance {
   coverRadius = $state(12);
   theme = $state<Theme>("system");
   glass = $state(true);
-  /** Art behind the page: the open album's or artist's cover, washed out — off means flat glass. */
+  /** Off retains the plain page surface. */
   artBackground = $state(true);
+  /** Use the playing cover's sampled colour for the accent; the saved accent returns without art. */
+  accentFromArt = $state(false);
+  /** The current cover's sampled accent (not persisted), or null when unavailable. */
+  artAccent = $state<string | null>(null);
+  /** Music-reactive chromatic glitch on the playing artwork; off returns plain artwork. */
+  glitchVisualizer = $state(true);
+  /** Optional ordered-dither treatment for player backgrounds and artwork. */
+  dither = $state(false);
+  ditherType = $state<DitherType>("bayer4");
+  ditherPalette = $state<DitherPalette>("2bit");
+  ditherPlayerArt = $state(true);
+  ditherAllArt = $state(false);
+  compactBackground = $state<PlayerBackground>(defaults.compactBackground);
+  fullscreenBackground = $state<PlayerBackground>(defaults.fullscreenBackground);
+  pageBackground = $state<PageBackground>(defaults.pageBackground);
   /** Slow, compositor-only drift of the blurred album artwork behind an open collection. */
   artMotion = $state(true);
   /** The page/bar halo: sampled artwork colours, a single accent tone, or none. */
@@ -83,6 +147,16 @@ export class Appearance {
     this.theme = stored.theme;
     this.glass = stored.glass;
     this.artBackground = stored.artBackground;
+    this.accentFromArt = stored.accentFromArt;
+    this.glitchVisualizer = stored.glitchVisualizer;
+    this.dither = stored.dither;
+    this.ditherType = stored.ditherType;
+    this.ditherPalette = stored.ditherPalette;
+    this.ditherPlayerArt = stored.ditherPlayerArt;
+    this.ditherAllArt = stored.ditherAllArt;
+    this.compactBackground = stored.compactBackground;
+    this.fullscreenBackground = stored.fullscreenBackground;
+    this.pageBackground = stored.pageBackground;
     this.artMotion = stored.artMotion;
     this.glow = stored.glow;
     this.playerPosition = stored.playerPosition;
@@ -92,39 +166,64 @@ export class Appearance {
     return this.accent === "custom" ? this.customAccent : ACCENTS.find((entry) => entry.id === this.accent)?.value ?? "#3ddc97";
   }
 
+  get activeAccent(): string {
+    return this.accentFromArt && this.artAccent ? this.artAccent : this.accentValue;
+  }
+
   get accentInk(): string {
+    if (this.accentFromArt && this.artAccent) return inkFor(this.artAccent);
     if (this.accent !== "custom") return ACCENTS.find((entry) => entry.id === this.accent)?.ink ?? "#08110d";
-    const hex = this.customAccent.slice(1);
-    const r = Number.parseInt(hex.slice(0, 2), 16);
-    const g = Number.parseInt(hex.slice(2, 4), 16);
-    const b = Number.parseInt(hex.slice(4, 6), 16);
-    return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#08110d" : "#ffffff";
+    return inkFor(this.customAccent);
+  }
+
+  setArtAccent(value: string | null): void {
+    const next = typeof value === "string" && /^#[\da-f]{6}$/i.test(value) ? value.toLowerCase() : null;
+    if (next === this.artAccent) return;
+    this.artAccent = next;
+    this.apply();
   }
 
   /** Paint the choice. Called on every change and once on mount. */
   apply(): void {
     const root = document.documentElement;
-    root.style.setProperty("--accent", this.accentValue);
+    root.style.setProperty("--accent", this.activeAccent);
     root.style.setProperty("--accent-ink", this.accentInk);
     root.style.setProperty("--card-radius", `${this.coverRadius}px`);
     root.dataset.density = this.density;
     root.dataset.theme = this.theme === "system" ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light") : this.theme;
     root.dataset.glass = this.glass ? "on" : "off";
     root.dataset.bgart = this.artBackground ? "on" : "off";
+    root.dataset.pageBackground = this.pageBackground;
     root.dataset.artmotion = this.artMotion ? "on" : "off";
     root.dataset.glow = this.glow;
     root.dataset.playerpos = this.playerPosition;
+    root.dataset.dither = this.dither ? "on" : "off";
+    syncDitherState({
+      enabled: this.dither,
+      type: this.ditherType,
+      palette: this.ditherPalette,
+      playerArt: this.ditherPlayerArt,
+      allArt: this.ditherAllArt,
+    });
   }
 
   save(): void {
     try {
-      localStorage.setItem(KEY, JSON.stringify({ accent: this.accent, customAccent: this.customAccent, density: this.density, coverRadius: this.coverRadius, theme: this.theme, glass: this.glass, artBackground: this.artBackground, artMotion: this.artMotion, glow: this.glow, playerPosition: this.playerPosition }));
+      const stored: Stored = {
+        accent: this.accent, customAccent: this.customAccent, density: this.density, coverRadius: this.coverRadius,
+        theme: this.theme, glass: this.glass, artBackground: this.artBackground, accentFromArt: this.accentFromArt,
+        glitchVisualizer: this.glitchVisualizer, dither: this.dither, ditherType: this.ditherType, ditherPalette: this.ditherPalette,
+        ditherPlayerArt: this.ditherPlayerArt, ditherAllArt: this.ditherAllArt, artMotion: this.artMotion,
+        glow: this.glow, playerPosition: this.playerPosition, compactBackground: this.compactBackground,
+        fullscreenBackground: this.fullscreenBackground, pageBackground: this.pageBackground,
+      };
+      localStorage.setItem(KEY, JSON.stringify(stored));
     } catch {
       /* a full or private store is not a reason to fail a colour change */
     }
   }
 
-  set(next: Partial<{ accent: Accent; customAccent: string; density: Density; coverRadius: number; theme: Theme; glass: boolean; artBackground: boolean; artMotion: boolean; glow: Glow; playerPosition: PlayerPosition }>): void {
+  set(next: Partial<Stored>): void {
     if (next.accent) this.accent = next.accent;
     if (typeof next.customAccent === "string" && /^#[\da-f]{6}$/i.test(next.customAccent)) this.customAccent = next.customAccent;
     if (next.density) this.density = next.density;
@@ -132,6 +231,16 @@ export class Appearance {
     if (next.theme) this.theme = next.theme;
     if (typeof next.glass === "boolean") this.glass = next.glass;
     if (typeof next.artBackground === "boolean") this.artBackground = next.artBackground;
+    if (typeof next.accentFromArt === "boolean") this.accentFromArt = next.accentFromArt;
+    if (typeof next.glitchVisualizer === "boolean") this.glitchVisualizer = next.glitchVisualizer;
+    if (typeof next.dither === "boolean") this.dither = next.dither;
+    if (next.ditherType) this.ditherType = next.ditherType;
+    if (next.ditherPalette) this.ditherPalette = next.ditherPalette;
+    if (typeof next.ditherPlayerArt === "boolean") this.ditherPlayerArt = next.ditherPlayerArt;
+    if (typeof next.ditherAllArt === "boolean") this.ditherAllArt = next.ditherAllArt;
+    if (next.compactBackground) this.compactBackground = next.compactBackground;
+    if (next.fullscreenBackground) this.fullscreenBackground = next.fullscreenBackground;
+    if (next.pageBackground) this.pageBackground = next.pageBackground;
     if (typeof next.artMotion === "boolean") this.artMotion = next.artMotion;
     if (next.glow) this.glow = next.glow;
     if (next.playerPosition) this.playerPosition = next.playerPosition;

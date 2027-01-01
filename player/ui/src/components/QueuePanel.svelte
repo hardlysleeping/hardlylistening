@@ -26,6 +26,7 @@
    */
   import { flushSync, tick } from "svelte";
   import type { PlayerStore } from "../lib/player/store.svelte";
+  import ScrambleText from "./text/ScrambleText.svelte";
 
   interface Props {
     player: PlayerStore;
@@ -45,6 +46,8 @@
 
   const past = $derived(player.queuePast);
   const upNext = $derived(player.upNext);
+  // A shuffle reshuffles upNext (and toggles shuffle); scramble every visible row in once.
+  const rowRevealKey = $derived(`${player.shuffle}:${player.track?.id ?? ""}:${upNext.map((song) => song.id).join(",")}`);
   /** A sentence the list has to say. Empty means the paragraph is hidden, as in the host. */
   let status = $state("");
   let host = $state<HTMLElement | null>(null);
@@ -450,7 +453,7 @@
               aria-hidden="true"
               title="Drag to reorder"
             >⠿</button>
-            <span class="pq-name">{song.title}<small>{song.artist ?? ""}</small></span>
+            <span class="pq-name"><ScrambleText text={song.title} trigger={rowRevealKey} durationMs={620} /><small>{song.artist ?? ""}</small></span>
             <button
               class="pq-drop"
               type="button"

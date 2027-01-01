@@ -162,7 +162,7 @@ const server=http.createServer((req,res)=>{
               await resetPlays();
               await page.locator('#btn-shuffle-mobile').tap();
               await assertScoped(/\/remote\/q[12]\.wav$/,'2','search results');
-              await page.locator('#btn-search').tap();
+              await page.locator('#libsearchclose').tap();
               await page.locator('#libviews [data-view="artists"]').tap();
               await page.getByRole('button',{name:/Artist One/}).tap();
               await page.getByRole('heading',{name:'Artist One',exact:true}).waitFor();

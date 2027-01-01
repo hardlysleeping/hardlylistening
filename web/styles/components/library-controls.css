@@ -1108,11 +1108,19 @@ html.admintools-open #view-library .libtools{
   display:block
 }
 
-html[data-gridstyle="hex"] #gridstylebtn svg[data-grid="std"], html[data-gridstyle="mosaic"] #gridstylebtn svg[data-grid="std"]{
+html[data-gridstyle="honeycomb"] #gridstylebtn svg[data-grid="std"],
+html[data-gridstyle="hex"] #gridstylebtn svg[data-grid="std"],
+html[data-gridstyle="mosaic"] #gridstylebtn svg[data-grid="std"],
+html[data-gridstyle="justified"] #gridstylebtn svg[data-grid="std"],
+html[data-gridstyle="masonry"] #gridstylebtn svg[data-grid="std"]{
   display:none
 }
 
-html[data-gridstyle="hex"] #gridstylebtn svg[data-grid="hex"], html[data-gridstyle="mosaic"] #gridstylebtn svg[data-grid="mosaic"]{
+html[data-gridstyle="honeycomb"] #gridstylebtn svg[data-grid="honeycomb"],
+html[data-gridstyle="hex"] #gridstylebtn svg[data-grid="hex"],
+html[data-gridstyle="mosaic"] #gridstylebtn svg[data-grid="mosaic"],
+html[data-gridstyle="justified"] #gridstylebtn svg[data-grid="justified"],
+html[data-gridstyle="masonry"] #gridstylebtn svg[data-grid="masonry"]{
   display:block
 }
 
@@ -1178,4 +1186,30 @@ html[data-gridstyle="hex"] #gridstylebtn svg[data-grid="hex"], html[data-gridsty
 
 #view-library .liblayout .dcolsn{
   box-shadow:0 4px 12px #00000033
+}
+
+/* Top menu bars (section icons and layout icons): raised accent blob springs under the
+   active segment; the icon lifts and takes the ink colour. Mirrors the app's menu bars. */
+#libviews.seg, #layoutseg.seg { position:relative; isolation:isolate; }
+#libviews .seg-blob, #layoutseg .seg-blob {
+  position:absolute; top:4px; bottom:4px; left:0; z-index:0;
+  width:var(--blob-w, 0px); border-radius:8px; pointer-events:none; opacity:0;
+  transform:translateX(var(--blob-x, 0px));
+  background:linear-gradient(180deg, color-mix(in srgb, #fff 16%, transparent), transparent 55%, color-mix(in srgb, #000 14%, transparent)), var(--accent);
+  box-shadow:inset 0 1px 0 color-mix(in srgb, #fff 38%, transparent), inset 0 -1px 0 color-mix(in srgb, #000 22%, transparent),
+    0 1px 1px #0007, 0 4px 9px -3px color-mix(in srgb, var(--accent) 45%, #000a);
+  transition:transform .52s cubic-bezier(.34,1.56,.64,1), width .28s cubic-bezier(.34,1.56,.64,1), opacity .16s ease;
+}
+#libviews .seg-blob.ready, #layoutseg .seg-blob.ready { opacity:1; }
+#libviews button, #layoutseg button {
+  position:relative; z-index:1; background:transparent !important; box-shadow:none !important;
+  color:var(--dim) !important;
+  transition:color .24s ease, transform .28s cubic-bezier(.34,1.56,.64,1);
+}
+#libviews button.on, #layoutseg button.on {
+  color:var(--accent-ink, #08110d) !important;
+  transform:translateY(-1px);
+}
+@media (prefers-reduced-motion:reduce){
+  #libviews .seg-blob, #layoutseg .seg-blob, #libviews button, #layoutseg button { transition:none; }
 }

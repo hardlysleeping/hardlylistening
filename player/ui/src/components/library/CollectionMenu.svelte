@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount, type Snippet } from "svelte";
 
-  let { opener, name, onclose, children }: {
+  let { opener, name, onclose, children, preview }: {
     opener: HTMLButtonElement;
     name: string;
     onclose: () => void;
     children: Snippet;
+    preview?: Snippet;
   } = $props();
 
   let dialog: HTMLDialogElement;
@@ -45,16 +46,37 @@
 </script>
 
 <dialog bind:this={dialog} aria-label={`Actions for ${name}`} oncancel={onclose}>
+  {#if preview}<div class="menu-preview">{@render preview()}</div>{/if}
   <div class="options">{@render children()}</div>
 </dialog>
 
 <style>
   dialog {
     position: fixed; inset: 0; margin: auto; z-index: 100;
-    width: min(256px, 90vw); height: fit-content; max-height: 80vh; padding: 0;
-    background: var(--panel2); color: var(--text); border: 1px solid var(--line);
-    border-radius: 16px; box-shadow: 0 12px 36px #0008;
+    width: min(270px, 90vw); height: fit-content; max-height: 80vh; padding: 0;
+    background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--text);
+    border: 1px solid color-mix(in srgb, #fff 16%, var(--line));
+    border-radius: 20px; box-shadow: 0 22px 56px -14px #000d, inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(1.3); backdrop-filter: blur(22px) saturate(1.3);
+    overflow: auto;
   }
+  .menu-preview {
+    padding: 10px 10px 0;
+  }
+  .menu-preview :global(.preview-card) {
+    display: grid; gap: 8px; padding: 8px 8px 10px; border-radius: 13px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--panel2) 74%, transparent), color-mix(in srgb, var(--panel) 62%, transparent));
+    border: 1px solid color-mix(in srgb, #fff 12%, var(--line));
+  }
+  .menu-preview :global(.preview-art) {
+    height: 112px; border-radius: 9px; overflow: hidden; background: var(--panel2);
+  }
+  .menu-preview :global(.preview-art .acover) { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+  .menu-preview :global(.preview-text) { display: grid; gap: 2px; min-width: 0; padding: 0 2px; }
+  .menu-preview :global(.preview-text b),
+  .menu-preview :global(.preview-text span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu-preview :global(.preview-text b) { font-size: 13.5px; }
+  .menu-preview :global(.preview-text span) { color: var(--dim); font-size: 11.5px; }
   dialog::backdrop { background: #0005; }
   .options { display: grid; padding: 6px; }
   .options :global(button) {

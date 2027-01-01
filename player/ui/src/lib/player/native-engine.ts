@@ -52,7 +52,16 @@ export class NativeAudioEngine implements AudioEngine {
   #unlisten: (() => void) | null = null;
 
   constructor(options: NativeAudioEngineOptions) {
-    this.#invoke = options.invoke;
+    this.#invoke = async (command, args) => {
+      try {
+        return await options.invoke(command, args);
+      } catch (error) {
+        // Native commands reject with a serialized Failure, not a JS Error.
+        const message = (error as { message?: unknown } | null)?.message;
+        this.#events.error(typeof message === "string" && !message.includes("://")
+          ? message : "The player could not complete that action");
+      }
+    };
     this.#events = options.events;
     if (options.listen) {
       void options
@@ -138,7 +147,10 @@ export class NativeAudioEngine implements AudioEngine {
 
   #receive(payload: unknown): void {
     if (typeof payload !== "object" || payload === null) return;
-    const message = payload as NativeEvent & { [key: string]: unknown };
+    // Tauri wraps the event in an envelope. Test and desktop adapters may unwrap it.
+    const data = "payload" in payload ? payload.payload : payload;
+    if (!data || typeof data !== "object") return;
+    const message = data as NativeEvent & { [key: string]: unknown };
     switch (message.kind) {
       case "track":
         this.#events.track?.(number(message.index));

@@ -10,7 +10,6 @@
    * What changed is underneath: no `paintPlayer()` writing `textContent` into five nodes, no
    * global `fetch`, no hidden host controls. State comes in from the store.
    */
-  import { loadEnvelope } from "../../lib/player/envelope";
   import { SVG } from "../../lib/ui/icons";
   import { drawCompactWave, waveSurface, DEFAULT_WAVE_CONFIG } from "../../lib/player/wave";
   import type { PlayerStore } from "../../lib/player/store.svelte";
@@ -20,11 +19,21 @@
   import type { KeepStore } from "../../lib/keep/store.svelte";
   import KeepControl from "./KeepControl.svelte";
   import NeuralNoise from "./NeuralNoise.svelte";
+  import PlayerBackgroundEffect from "./PlayerBackground.svelte";
+  import GlitchArt from "./GlitchArt.svelte";
+  import ArtTransition from "./ArtTransition.svelte";
+  import DitherImage from "./DitherImage.svelte";
+  import DitherBackdrop from "./DitherBackdrop.svelte";
+  import { ditherState } from "../../lib/app/ditherSettings.svelte";
+  import type { PlayerBackground } from "../../lib/app/appearance.svelte";
 
   interface Props {
     player: PlayerStore;
     onqueue: () => void;
-    onopen: () => void;
+    onopen: (fromDrag?: boolean) => void;
+    background?: PlayerBackground;
+    backgroundActive?: boolean;
+    glitch?: boolean;
     queueOpen?: boolean;
     /** Native phones use their hardware and OS volume controls. */
     hideVolume?: boolean;
@@ -46,7 +55,7 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, onqueue, onopen, queueOpen = false, hideVolume = false, saveSlot = false, keep, onartist, onalbum }: Props = $props();
+  let { player, onqueue, onopen, background = "plasma", backgroundActive = true, glitch = true, queueOpen = false, hideVolume = false, saveSlot = false, keep, onartist, onalbum }: Props = $props();
 
   let titleEl = $state<HTMLButtonElement>();
   let bar = $state<HTMLDivElement>();
@@ -82,20 +91,6 @@
   const title = $derived(player.track?.title ?? "—");
   const artist = $derived(player.track?.artist ?? "");
   const album = $derived(player.track?.album ?? "");
-
-  $effect(() => {
-    const source = player.waveSource;
-    if (!source || player.duration > 1200 || !player.playing || document.body.classList.contains("fullplayer")) return;
-    if (player.envelope) return;
-    const controller = new AbortController();
-    // Let the stream start first; the picture must not compete with the first audible bytes.
-    const timer = setTimeout(() => {
-      void loadEnvelope(source, controller.signal).then((envelope) => {
-        if (!controller.signal.aborted && player.waveSource === source) player.envelope = envelope;
-      });
-    }, 800);
-    return () => { clearTimeout(timer); controller.abort(); };
-  });
 
   function draw(): void {
     if (!canvas || !surface) return;
@@ -178,7 +173,7 @@
      than the box, and stays a plain one-line title when it is not. `fitMarquee` owns the text
      because the decision is a measurement, not a render. */
   $effect(() => {
-    fitMarquee(titleEl, title, MARQUEE_BAR);
+    fitMarquee(titleEl, title, MARQUEE_BAR, { key: `${player.track?.id ?? ""}:${title}`, durationMs: 560 });
   });
 
   $effect(() => {
@@ -214,9 +209,18 @@
   class:native-volume-hidden={hideVolume}
   class:has-art={!!coverUrl}
   class:loading={player.loading}
+  data-background={background}
 >
-  <NeuralNoise className="pl-noise" url={coverUrl} title={player.track?.title ?? ""} active={!!player.track} image={coverImg ?? null} />
-  {#if coverUrl}<div class="pl-artwash" aria-hidden="true"></div>{/if}
+  <span class="pl-edge-progress" aria-hidden="true" style:--pl-progress={progress}></span>
+  <!-- The compact controller also publishes the shared artwork palette. An alternate choice
+       keeps its sampler but never starts its hidden WebGL renderer. -->
+  <NeuralNoise className="pl-noise" url={coverUrl} title={player.track?.title ?? ""} active={!!player.track && backgroundActive && background === "plasma"} animate={player.playing} image={coverImg ?? null} />
+  {#if background !== "plasma"}
+    <PlayerBackgroundEffect kind={background} active={!!player.track && backgroundActive && player.playing} />
+    {#if ditherState.enabled}<DitherBackdrop trigger={coverUrl ?? ""} />{/if}
+  {:else if coverUrl}
+    <div class="pl-artwash" aria-hidden="true"></div>
+  {/if}
   <button
     type="button"
     class="qgrip"
@@ -246,6 +250,9 @@
     {#key coverUrl}
       {#if coverUrl}
         <img id="plart" bind:this={coverImg} alt="" src={coverUrl} onerror={coverFailed} onload={coverLoaded} />
+        <DitherImage src={coverUrl} />
+        <GlitchArt src={coverUrl} analysis={player.analysis} playing={player.playing} position={player.position} duration={player.duration} enabled={glitch} />
+        <ArtTransition src={coverUrl} natural={player.lastNaturalChange} enabled={true} />
       {:else}
         <span aria-hidden="true">♫</span>
       {/if}

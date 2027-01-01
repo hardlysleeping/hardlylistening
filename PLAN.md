@@ -1546,6 +1546,11 @@ already recorded. Following never downloads.
 
 ## Stretch goal: California shows (EVENTS-CA)
 
+**2027-01-01:** The owner approved a narrower replacement: artist concerts and a location-based
+Concerts tab under Activity on the website and app. The current behavior and setup are in
+[`docs/UI_COMPONENTS.md`](docs/UI_COMPONENTS.md#concerts); source and fixtures are ready, and live
+listings require a configured Ticketmaster key. The older listening-rank proposal below is history.
+
 Status: **dropped by the owner, 2026-11-14** — the card (HL-217) is gone from the board. The design
 notes below stay as the record of what it would have taken, not as work waiting on a key.
 Every usable source needs a credential the owner issues: Eventbrite's public event search was shut

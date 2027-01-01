@@ -1,0 +1,228 @@
+/* From Uiverse.io by narmesh_sah - https://uiverse.io/narmesh_sah/purple-quail-14
+   MIT License, Copyright (c) narmesh_sah (Narmesh Kumar Sah)
+   Scoped and adapted for HardlyListening's bottom menu (app). The source's music-bar block is
+   intentionally omitted: compact playback UI is unchanged. */
+
+.hl-glass-menu {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 80;
+  width: min(calc(100vw - 16px), 720px);
+  height: calc(var(--nav-h) + var(--safe-b, 0px));
+  padding: 0 4px var(--safe-b, 0px);
+  box-sizing: border-box;
+  transform: translateX(-50%);
+  transition: transform .26s cubic-bezier(.22,.8,.3,1), opacity .2s ease;
+}
+.hl-glass-menu__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 100%;
+}
+.hl-glass-menu .player-destinations {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+}
+.hl-glass-menu .player-destinations,
+.hl-glass-menu .hl-exp-search__button,
+.hl-glass-menu .hl-exp-search__form {
+  background: rgba(255, 255, 255, .15);
+  box-shadow: 0 8px 32px 0 #0d2626;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, .18);
+  border-radius: 60Q;
+}
+@supports not ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
+  .hl-glass-menu .player-destinations,
+  .hl-glass-menu .hl-exp-search__button,
+  .hl-glass-menu .hl-exp-search__form {
+    background: color-mix(in srgb, var(--panel) 88%, #fff 12%);
+  }
+}
+:root[data-nav-minimized="on"] .hl-glass-menu {
+  visibility: hidden;
+  transform: translate(-50%, 110%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Decorative shapes from the source, scoped to this menu and kept behind it. */
+.hl-glass-shapes {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: min(600px, 100vw);
+  height: 240px;
+  transform: translateX(-50%);
+  z-index: -1;
+  pointer-events: none;
+  overflow: visible;
+}
+.hl-glass-shape--triangle {
+  position: absolute;
+  top: 12%;
+  left: 8%;
+  width: 72px;
+  height: 72px;
+  transform: rotate(-45deg);
+  animation: hl-glass-move 12s linear infinite;
+}
+.hl-glass-shape--triangle svg { width: 100%; height: 100%; display: block; }
+.hl-glass-shape--circle {
+  position: absolute;
+  top: 24%;
+  right: 28%;
+  width: 58px;
+  height: 58px;
+  background-color: #c436eb;
+  border-radius: 50%;
+  animation: hl-glass-move 12s linear infinite;
+  animation-delay: 2s;
+}
+.hl-glass-shape--square {
+  position: absolute;
+  bottom: 26%;
+  right: 58%;
+  width: 36px;
+  height: 36px;
+  background-color: #def92e;
+  border-radius: 12Q;
+  transform: rotate(45deg);
+  animation: hl-glass-move 12s alternate-reverse infinite;
+  animation-delay: 6s;
+}
+@keyframes hl-glass-move {
+  from, to { transform: rotate(-45deg); }
+  25%, 75% { transform: translateX(30px) translateY(10px) rotate(30deg); }
+  50% { transform: translateX(60px) translateY(20px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hl-glass-shape--triangle, .hl-glass-shape--circle, .hl-glass-shape--square { animation: none; }
+}
+/* Paused playback or a minimized/menu-hidden surface rests the decorative shapes too. */
+:root[data-playing="off"] .hl-glass-shape--triangle,
+:root[data-playing="off"] .hl-glass-shape--circle,
+:root[data-playing="off"] .hl-glass-shape--square,
+:root[data-document-hidden] .hl-glass-shape--triangle,
+:root[data-document-hidden] .hl-glass-shape--circle,
+:root[data-document-hidden] .hl-glass-shape--square,
+:root[data-nav-minimized="on"] .hl-glass-shape--triangle,
+:root[data-nav-minimized="on"] .hl-glass-shape--circle,
+:root[data-nav-minimized="on"] .hl-glass-shape--square { animation-play-state: paused; }
+
+/* Expanding search control: closed round button, opens into a glass capsule. */
+.hl-exp-search {
+  flex: 0 0 auto;
+  width: auto;
+  aspect-ratio: 1;
+  height: 100%;
+  max-width: 56px;
+  max-height: 56px;
+  min-width: 44px;
+  min-height: 44px;
+  position: relative;
+  z-index: 3;
+}
+.hl-exp-search__button {
+  width: 100%;
+  height: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  cursor: pointer;
+}
+.hl-exp-search__button svg { width: 22px; height: 22px; display: block; transition: transform .1s ease-in-out; }
+.hl-exp-search__button:hover svg { transform: translateY(-2px); }
+.hl-exp-search__button:active svg { transform: scale(.9); }
+.hl-exp-search__form {
+  position: absolute;
+  inset: 0 0 0 auto;
+  right: 0;
+  width: calc(100vw - 26px);
+  max-width: 712px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 12px;
+  box-sizing: border-box;
+  color: #fff;
+  animation: hl-exp-search-in .45s cubic-bezier(.34, 1.56, .64, 1);
+  transform-origin: right center;
+}
+.hl-exp-search__form form {
+  display: contents;
+  margin: 0;
+}
+.hl-exp-search__form input {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.hl-exp-search__form input::placeholder { color: rgba(255, 255, 255, .76); }
+.hl-exp-search__form input::-webkit-search-cancel-button { display: none; }
+.hl-exp-search__form button {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+}
+.hl-exp-search__form button:hover { background: rgba(255, 255, 255, .15); }
+.hl-exp-search__form button:active { transform: scale(.9); }
+@keyframes hl-exp-search-in {
+  from { transform: scaleX(.14); opacity: .45; }
+  to { transform: scaleX(1); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hl-exp-search__form { animation: none; }
+}
+.hl-glass-menu.search-open .player-destinations {
+  opacity: 0;
+  pointer-events: none;
+}
+.hl-glass-menu.search-open .hl-glass-search { z-index: 4; }
+
+/* Phone/desktop fit: nav labels stay hidden on phones as before. */
+@media (max-width: 760px) {
+  .hl-glass-menu .player-destinations .dest-label {
+    position: absolute;
+    width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+    white-space: nowrap; border: 0;
+  }
+}
+@media (min-width: 761px) {
+  .hl-glass-menu .player-destinations button { flex-direction: row; gap: 8px; font-size: 14px; }
+  .hl-exp-search { min-width: 48px; min-height: 48px; }
+}

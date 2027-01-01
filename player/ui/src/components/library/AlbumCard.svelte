@@ -126,6 +126,12 @@
 
 {#if menu}
   <CollectionMenu opener={menu} name={album.name} onclose={() => menu = null}>
+    {#snippet preview()}
+      <div class="preview-card">
+        <div class="preview-art"><Cover {library} coverArt={album.coverArt} label={album.name} /></div>
+        <div class="preview-text"><b>{album.name}</b><span>{album.artist ?? ""} · {countLabel}</span></div>
+      </div>
+    {/snippet}
     <button type="button" onclick={() => act(onplay)}>{@html SVG.play(20)} Play album</button>
     <button type="button" onclick={() => act(onqueue)}>{@html SVG.toNext(20)} Play next</button>
     <button type="button" onclick={() => act(ondownload)} disabled={!canDownload || downloading || held}>

@@ -54,7 +54,8 @@ def schema(store):
       member_id TEXT PRIMARY KEY,
       base TEXT NOT NULL,
       accent TEXT NOT NULL,
-      trim TEXT NOT NULL
+      trim TEXT NOT NULL,
+      accent_art INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS listening_eq (
       member_id TEXT PRIMARY KEY,
@@ -92,7 +93,11 @@ def schema(store):
         if 'loudness' not in columns:
             store.conn.execute(
                 'ALTER TABLE listening_eq ADD COLUMN loudness INTEGER NOT NULL DEFAULT 0')
-            store.conn.commit()
+        theme_columns = {row[1] for row in store.conn.execute('PRAGMA table_info(listening_theme)')}
+        if 'accent_art' not in theme_columns:
+            store.conn.execute(
+                'ALTER TABLE listening_theme ADD COLUMN accent_art INTEGER NOT NULL DEFAULT 0')
+        store.conn.commit()
 
 
 def ui_schema(store):
@@ -290,7 +295,7 @@ def set_playback(store, uid, body):
     return {'autodj': autodj}
 
 
-DEFAULT_THEME = {'base': '#101014', 'accent': '#58d3a8', 'trim': '#343641'}
+DEFAULT_THEME = {'base': '#101014', 'accent': '#58d3a8', 'trim': '#343641', 'accent_art': False}
 _COLOUR = __import__('re').compile(r'^#[0-9a-fA-F]{6}$')
 
 
@@ -299,10 +304,11 @@ def theme(store, uid):
     schema(store)
     with store.lock:
         row = store.conn.execute(
-            'SELECT base,accent,trim FROM listening_theme WHERE member_id=?', (uid,)).fetchone()
+            'SELECT base,accent,trim,accent_art FROM listening_theme WHERE member_id=?', (uid,)).fetchone()
     if not row:
         return dict(DEFAULT_THEME)
-    return {'base': row['base'], 'accent': row['accent'], 'trim': row['trim']}
+    return {'base': row['base'], 'accent': row['accent'], 'trim': row['trim'],
+            'accent_art': bool(row['accent_art'])}
 
 
 def set_theme(store, uid, body):
@@ -314,10 +320,15 @@ def set_theme(store, uid, body):
         if not isinstance(value, str) or not _COLOUR.match(value):
             raise Denied(400, '%s must be a #rrggbb colour' % key)
         clean[key] = value.lower()
+    accent_art = body.get('accent_art', False)
+    if type(accent_art) is not bool:
+        raise Denied(400, 'accent_art must be a boolean')
+    clean['accent_art'] = accent_art
     schema(store)
     with store.lock:
-        store.conn.execute('INSERT OR REPLACE INTO listening_theme VALUES (?,?,?,?)',
-                           (uid, clean['base'], clean['accent'], clean['trim']))
+        store.conn.execute(
+            'INSERT OR REPLACE INTO listening_theme(member_id,base,accent,trim,accent_art) VALUES (?,?,?,?,?)',
+            (uid, clean['base'], clean['accent'], clean['trim'], int(accent_art)))
         store.conn.commit()
     return clean
 

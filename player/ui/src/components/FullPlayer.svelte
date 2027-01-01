@@ -22,15 +22,25 @@
   import Subtitle from "./Subtitle.svelte";
   import LyricsOverlay from "./LyricsOverlay.svelte";
   import { fitMarquee, MARQUEE_FULL } from "../lib/ui/marquee";
-  import { clearPlayerFrame, paintPlayerFrame, settlePlayer } from "../lib/ui/player-transition";
+  import { beginPlayerMotion, cancelPlayerMotion, elasticPlayerProgress } from "../lib/ui/player-transition";
   import { bindSwipe } from "../lib/ui/swipe";
   import type { KeepStore } from "../lib/keep/store.svelte";
   import KeepControl from "./player/KeepControl.svelte";
   import NeuralNoise from "./player/NeuralNoise.svelte";
+  import PlayerBackgroundEffect from "./player/PlayerBackground.svelte";
+  import GlitchArt from "./player/GlitchArt.svelte";
+  import ArtTransition from "./player/ArtTransition.svelte";
+  import DitherImage from "./player/DitherImage.svelte";
+  import DitherBackdrop from "./player/DitherBackdrop.svelte";
+  import { ditherState } from "../lib/app/ditherSettings.svelte";
+  import type { PlayerBackground } from "../lib/app/appearance.svelte";
 
   interface Props {
     player: PlayerStore;
     open: boolean;
+    background?: PlayerBackground;
+    backgroundActive?: boolean;
+    glitch?: boolean;
     onclose: () => void;
     queueOpen: boolean;
     onqueue: () => void;
@@ -55,7 +65,7 @@
      (`LYRICS_ENABLED` in the player store): the button is commented out below, and the prop
      stays declared so the shell's `onlyrics={…}` still typechecks. Destructure it again with
      the button when the reading returns. */
-  let { player, open, onclose, queueOpen, onqueue, hideVolume = false, keep, cueScope = "preview", onartist, onalbum }: Props = $props();
+  let { player, open, background = "plasma", backgroundActive = true, glitch = true, onclose, queueOpen, onqueue, hideVolume = false, keep, cueScope = "preview", onartist, onalbum }: Props = $props();
 
   let eqOpen = $state(false);
   let eqShown = $state(false);
@@ -96,15 +106,21 @@
   );
 
   let settling = false;
-  async function close(progress = 1): Promise<void> {
+  let pull: ReturnType<typeof beginPlayerMotion> | undefined;
+  async function close(pulled?: ReturnType<typeof beginPlayerMotion>): Promise<void> {
     if (settling || !full) return;
+    const motion = pulled ?? pull ?? beginPlayerMotion(full, 1);
     settling = true;
-    const surface = full;
-    await settlePlayer(surface, progress, 0);
-    onclose();
-    await tick();
-    clearPlayerFrame(surface);
-    settling = false;
+    try {
+      if (await motion.settle(0)) {
+        onclose();
+        await tick();
+      }
+    } finally {
+      motion.clear();
+      if (pull === motion) pull = undefined;
+      settling = false;
+    }
   }
 
   /* ---- the queue in the column ---------------------------------------------------------
@@ -500,7 +516,8 @@
      moment the box first has a size. */
   $effect(() => {
     if (!open) return;
-    fitMarquee(titleEl, title, MARQUEE_FULL);
+    const key = `${player.track?.id ?? ""}:${title}`;
+    fitMarquee(titleEl, title, MARQUEE_FULL, { key, durationMs: 640 });
   });
 
   /* The host's gestures on this surface: down closes, left goes to the next song, right to the
@@ -512,25 +529,39 @@
   $effect(() => {
     if (!open || !full) return;
     const surface = full;
-    const progressAt = (distance: number) => 1 - Math.max(0, Math.min(1, distance / Math.max(1, innerHeight - 150)));
-    return bindSwipe(surface, (direction) => {
+    const travel = Math.max(120, innerHeight - 150);
+    const progressAt = (distance: number) => 1 - Math.max(0, elasticPlayerProgress(distance, travel));
+    const unbind = bindSwipe(surface, (direction) => {
       if (direction === "left") void player.next();
       else if (direction === "right") void player.previous();
     }, {
       threshold: .16,
       onVerticalMove: (distance) => {
-        if (!settling && !queueOpen && !player.lyricsOpen && !eqOpen) paintPlayerFrame(surface, progressAt(distance));
+        if (settling || queueOpen || player.lyricsOpen || eqOpen || (!pull && surface.classList.contains("drag-preview"))) return;
+        if (!pull && distance <= 0) return;
+        pull ??= beginPlayerMotion(surface, 1);
+        pull.paint(progressAt(distance));
       },
       onVerticalEnd: (distance, committed) => {
-        if (settling || queueOpen || player.lyricsOpen || eqOpen) return;
-        const progress = progressAt(distance);
-        if (committed) void close(progress);
+        const motion = pull;
+        if (settling || !motion) return;
+        motion.paint(progressAt(distance));
+        if (committed && !queueOpen && !player.lyricsOpen && !eqOpen) void close(motion);
         else {
           settling = true;
-          void settlePlayer(surface, progress, 1).finally(() => { clearPlayerFrame(surface); settling = false; });
+          void motion.settle(1).finally(() => {
+            motion.clear();
+            if (pull === motion) pull = undefined;
+            settling = false;
+          });
         }
       },
     });
+    return () => {
+      unbind();
+      cancelPlayerMotion(surface);
+      pull = undefined;
+    };
   });
 
   const snap = (value: number) => Math.round(value * 64) / 64;
@@ -681,14 +712,22 @@
   class:artmode={artmode}
   class:queue-open={landed && queueOpen}
   class:eq-open={eqLanded && eqOpen}
+  data-background={background}
   role="dialog"
   aria-modal="true"
   aria-label="Now playing"
+  inert={!open}
   tabindex="-1"
   bind:this={full}
 >
   <div class="pf-panel">
-  <NeuralNoise className="pf-noise" url={artUrl} title={player.track?.title ?? ""} active={open} image={artEl ?? null} />
+  {#if background === "plasma"}
+    <NeuralNoise className="pf-noise" url={artUrl} title={player.track?.title ?? ""} active={open && backgroundActive} animate={player.playing && open} image={artEl ?? null} />
+  {:else}
+    <PlayerBackgroundEffect kind={background} active={open && backgroundActive && player.playing} />
+  {/if}
+  {#if ditherState.enabled && background !== "plasma"}<DitherBackdrop trigger={artUrl ?? ""} />{/if}
+  <div class="pf-artwash" aria-hidden="true"></div>
   <button class="pf-tab" id="pfclose" type="button" aria-label="Close fullscreen player" title="Close" onclick={() => void close()}>⌄</button>
   <div class="pf-body">
     <div class="pf-top" id="pf-top">
@@ -729,6 +768,9 @@
               onerror={artError}
               onload={artLoaded}
             />
+            <DitherImage src={artUrl ?? ""} />
+            <GlitchArt src={artUrl ?? ""} analysis={player.analysis} playing={player.playing} position={player.position} duration={player.duration} enabled={glitch} />
+            <ArtTransition src={artUrl ?? ""} natural={player.lastNaturalChange} enabled={true} />
             <span class="pf-spindle" aria-hidden="true"></span>
           </div>
         </div>

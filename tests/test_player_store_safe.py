@@ -78,8 +78,8 @@ REST_PATH = re.compile(r'/rest/([A-Za-z0-9]+)')
 EXPECTED_REST_ENDPOINTS = (
     'commentHardlyShare', 'commentHardlySocial', 'createBookmark', 'createHardlyShare',
     'createPlaylist', 'deleteBookmark', 'getAlbum', 'getAlbumList2', 'getArtist',
-    'getArtists', 'getBookmarks', 'getCoverArt', 'getHardlyActivity', 'getHardlyHistory',
-    'getHardlyIncognito', 'getHardlyMemberProfile', 'getHardlyMenus', 'getHardlyPins', 'getHardlyShare',
+    'getArtists', 'getBookmarks', 'getCoverArt', 'getHardlyActivity', 'getHardlyConcerts',
+    'getHardlyHistory', 'getHardlyIncognito', 'getHardlyMemberProfile', 'getHardlyMenus', 'getHardlyPins', 'getHardlyShare',
     'getHardlySocial', 'getLyricsBySongId', 'getNowPlaying', 'getOpenSubsonicExtensions',
     'getPlayQueue', 'getPlaylist', 'getPlaylists', 'getRandomSongs', 'getSong',
     'getStarred2', 'likeHardlyShareComment', 'likeHardlySocialComment', 'ping',

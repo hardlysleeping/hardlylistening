@@ -391,8 +391,6 @@ export class Library {
       this.#historyComplete = false;
     }
     this.pending = snapshot.pending ? [...snapshot.pending] : [];
-    // The wall's own covers come from the disk copy where there is one.
-    void this.rememberCovers(this.albums.slice(0, 12).map((album) => album.coverArt));
     return true;
   }
 
@@ -470,9 +468,6 @@ export class Library {
     if (done && generation === this.#generation) {
       this.albums = applyAlbumPages([], pages);
       this.albumsDone = true;
-    }
-    if (pages.length) {
-      void this.rememberCovers(this.albums.slice(0, 12).map((album) => album.coverArt));
     }
   }
 
@@ -903,77 +898,28 @@ export class Library {
   /* ---- opening one thing ---------------------------------------------------------------- */
 
   async openAlbum(id: string): Promise<Album | null> {
-    if (!this.#server) return null;
-    const request = ++this.#detailRequest;
-    const generation = this.#generation;
-    this.loadingDetail = true;
-    this.error = null;
-    try {
-      const album = await this.#server.album(id);
-      if (request !== this.#detailRequest || generation !== this.#generation) return null;
+    const server = this.#server;
+    if (!server) return null;
+    return this.#openDetail("album", "albums", id, () => server.album(id), (album) => {
       this.album = album;
       this.artist = null;
       this.playlist = null;
-      this.detailFromDevice = false;
-      this.failedDetail = null;
-      this.#remember("albums", id, album);
-      return album;
-    } catch (error) {
-      if (request !== this.#detailRequest || generation !== this.#generation) return null;
-      const held = this.#held<Album>("albums", error, id);
-      if (!held) {
-        this.error = error instanceof Error ? error.message : "That album did not open";
-        this.failedDetail = { kind: "album", id };
-        return null;
-      }
-      this.album = held;
-      this.artist = null;
-      this.playlist = null;
-      this.detailFromDevice = true;
-      this.failedDetail = null;
-      return held;
-    } finally {
-      if (request === this.#detailRequest) this.loadingDetail = false;
-    }
+    });
   }
 
   async openArtist(id: string): Promise<Artist | null> {
-    if (!this.#server) return null;
-    const request = ++this.#detailRequest;
-    const generation = this.#generation;
-    this.loadingDetail = true;
-    this.error = null;
-    try {
-      const artist = await this.#server.artist(id);
-      if (request !== this.#detailRequest || generation !== this.#generation) return null;
+    const server = this.#server;
+    if (!server) return null;
+    return this.#openDetail("artist", "artists", id, () => server.artist(id), (artist) => {
       this.artist = artist;
       this.album = null;
       this.playlist = null;
-      this.detailFromDevice = false;
-      this.failedDetail = null;
-      this.#remember("artists", id, artist);
-      return artist;
-    } catch (error) {
-      if (request !== this.#detailRequest || generation !== this.#generation) return null;
-      const held = this.#held<Artist>("artists", error, id);
-      if (!held) {
-        this.error = error instanceof Error ? error.message : "That artist did not open";
-        this.failedDetail = { kind: "artist", id };
-        return null;
-      }
-      this.artist = held;
-      this.album = null;
-      this.playlist = null;
-      this.detailFromDevice = true;
-      this.failedDetail = null;
-      return held;
-    } finally {
-      if (request === this.#detailRequest) this.loadingDetail = false;
-    }
+    });
   }
 
   async openPlaylist(id: string): Promise<Playlist | null> {
-    if (!this.#server) return null;
+    const server = this.#server;
+    if (!server) return null;
     const localPending = this.pending.some(
       (entry) => entry.type === "playlist-create" && entry.localId === id,
     );
@@ -994,41 +940,69 @@ export class Library {
       this.#remember("playlists", id, held);
       return held;
     }
-    const request = ++this.#detailRequest;
-    const generation = this.#generation;
-    this.loadingDetail = true;
-    this.error = null;
-    try {
-      let playlist = await this.#server.playlist(id);
-      if (request !== this.#detailRequest || generation !== this.#generation) return null;
+    return this.#openDetail("playlist", "playlists", id, async () => {
+      let playlist = await server.playlist(id);
       for (const entry of this.pending) {
         if (entry.type === "playlist-update" && entry.playlistId === id)
           playlist = this.#patchPlaylist(playlist, entry.change);
       }
+      return playlist;
+    }, (playlist) => {
       this.playlist = playlist;
       this.album = null;
       this.artist = null;
+    });
+  }
+
+  #openDetail<T>(
+    kind: "album" | "artist" | "playlist",
+    collection: "albums" | "artists" | "playlists",
+    id: string,
+    fetchDetail: () => Promise<T>,
+    show: (value: T | null) => void,
+  ): Promise<T | null> {
+    const request = ++this.#detailRequest;
+    const generation = this.#generation;
+    const current = () => request === this.#detailRequest && generation === this.#generation;
+    const cache = this.#details[collection] as Record<string, T>;
+    const held = Object.hasOwn(cache, id) ? cache[id] : null;
+    this.error = null;
+    this.failedDetail = null;
+    this.loadingDetail = !held;
+    if (held) {
+      show(held);
       this.detailFromDevice = false;
-      this.failedDetail = null;
-      this.#remember("playlists", id, playlist);
-      return playlist;
-    } catch (error) {
-      if (request !== this.#detailRequest || generation !== this.#generation) return null;
-      const held = this.#held<Playlist>("playlists", error, id);
-      if (!held) {
-        this.error = error instanceof Error ? error.message : "That playlist did not open";
-        this.failedDetail = { kind: "playlist", id };
-        return null;
-      }
-      this.playlist = held;
-      this.album = null;
-      this.artist = null;
-      this.detailFromDevice = true;
-      this.failedDetail = null;
-      return held;
-    } finally {
-      if (request === this.#detailRequest) this.loadingDetail = false;
     }
+
+    const refresh = async () => {
+      try {
+        const fresh = await fetchDetail();
+        if (!current()) return null;
+        show(fresh);
+        this.detailFromDevice = false;
+        this.#remember(collection, id, fresh);
+        return fresh;
+      } catch (error) {
+        if (!current()) return null;
+        if (held && this.#held<T>(collection, error, id)) {
+          this.detailFromDevice = true;
+          return held;
+        }
+        if (held) {
+          const { [id]: _removed, ...remaining } = this.#details[collection];
+          this.#details = { ...this.#details, [collection]: remaining };
+          this.#queueSave();
+          show(null);
+        }
+        this.error = error instanceof Error ? error.message : `That ${kind} did not open`;
+        this.failedDetail = { kind, id };
+        return null;
+      } finally {
+        if (current()) this.loadingDetail = false;
+      }
+    };
+    const pending = refresh();
+    return held ? Promise.resolve(held) : pending;
   }
 
   /** Open again the screen that failed, for the "Try again" under its sentence. */
@@ -1481,6 +1455,15 @@ export class Library {
     } catch (error) {
       this.error = error instanceof Error ? error.message : "That playlist did not reload";
     }
+  }
+
+  get concertsEnabled(): boolean {
+    return this.#server?.concertsEnabled?.() ?? false;
+  }
+
+  async concerts(query: import("../hardly/concerts").ConcertQuery) {
+    if (!this.#server?.concerts) throw new Error("Concerts are not configured on this server.");
+    return this.#server.concerts(query);
   }
 
   async activity() {

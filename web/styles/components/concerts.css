@@ -1,0 +1,23 @@
+.concerts { margin: 20px 0; }
+.concerts h2 { margin: 0 0 10px; }
+.concerts-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.concerts-controls label { display: grid; gap: 4px; min-width: 0; color: var(--dim); }
+.concerts-controls input { width: min(232px, 100%); }
+.concerts-controls :is(input, select, button) { min-height: 44px; font-size: 16px; }
+.concert-list { list-style: none; margin: 10px 0; padding: 0; }
+.concert-list li + li { border-top: 1px solid var(--line); }
+.concert-row {
+  display: flex; align-items: center; gap: 12px; padding: 9px 0;
+  color: var(--text); text-decoration: none;
+}
+.concert-row:hover strong { text-decoration: underline; }
+.concert-row time {
+  display: grid; place-content: center; flex: 0 0 48px; min-height: 48px;
+  text-align: center; line-height: 1; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel);
+}
+.concert-row time span { color: var(--accent-text, var(--accent)); font-size: 11px; }
+.concert-row time b { font-size: 24px; }
+.concert-copy { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
+.concert-copy small { color: var(--dim); }
+.concerts > .hint { margin: 8px 0 0; }

@@ -2,15 +2,19 @@
   /* List tracks opt into the shared stylesheet's trackrow layout. Keep .smeta
      together for swipes. Website rows have a direct artist cell and cards
      lay out the metadata children individually. */
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import "./library-cards.css";
   import type { Song } from "../../lib/subsonic";
+  import type { Library } from "../../lib/library/store.svelte";
+  import { observeArtwork } from "../../lib/ui/observe-artwork";
   import { SVG } from "../../lib/ui/icons";
+  import NowPlayingBars from "../player/NowPlayingBars.svelte";
 
   interface Props {
     song: Song;
     index: number;
     art?: string;
+    library?: Library;
     current: boolean;
     playing: boolean;
     starred: boolean;
@@ -37,7 +41,18 @@
     onpin?: () => void;
   }
 
-  let { song, index, art = "", current, playing, starred, kept, busy, canStar, canDownload, card = false, compact = false, onopenalbum, onplay, onqueue, onstar, ondownload, onremove, pinned = false, canPin = false, onpin, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
+  let { song, index, art = "", library, current, playing, starred, kept, busy, canStar, canDownload, card = false, compact = false, onopenalbum, onplay, onqueue, onstar, ondownload, onremove, pinned = false, canPin = false, onpin, selected = false, selectionMode = false, onselect, onaction }: Props = $props();
+  let nearViewport = $state(false);
+  const coverId = $derived(song.coverArt || song.albumId);
+  $effect(() => {
+    if (!nearViewport || !coverId || art || !library) return;
+    const id = coverId;
+    untrack(() => { void library?.rememberCover(id); });
+  });
+
+  function observeThumbnail(node: HTMLElement) {
+    return observeArtwork(node, (near) => { nearViewport = near; });
+  }
   let swiped = $state(false);
   let expanded = $state(false);
   let cardNode = $state<HTMLElement>();
@@ -246,9 +261,9 @@
   onkeydown={keyboard}
 >
   <div class="idx" class:playing={current}>
-    {#if current}<span class="nowbars" aria-hidden="true"><i></i><i></i><i></i></span>{:else}{index + 1}{/if}
+    {#if current && card}<span class="nowbars" aria-hidden="true"><i></i><i></i><i></i></span>{:else}{index + 1}{/if}
   </div>
-  <div class="thumb">
+  <div class="thumb" use:observeThumbnail>
     {#if art}
       <img src={art} alt="" loading="lazy" draggable="false" />
     {:else if card}
@@ -279,7 +294,11 @@
     <div class="sartist">{song.artist || "—"}{#if busy === "downloading"} <span class="download-status">· Downloading…</span>{/if}</div>
     <div class="salbum">{song.album ?? ""}</div>
     <div class="votes"></div>
-    <div class="sdur">{clock(song.duration)}</div>
+    <div class="sdur">
+      {#if current}
+        <NowPlayingBars {playing} label={playing ? "Playing" : "Paused"} />
+      {:else}{clock(song.duration)}{/if}
+    </div>
   </div>
   {/if}
   {#if card}
@@ -347,6 +366,19 @@
   .songrow .sdl.on { color: var(--accent); opacity: 1; }
   .songrow .sdl.failed { color: var(--err); }
   .songrow .rowacts .lsave.on, .songrow .rowactions .lsave.on { color: var(--accent); }
+  /* Symbol-morph toggle feel: the glyph settles in with a small scale/turn instead of snapping. */
+  .songrow .lsave svg, .songrow .sdl svg { transition: transform .32s cubic-bezier(.34,1.56,.64,1), color .2s ease; }
+  .songrow .lsave.on svg, .songrow .sdl.on svg { animation: symbol-morph-in .38s cubic-bezier(.34,1.56,.64,1); }
+  .songrow .lsave:active svg, .songrow .sdl:active svg { transform: scale(.82); }
+  @keyframes symbol-morph-in {
+    0% { transform: scale(.68) rotate(-10deg); opacity: .45; }
+    58% { transform: scale(1.12) rotate(4deg); opacity: 1; }
+    100% { transform: none; opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .songrow .lsave svg, .songrow .sdl svg { transition: none; }
+    .songrow .lsave.on svg, .songrow .sdl.on svg { animation: none; }
+  }
 
   .songrow:not(.songcard) .thumb .kept-badge.cardmark {
     position: absolute;

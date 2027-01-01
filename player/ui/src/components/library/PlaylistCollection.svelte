@@ -14,7 +14,7 @@
     keep: KeepStore;
     playlists: Playlist[];
     layout: "cards" | "grid" | "list";
-    gridStyle: "std" | "hex" | "mosaic";
+    gridStyle: "std" | "hex" | "mosaic" | "honeycomb" | "justified" | "masonry";
     downloadingCollections: string[];
     onopen: (id: string) => void;
     onplay: (id: string, shuffle: boolean) => void;
@@ -203,8 +203,15 @@
     {/each}
   </div>
   {#if menu}
-    <CollectionMenu opener={menu.opener} name={menu.playlist.name} onclose={() => menu = null}>
-      {@render actions(menu.playlist, true)}
+    {@const previewPlaylist = menu.playlist}
+    <CollectionMenu opener={menu.opener} name={previewPlaylist.name} onclose={() => menu = null}>
+      {#snippet preview()}
+        <div class="preview-card">
+          <div class="preview-art"><Cover {library} coverArt={previewPlaylist.coverArt} label={previewPlaylist.name} /></div>
+          <div class="preview-text"><b>{previewPlaylist.name}</b><span>{previewPlaylist.songCount ?? 0} songs</span></div>
+        </div>
+      {/snippet}
+      {@render actions(previewPlaylist, true)}
     </CollectionMenu>
   {/if}
 {:else}

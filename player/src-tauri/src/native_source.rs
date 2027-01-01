@@ -141,18 +141,23 @@ where
     L: FnMut(&str) -> Result<String, String>,
     S: FnMut(&str) -> Result<String, String>,
 {
-    let window = planner.refresh(queue, keep_current);
+    let mut window = planner.refresh(queue, keep_current);
     let mut resolved = Vec::new();
-    let mut planned = Vec::new();
     if let Some(current) = &window.current {
-        planned.push(current.clone());
+        resolved.push(resolve_source(&current.id, &mut kept, &mut local, &mut stream)
+            .map_err(|why| format!("{}: {why}", current.id))?);
     }
-    planned.extend(window.upcoming.iter().cloned());
-    for item in &planned {
-        let source = resolve_source(&item.id, &mut kept, &mut local, &mut stream)
-            .map_err(|why| format!("{}: {why}", item.id))?;
+    // A missing import or disconnected account further down the queue must not
+    // block the current track. Preserve consecutive indices for AVQueuePlayer.
+    let mut ready = 0;
+    for item in &window.upcoming {
+        let Ok(source) = resolve_source(&item.id, &mut kept, &mut local, &mut stream) else {
+            break;
+        };
         resolved.push(source);
+        ready += 1;
     }
+    window.upcoming.truncate(ready);
     Ok((window, resolved))
 }
 
@@ -343,6 +348,29 @@ mod tests {
         assert!(!json.contains("hunter2"), "{json}");
         assert!(!json.contains("http"), "{json}");
         assert!(json.contains("stream"));
+    }
+
+    #[test]
+    fn imported_track_starts_even_if_the_next_source_is_unavailable() {
+        let mut queue = Queue::new(
+            vec!["ll:first".into(), "ll:gone".into(), "ll:last".into()],
+            crate::native_queue::Repeat::Off,
+        );
+        let mut planner = crate::native_queue::WindowPlanner::new();
+        let local = |id: &str| match id {
+            "ll:first" => Ok("http://127.0.0.1:9999/cap/local/ll:first".into()),
+            "ll:gone" => Err("missing".into()),
+            _ => unreachable!(),
+        };
+        queue.play(0);
+        let (window, sources) = resolve_window(&queue, &mut planner, false,
+            |_| None, local, |_| unreachable!()).unwrap();
+        assert!(window.upcoming.is_empty());
+        assert_eq!(sources.len(), 1);
+        assert_eq!(sources[0].kind(), SourceKind::Local);
+        queue.play(1);
+        assert!(resolve_window(&queue, &mut planner, false,
+            |_| None, local, |_| unreachable!()).is_err());
     }
 
     #[test]

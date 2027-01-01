@@ -71,7 +71,15 @@
   </div>
 </header>
 
-<!-- One persistent app menu: sticky at the top on desktop, a fixed bottom bar on phones and in the installed PWA. -->
+<!-- From Uiverse.io by narmesh_sah - https://uiverse.io/narmesh_sah/purple-quail-14
+     MIT License, Copyright (c) narmesh_sah (Narmesh Kumar Sah) -->
+<div class="hl-glass-menu" id="hl-glass-menu">
+  <div class="hl-glass-shapes" aria-hidden="true">
+    <div class="hl-glass-shape--triangle"><svg viewBox="0 0 512 512" fill="none" aria-hidden="true"><path fill="#27b4be" d="M278.3 48.3c6.6 3.8 12.1 9.3 15.9 15.9l182.5 319.3c11.7 20.5 4.6 46.5-15.9 58.2-6.4 3.7-13.7 5.6-21.2 5.6H42.7C19.1 447.3 0 428.2 0 404.7c0-7.4 1.9-14.7 5.6-21.2L188.1 64.2c11.7-20.5 37.7-27.6 58.2-15.9Z"/></svg></div>
+    <div class="hl-glass-shape--circle"></div>
+    <div class="hl-glass-shape--square"></div>
+  </div>
+  <div class="hl-glass-menu__bar">
 <nav class="tabs" id="appnav" aria-label="Main">
   <!-- The five destinations share one centred group. The secondary pages live behind
        More on every tab, so the row itself carries nothing else. -->
@@ -93,6 +101,22 @@
     <button class="tab" id="djexportbtn" role="menuitem" title="A playlist file for a DJ app, or the set copied onto a drive">Send to a DJ app</button>
   </div>
 </nav>
+    <div class="hl-exp-search hl-glass-search" id="hl-exp-search">
+      <button type="button" class="hl-exp-search__button" id="btn-search" aria-label="Search" title="Search songs" aria-expanded="false" onclick="toggleSearchDock()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
+      </button>
+      <div class="hl-exp-search__form" id="hl-exp-search-form">
+        <form onsubmit="event.preventDefault();document.getElementById('libsearch').dispatchEvent(new Event('input',{bubbles:true}))" role="search">
+          <input class="libsearch" id="libsearch" type="search" placeholder="Search songs" aria-label="Search songs" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+          <button type="button" id="libsearchclear" aria-label="Clear search" title="Clear search" onclick="var i=document.getElementById('libsearch');i.value='';i.dispatchEvent(new Event('input',{bubbles:true}));i.focus()" hidden>×</button>
+          <button type="button" id="libsearchclose" title="Close search" aria-label="Close search" onclick="toggleSearchDock(false)">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm3.2 11.8a.75.75 0 0 1-1.06 1.06L12 13.06l-2.14 2.8a.75.75 0 0 1-1.06-1.06L10.94 12 8.8 10.26a.75.75 0 0 1 1.06-1.06L12 11.34l2.14-2.14a.75.75 0 0 1 1.06 1.06L13.06 12l2.14 2.8Z" opacity=".92"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
 
 <main>
   <section id="view-queue">
@@ -163,6 +187,8 @@
         onclick="setFeedTab('activity')">Activity</button>
       <button id="ftab-popular" role="tab" aria-selected="false"
         onclick="setFeedTab('popular')">Popular</button>
+      <button id="ftab-concerts" role="tab" aria-selected="false" hidden
+        onclick="setFeedTab('concerts')">Concerts</button>
     </nav>
     <div id="feedpane-activity">
       <div class="incognito-toggle">
@@ -192,6 +218,15 @@
       <div class="hint" id="populare" style="margin:-2px 0 10px"></div>
       <div id="popularlist"></div>
     </div>
+    <section id="feedpane-concerts" class="concerts" aria-label="Nearby concerts" hidden>
+      <form id="concerts-form" class="concerts-controls">
+        <label>Location <input name="location" placeholder="US ZIP or city, state" required maxlength="80"></label>
+        <label><span id="concert-filter-label">Show</span> <select name="mode" aria-labelledby="concert-filter-label"><option value="library">Library artists</option><option value="nearby">All nearby</option></select></label>
+        <button type="submit" class="ghost">Find concerts</button>
+      </form>
+      <p id="concerts-message" class="hint" role="status"></p>
+      <div id="concerts-list"></div>
+    </section>
     <!-- A member's profile is a page, not a dialog: it is read, it scrolls with the
          document, and on a phone it takes the column instead of floating a box over the
          list it was opened from. It lives in the Feed section so the tabs, the saved
@@ -217,11 +252,6 @@
       <button type="button" id="pintogglebtn" class="iconbtn small on" aria-pressed="true" title="Hide pinned"
         aria-label="Hide pinned" onclick="event.stopPropagation();PreferenceUI.togglePinned()">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9A2 2 0 0 1 15 10.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
-      </button>
-      <button type="button" id="btn-search" class="iconbtn small" onclick="toggleSearchDock()"
-        aria-pressed="false" title="Search songs" aria-label="Search songs">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4 21 21"/></svg>
       </button>
       <button type="button" id="admintoolsbtn" class="iconbtn small" data-admin-only aria-expanded="false"
         title="Library tools" aria-label="Library tools" onclick="event.stopPropagation();toggleAdminTools()">
@@ -257,6 +287,7 @@
     <div id="repopane-browse">
     <div class="libbar">
       <nav class="seg" id="libviews" aria-label="Library section">
+        <span class="seg-blob" aria-hidden="true"></span>
         <button data-view="playlists" title="Playlists" aria-label="Playlists">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h9"/><path d="M4 11h9"/>
@@ -278,16 +309,6 @@
             <circle cx="6.6" cy="18" r="2.4"/><circle cx="15.6" cy="16" r="2.4"/></svg>
         </button>
       </nav>
-    </div>
-    <div class="searchrow">
-      <div class="searchbox">
-        <input class="libsearch" id="libsearch" placeholder="Search songs">
-        <button type="button" id="libsearchclose" title="Close search" aria-label="Close search"
-          onclick="toggleSearchDock(false)">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
-      </div>
     </div>
     <div class="liblayout">
     <div class="density" id="densityrow" hidden>
@@ -340,6 +361,7 @@
     </button>
     </div>
       <nav class="seg icons" id="layoutseg" aria-label="Layout">
+        <span class="seg-blob" aria-hidden="true"></span>
         <button data-layout="cards" onclick="setSongLayout('cards')" title="Cards" aria-label="Cards">
           <!-- A card, not a square: one wide tile with a caption line under it reads as "cards"
                at 16 px, where four 8x7 rectangles against four 7x7 squares did not. The app's
@@ -404,6 +426,7 @@
 </main>
 
 <div id="player">
+  <span class="pl-edge-progress" aria-hidden="true"></span>
   <!-- Only present while AutoDJ is mixing: the bar itself is the control surface, this is
        the status light. A child of the bar, so it disappears with the bar. -->
   <span class="autodj-tab" id="autodj-tab"><span class="dot" aria-hidden="true"></span>AutoDJ</span>
@@ -602,6 +625,7 @@
       <label>Accent <input type="color" id="th-accent" oninput="previewTheme()"></label>
       <label>Trim <input type="color" id="th-trim" oninput="previewTheme()"></label>
     </div>
+    <label class="colourcheck"><input type="checkbox" id="th-art-accent" onchange="previewTheme()"> Match the accent to the playing album art</label>
     <p id="theme-status" class="hint" role="status"></p>
     <div class="dlg-foot">
       <button value="cancel" class="chip small">Cancel</button>
@@ -933,7 +957,9 @@
   </div>
 </dialog>
 
+<script src="/js/player-bg.js"></script>
 <script src="/js/repo-discovery.js"></script>
+<script src="/js/concerts.js"></script>
 <script src="/js/social-feed.js"></script>
 <script src="/js/library.js"></script>
 <script src="/js/playback.js"></script>
@@ -1844,6 +1870,7 @@ function applyPlayerArtwork(){
   const player = $("#player"), full = $("#player-full");
   if (player) player.classList.toggle("has-art", shown(bar));
   if (full) full.classList.toggle("has-art", shown(disc));
+  if (typeof syncArtAccent === "function") syncArtAccent();
 }
 // The Albums / Artists / Songs / Playlists switch is a row of drawn icons. Each button keeps
 // its label as the accessible name and the tooltip, so nothing is lost.
@@ -1891,55 +1918,144 @@ function applyPlayerArtwork(){
 function toggleSearchDock(force){
   const root = document.documentElement;
   const open = force === undefined ? !root.classList.contains('searchopen') : !!force;
-  const header = document.querySelector('header');
-  if (header) root.style.setProperty('--bar-h', header.getBoundingClientRect().height + 'px');
   root.classList.toggle('searchopen', open);
+  const menu = document.getElementById('hl-glass-menu');
+  const control = document.getElementById('hl-exp-search');
   const button = document.getElementById('btn-search');
-  if (button){ button.setAttribute('aria-pressed', String(open)); button.classList.toggle('on', open); }
   const input = document.getElementById('libsearch');
-  if (open && input) setTimeout(() => input.focus(), 120);
-  if (!open && input) input.blur();
-  if (open) syncSearchDock();
+  menu?.classList.toggle('search-open', open);
+  control?.classList.toggle('open', open);
+  if (button) button.setAttribute('aria-expanded', String(open));
+  if (open) {
+    setTimeout(() => input?.focus(), 80);
+  } else if (input) {
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.blur();
+  }
 }
-// The dock sits under the header while it is on screen, and pins to the top edge once the
-// header scrolls away — so it is always flush with the top of the viewport.
-function syncSearchDock(){
-  const header = document.querySelector('header');
-  const bottom = header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
-  document.documentElement.style.setProperty('--dock-top', Math.round(bottom) + 'px');
-}
-document.addEventListener('scroll', () => {
-  if (document.documentElement.classList.contains('searchopen')) syncSearchDock();
-}, {passive: true});
-window.addEventListener('resize', () => {
-  if (document.documentElement.classList.contains('searchopen')) syncSearchDock();
-});
+function syncSearchDock(){ /* search lives in the fixed bottom glass menu now */ }
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && document.documentElement.classList.contains('searchopen')) toggleSearchDock(false);
 });
 
-function applyTheme(theme){
-  if (!theme) return;
-  const root = document.documentElement;
-  for (const key of ["base", "accent", "trim"]) {
-    const value = theme[key];
-    if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) root.style.setProperty("--user-" + key, value);
+const savedTheme = { base: "#101014", accent: "#58d3a8", trim: "#343641", accent_art: false };
+{
+  const style = getComputedStyle(document.documentElement);
+  for (const [key, name] of [["base", "--user-base"], ["accent", "--user-accent"], ["trim", "--user-trim"]]) {
+    const value = (style.getPropertyValue(name) || "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(value)) savedTheme[key] = value.toLowerCase();
   }
 }
+let sampledAccent = "";
+let accentRequest = 0;
+
+function accentInkFor(hex) {
+  const raw = /^#([0-9a-f]{6})$/i.exec(String(hex || ""));
+  if (!raw) return "#08110d";
+  const n = parseInt(raw[1], 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#08110d" : "#ffffff";
+}
+
+function paintTheme(){
+  const root = document.documentElement;
+  root.style.setProperty("--user-base", savedTheme.base);
+  root.style.setProperty("--user-trim", savedTheme.trim);
+  const accent = savedTheme.accent_art && sampledAccent ? sampledAccent : savedTheme.accent;
+  root.style.setProperty("--user-accent", accent);
+  root.style.setProperty("--accent-ink", accentInkFor(accent));
+}
+
+// Active-segment blob for the two top menu bars: same geometry calculation as the app.
+(function segBlobs(){
+  function place(seg) {
+    if (!seg) return;
+    const blob = seg.querySelector(".seg-blob");
+    const active = seg.querySelector("button.on");
+    if (!blob || !active) { if (blob) blob.classList.remove("ready"); return; }
+    const base = seg.getBoundingClientRect();
+    const rect = active.getBoundingClientRect();
+    if (!base.width || !rect.width) return;
+    const border = parseFloat(getComputedStyle(seg).borderLeftWidth) || 0;
+    blob.style.width = rect.width + "px";
+    blob.style.transform = "translateX(" + (rect.left - base.left - border) + "px)";
+    blob.classList.add("ready");
+  }
+  const segs = () => [document.getElementById("libviews"), document.getElementById("layoutseg")].filter(Boolean);
+  const placeAll = () => segs().forEach(place);
+  function init() {
+    for (const seg of segs()) {
+      new MutationObserver(placeAll).observe(seg, { subtree: true, attributes: true, attributeFilter: ["class"] });
+      if (window.ResizeObserver) new ResizeObserver(placeAll).observe(seg);
+    }
+    window.addEventListener("resize", placeAll);
+    requestAnimationFrame(placeAll);
+    setTimeout(placeAll, 250);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+
+function accentFromPalette(palette){
+  if (!palette || !Array.isArray(palette.accent)) return "";
+  return "#" + palette.accent.slice(0, 3).map(value =>
+    Math.round(Math.max(0, Math.min(1, Number(value) || 0)) * 255).toString(16).padStart(2, "0")).join("");
+}
+
+function syncArtAccent(){
+  const token = ++accentRequest;
+  if (!savedTheme.accent_art || !window.PlayerBg || typeof window.PlayerBg.artworkPalette !== "function") {
+    if (sampledAccent) { sampledAccent = ""; paintTheme(); }
+    return;
+  }
+  const shown = img => Boolean(img && img.getAttribute("src") && img.style.visibility !== "hidden");
+  const bar = $("#plart"), disc = $("#pfart");
+  const img = shown(bar) ? bar : shown(disc) ? disc : null;
+  const url = img ? img.getAttribute("src") : "";
+  if (!url) { if (sampledAccent) { sampledAccent = ""; paintTheme(); } return; }
+  window.PlayerBg.artworkPalette(url, img).then(palette => {
+    if (token !== accentRequest) return;
+    const next = accentFromPalette(palette);
+    if (next !== sampledAccent) { sampledAccent = next; paintTheme(); }
+  }).catch(() => {
+    if (token === accentRequest && sampledAccent) { sampledAccent = ""; paintTheme(); }
+  });
+}
+
+function applyTheme(theme){
+  if (!theme) return;
+  for (const key of ["base", "accent", "trim"]) {
+    const value = theme[key];
+    if (typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)) savedTheme[key] = value.toLowerCase();
+  }
+  if (typeof theme.accent_art === "boolean") savedTheme.accent_art = theme.accent_art;
+  paintTheme();
+  syncArtAccent();
+}
 function previewTheme(){
-  applyTheme({base: $("#th-base").value, accent: $("#th-accent").value, trim: $("#th-trim").value});
+  applyTheme({
+    base: $("#th-base").value,
+    accent: $("#th-accent").value,
+    trim: $("#th-trim").value,
+    accent_art: $("#th-art-accent").checked,
+  });
 }
 function openThemeDialog(){
-  const style = getComputedStyle(document.documentElement);
-  const read = name => (style.getPropertyValue(name) || "").trim() || "#191a21";
-  $("#th-base").value = read("--user-base");
-  $("#th-accent").value = read("--user-accent");
-  $("#th-trim").value = read("--user-trim");
+  $("#th-base").value = savedTheme.base;
+  $("#th-accent").value = savedTheme.accent;
+  $("#th-trim").value = savedTheme.trim;
+  $("#th-art-accent").checked = Boolean(savedTheme.accent_art);
   $("#theme-status").textContent = "";
   $("#theme-dialog").showModal();
 }
 async function saveTheme(){
-  const theme = {base: $("#th-base").value, accent: $("#th-accent").value, trim: $("#th-trim").value};
+  const theme = {
+    base: $("#th-base").value,
+    accent: $("#th-accent").value,
+    trim: $("#th-trim").value,
+    accent_art: $("#th-art-accent").checked,
+  };
   try {
     const saved = await api("/api/listening/theme", theme);
     applyTheme(saved.theme || theme);
@@ -3831,6 +3947,7 @@ function playFromLibrary(id, options){
   const cached = aheadAudio.get(id);
   playerAudio.src = cached || `/api/track/${id}/audio`;
   playerAudio.dataset.ahead = cached ? "1" : "";
+  $("#player").style.setProperty("--pl-progress", "0");
   // AutoDJ carries the tempo of the song before it into this one, within the 6 % a pitch
   // lock can hide, so consecutive picks share a beat instead of jumping. Nothing else
   // touches the element: no second player, no second session.
@@ -5549,6 +5666,10 @@ $("#liblist").addEventListener("click", event => {
 $("#liblist").addEventListener("dblclick", activateSongRow);
 $("#liblist").addEventListener("pointerup", touchSongRow);
 $("#libsearch").addEventListener("input", renderLibrary);
+$("#libsearch").addEventListener("input", () => {
+  const clear = document.getElementById("libsearchclear");
+  if (clear) clear.hidden = !$("#libsearch").value;
+});
 $("#libplaylist").addEventListener("change", () => { detail = null; renderLibrary(); });
 $("#libsort").addEventListener("change", () => {
   libSort = $("#libsort").value;
@@ -5596,7 +5717,16 @@ $("#plprev").onclick = playerPrev;
 $("#plnext").onclick = playerNext;
 $("#plshuffle").onclick = toggleShuffle;
 $("#plrepeat").onclick = cycleRepeat;
+function paintCompactProgress(){
+  const bar = document.getElementById("player");
+  if (!bar) return;
+  const duration = Number(playerAudio.duration);
+  const progress = Number.isFinite(duration) && duration > 0
+    ? Math.max(0, Math.min(1, playerAudio.currentTime / duration)) : 0;
+  bar.style.setProperty("--pl-progress", progress.toFixed(4));
+}
 playerAudio.addEventListener("timeupdate", () => {
+  paintCompactProgress();
   $("#pltime").textContent = fmtClock(playerAudio.currentTime);
   $("#pldur").textContent = fmtClock(playerAudio.duration);
   if (playerAudio.duration){
@@ -6480,13 +6610,11 @@ function closeMore(){
 // top are measured from the button. On a phone the panel is the fixed bottom sheet and
 // needs none of this.
 function positionMoreMenu(){
-  const btn = $("#btn-more"), panel = $("#navpanel");
-  if (!btn || !panel || innerWidth <= 760) return;
-  const b = btn.getBoundingClientRect();
-  const width = panel.offsetWidth || 216;
-  // Right-aligned to the button, never off the screen edge.
-  panel.style.left = Math.max(8, Math.min(b.right - width, innerWidth - width - 8)) + "px";
-  panel.style.top = (b.bottom + 6) + "px";
+  const panel = $("#navpanel");
+  if (!panel) return;
+  // The menu now floats at the bottom on every width; CSS places the panel above it.
+  panel.style.left = "";
+  panel.style.top = "";
 }
 $("#btn-more").onclick = (event) => {
   event.stopPropagation();
