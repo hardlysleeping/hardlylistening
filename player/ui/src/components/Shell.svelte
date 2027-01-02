@@ -147,9 +147,14 @@
   $effect(() => {
     let last = window.scrollY;
     const onScroll = () => {
-      if (settingsOpen || sphereOpen || searchOpen || document.body.classList.contains("fullplayer")) return;
-      const y = window.scrollY;
+      const y = Math.max(0, window.scrollY);
+      // Filtering or closing a detail view can clamp the page to the top
+      // while search is active. There may be no further scroll event.
       if (y <= 4) { last = y; navMini = false; return; }
+      if (settingsOpen || sphereOpen || searchOpen || document.body.classList.contains("fullplayer")) {
+        last = y;
+        return;
+      }
       if (Math.abs(y - last) > 3) {
         navMini = y > last;
         last = y;

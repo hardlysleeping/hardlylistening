@@ -516,6 +516,8 @@ async function testPhone(browser, width, height) {
     await page.locator(".mpback").click();
     await page.locator(".actday").first().waitFor();
     await closeSearch();
+    // A short activity page cannot scroll up again to recover a hidden bar.
+    await page.waitForFunction(() => scrollY > 4 || document.documentElement.dataset.navMinimized === "off");
     await button("Settings").click();
     await page.getByRole("region", { name: "Settings" }).waitFor();
     await page.getByRole("switch", { name: "Art behind the page" }).uncheck();
@@ -813,7 +815,7 @@ async function testMenuOrder(browser, sync) {
     assert.equal(await page.evaluate(() => window.fixtureCalls.some(([,e]) => e === "setHardlyMenus")),sync);
     if (sync) await page.evaluate(() => localStorage.setItem("fixture.order", JSON.stringify({library:["songs","playlists","artists","albums"]})));
     await page.reload();
-    await page.waitForFunction(n => document.querySelector("#libviews button:nth-child("+n+")")?.dataset.view === "songs",sync ? 1 : 3);
+    await page.waitForFunction(n => document.querySelector("#libviews button:nth-of-type("+n+")")?.dataset.view === "songs",sync ? 1 : 3);
     if (!sync) assert.equal(await page.evaluate(() => window.fixtureCalls.some(([,e]) => e === "getHardlyMenus")),false);
     console.log("PASS menu order",sync ? "server" : "local");
   } finally { await page.close(); }
