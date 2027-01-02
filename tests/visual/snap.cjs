@@ -124,25 +124,30 @@ async function diff(comparePage, a, b) {
           else console.log("stable", name);
           continue;
         }
-        let d = await diff(comparePage, b64, fs.readFileSync(file).toString("base64"));
-        if (d.pixels) {
-          // One retry: the queue state's text can land on either side of a subpixel snap.
+        const expected = fs.readFileSync(file).toString("base64");
+        let best = shot;
+        let d = await diff(comparePage, b64, expected);
+        // Chromium occasionally rasterizes the blurred play button differently.
+        // Retry small diffs only. Each passing frame must match every RGB pixel.
+        let retries = 0;
+        while (d.pixels > 0 && d.pixels <= 600 && retries < 3) {
+          retries++;
           await render(page, state);
-          const again = (await page.screenshot({ animations: "disabled" })).toString("base64");
-          const d2 = await diff(comparePage, again, fs.readFileSync(file).toString("base64"));
-          if (!d2.pixels) { console.log(`ok ${name} (subpixel retry)`); continue; }
-          d = d.pixels <= d2.pixels ? d : d2;
+          const candidate = await page.screenshot({ animations: "disabled" });
+          const result = await diff(comparePage, candidate.toString("base64"), expected);
+          if (result.size) { d = result; break; }
+          if (result.pixels < d.pixels) { d = result; best = candidate; }
         }
         if (d.size) { failed++; console.log(`SIZE ${name}: ${d.a} vs ${d.b}`); continue; }
         if (d.pixels) {
           failed++;
-          fs.writeFileSync(path.join(OUT, name.replace(".png", ".actual.png")), shot);
+          fs.writeFileSync(path.join(OUT, name.replace(".png", ".actual.png")), best);
           console.log(`CHANGED ${name}: ${d.pixels} px, box ${d.box}`);
-        } else console.log("ok", name);
+        } else console.log("ok", name, retries ? `(matched on attempt ${retries + 1})` : "");
       }
       await page.close();
     }
   } finally { await browser.close(); srv.close(); }
   if (failed) { console.log(`FAIL ${failed} state(s) differ`); process.exitCode = 1; }
-  else console.log(update || selfcheck ? "Baseline written" : "Visual baseline PASS");
+  else console.log(update ? "Baseline written" : selfcheck ? "Repeated captures match" : "Visual baseline PASS");
 })().catch(e => { console.error("ERROR " + e.message); process.exitCode = 1; });
