@@ -2067,6 +2067,7 @@
     inline={true}
     {menus}
     {appearance}
+    {player}
     open={settingsOpen}
     {standalone}
     {who}

@@ -174,6 +174,7 @@ export class Library {
   /** A pending write of the browse record. Opening five albums in a row is one write, not five. */
   #saveChain: Promise<void> = Promise.resolve();
   #savePending: ReturnType<typeof setTimeout> | null = null;
+  #starHandler: ((song: Song) => void) | null = null;
   #offset = 0;
   #listType: AlbumListType = "alphabeticalByName";
   #lastPageIds = "";
@@ -748,6 +749,14 @@ export class Library {
     }
   }
 
+  /** Let the app shell act on a song the server just accepted as newly starred. */
+  useStarHandler(handler: (song: Song) => void): () => void {
+    this.#starHandler = handler;
+    return () => {
+      if (this.#starHandler === handler) this.#starHandler = null;
+    };
+  }
+
   /** Like or unlike one thing, then paint the answer immediately. */
   async toggleStar(kind: "song" | "album", id: string): Promise<boolean> {
     const albumRecord = kind === "album"
@@ -756,10 +765,21 @@ export class Library {
     const on = kind === "song" ? this.starredIds.has(id) : Boolean(albumRecord?.starred);
     if (!this.#server) return on;
     const nextOn = !on;
+    const acceptedSong = kind === "song" && !on ? this.#songById(id) : null;
     this.#paintStar(kind, id, nextOn);
     try {
       if (on) await this.#server.unstar(id);
       else await this.#server.star(id);
+      if (acceptedSong) {
+        const handler = this.#starHandler;
+        if (handler) {
+          try {
+            handler(acceptedSong);
+          } catch {
+            /* keeping a song is an extra; it must never turn an accepted star into a failure */
+          }
+        }
+      }
       const dropped = this.#dropPendingStar(kind, id);
       if (dropped) void this.save();
       if (this.pending.length) await this.flushPending();

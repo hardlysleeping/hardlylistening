@@ -61,6 +61,7 @@
      store the shell lists. In a browser there is no folder and no native command, so it stays
      detached and every song streams, exactly as before. */
   const keep = new KeepStore();
+  library.useStarHandler((song) => { void keep.autoKeepSong(song); });
   /* Home-screen widget settings, per account on this device. It follows the same lifecycle as
      kept copies below: bound only on an iPhone build with a signed-in account. */
   const widgets = new WidgetStore();

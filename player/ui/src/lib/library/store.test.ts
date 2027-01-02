@@ -1424,3 +1424,83 @@ describe("activity shares", () => {
     await expect(library.shareSong("1")).rejects.toThrow(SHARE_UPDATE_MESSAGE);
   });
 });
+
+describe("newly accepted star notifications", () => {
+  const STARRED_SONG = { id: "s1", title: "Song one", artist: "Someone", album: "Somewhere" };
+
+  function withSong(server: MusicServer & Record<string, ReturnType<typeof vi.fn>>): Library {
+    const library = new Library();
+    library.attach(server, { refresh: false });
+    library.songs = [
+      { ...STARRED_SONG },
+      { id: "s2", title: "Song two", artist: "Someone", album: "Somewhere" },
+      { id: "s3", title: "Song three", artist: "Someone", album: "Somewhere" },
+    ];
+    return library;
+  }
+
+  it("reports a newly starred song after the server accepts it, not optimistic paint", async () => {
+    let releaseStar!: () => void;
+    const star = vi.fn(async () => { await new Promise<void>((resolve) => { releaseStar = resolve; }); });
+    const server = fake({ star, starred: vi.fn(async () => ({ artists: [], albums: [], songs: [{ ...STARRED_SONG }] })) });
+    const library = withSong(server);
+    const accepted = vi.fn();
+    library.useStarHandler(accepted);
+
+    const toggling = library.toggleStar("song", "s1");
+    await vi.waitFor(() => expect(star).toHaveBeenCalledWith("s1"));
+    expect(accepted).not.toHaveBeenCalled();
+    releaseStar();
+    expect(await toggling).toBe(true);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(accepted).toHaveBeenCalledWith(expect.objectContaining(STARRED_SONG));
+  });
+
+  it("never reports unstars, album stars, refusals, queued replays, or existing likes from loading", async () => {
+    let offline = false;
+    let refuse = false;
+    const star = vi.fn(async () => {
+      if (offline) throw new TransportError("The server is unreachable");
+      if (refuse) throw new SubsonicError(70, "refused");
+    });
+    const server = fake({
+      star,
+      starred: vi.fn(async () => ({ artists: [], albums: [], songs: [{ ...STARRED_SONG }] })),
+    });
+    const library = withSong(server);
+    const accepted = vi.fn();
+    library.useStarHandler(accepted);
+
+    await library.loadStarred();
+    expect(accepted).not.toHaveBeenCalled();
+
+    await library.toggleStar("song", "s1");
+    expect(accepted).not.toHaveBeenCalled();
+
+    await library.toggleStar("album", "al1");
+    expect(accepted).not.toHaveBeenCalled();
+
+    offline = true;
+    await library.toggleStar("song", "s2");
+    offline = false;
+    await library.flushPending();
+    expect(accepted).not.toHaveBeenCalled();
+
+    refuse = true;
+    await library.toggleStar("song", "s3");
+    expect(accepted).not.toHaveBeenCalled();
+  });
+
+  it("does not report a refused star and repaints the old state", async () => {
+    const server = fake({
+      star: vi.fn(async () => { throw new SubsonicError(70, "That song is gone"); }),
+      starred: vi.fn(async () => EMPTY_RESULTS),
+    });
+    const library = withSong(server);
+    const accepted = vi.fn();
+    library.useStarHandler(accepted);
+    expect(await library.toggleStar("song", "s1")).toBe(false);
+    expect(accepted).not.toHaveBeenCalled();
+    expect(library.starredIds.has("s1")).toBe(false);
+  });
+});

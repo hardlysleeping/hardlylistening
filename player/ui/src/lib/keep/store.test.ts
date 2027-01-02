@@ -611,3 +611,95 @@ describe("delete confirmation", () => {
 function callsOf(invoke: ReturnType<typeof vi.fn>): string[] {
   return invoke.mock.calls.map(([command]) => String(command));
 }
+
+describe("keeping newly starred songs on this device", () => {
+  const STORAGE_KEY = "hl.player.keep.auto.v1.acct-a";
+
+  class MemoryStorage {
+    values = new Map<string, string>();
+    getItem(key: string) { return this.values.get(key) ?? null; }
+    setItem(key: string, value: string) { this.values.set(key, value); }
+    removeItem(key: string) { this.values.delete(key); }
+    clear() { this.values.clear(); }
+  }
+
+  afterEach(() => {
+    delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+
+  it("is off by default, persists per account, and never leaks between accounts", async () => {
+    const storage = new MemoryStorage();
+    (globalThis as unknown as { localStorage: unknown }).localStorage = storage;
+    const { invoke } = harness({ keep_list: [], keep_storage_get: APP_STORAGE });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct-a");
+    expect(keep.autoKeep).toBe(false);
+    keep.setAutoKeep(true);
+    expect(keep.autoKeep).toBe(true);
+    expect(storage.getItem(STORAGE_KEY)).toBe("true");
+
+    keep.attach(invoke, "acct-b");
+    expect(keep.autoKeep).toBe(false);
+    keep.attach(invoke, "acct-a");
+    expect(keep.autoKeep).toBe(true);
+
+    keep.setAutoKeep(true);
+    keep.detach();
+    expect(keep.autoKeep).toBe(false);
+  });
+
+  it("keeps a newly starred song only while enabled and leaves it alone when off", async () => {
+    const held: KeptSong[] = [];
+    const calls: Array<{ command: string; args?: Record<string, unknown> }> = [];
+    const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      calls.push({ command, args });
+      if (command === "keep_list") return [...held];
+      if (command === "keep_add") {
+        const entry = args?.song as KeptSong;
+        held.push({ ...entry, bytes: 1_000, keptAt: 1 });
+        return null;
+      }
+      if (command === "keep_storage_get") return APP_STORAGE;
+      return null;
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct-a");
+    await keep.refresh();
+
+    expect(await keep.autoKeepSong(song("off-song"))).toBe(false);
+    expect(calls.some((call) => call.command === "keep_add")).toBe(false);
+
+    keep.setAutoKeep(true);
+    expect(await keep.autoKeepSong(song("new-song", "New song"))).toBe(true);
+    expect(keep.has("new-song")).toBe(true);
+    expect(calls.find((call) => call.command === "keep_add")?.args?.accountId).toBe("acct-a");
+    expect(calls.some((call) => call.command === "keep_remove" || call.command === "keep_clear")).toBe(false);
+
+    const adds = calls.filter((call) => call.command === "keep_add").length;
+    expect(await keep.autoKeepSong(song("new-song", "New song"))).toBe(true);
+    expect(calls.filter((call) => call.command === "keep_add")).toHaveLength(adds);
+  });
+
+  it("does not keep a song after moving to another account", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const calls: string[] = [];
+    const invoke = vi.fn(async (command: string) => {
+      calls.push(command);
+      if (command === "keep_list") return [];
+      if (command === "keep_storage_get") return APP_STORAGE;
+      if (command === "keep_add") await pending;
+      return null;
+    });
+    const keep = new KeepStore();
+    keep.attach(invoke, "acct-a");
+    await keep.refresh();
+    keep.setAutoKeep(true);
+    const keeping = keep.autoKeepSong(song("1"));
+    await vi.waitFor(() => expect(calls).toContain("keep_add"));
+    keep.attach(invoke, "acct-b");
+    release();
+    expect(await keeping).toBe(false);
+    expect(keep.autoKeep).toBe(false);
+  });
+});

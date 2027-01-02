@@ -46,6 +46,17 @@ export const APP_STORAGE: StorageDescriptor = {
 
 export type DeleteKind = "one" | "selected" | "all";
 
+const AUTO_KEEP_PREFIX = "hl.player.keep.auto.v1.";
+
+function loadAutoKeep(accountId: string): boolean {
+  try {
+    if (typeof localStorage === "undefined" || !accountId) return false;
+    return localStorage.getItem(`${AUTO_KEEP_PREFIX}${accountId}`) === "true";
+  } catch {
+    return false;
+  }
+}
+
 /** The question in front of a delete, captured when it is asked. */
 export interface DeleteRequest {
   kind: DeleteKind;
@@ -154,6 +165,8 @@ export class KeepStore {
   promptCancelled = $state(false);
   /** The delete confirmation being asked, or null. */
   pendingDelete = $state<DeleteRequest | null>(null);
+  /** Account-bound choice: keep newly starred songs while this device is attached. */
+  autoKeep = $state(false);
 
   #invoke: Invoke | null = null;
   #attached = $state(false);
@@ -182,6 +195,7 @@ export class KeepStore {
       this.storageMovingFrom = "";
       this.promptCancelled = false;
       this.#appChoiceForSession = false;
+      this.autoKeep = loadAutoKeep(accountId);
       this.#settleChoice(false);
     }
     this.#invoke = invoke;
@@ -210,6 +224,7 @@ export class KeepStore {
     this.storageMovingFrom = "";
     this.promptCancelled = false;
     this.#appChoiceForSession = false;
+    this.autoKeep = false;
   }
 
   get ready(): boolean {
@@ -462,6 +477,24 @@ export class KeepStore {
     this.#queue = request.then(() => {});
     this.#pending.set(song.id, request);
     return request;
+  }
+
+  /** Turn automatic keeping of newly starred songs on or off for this account on this device. */
+  setAutoKeep(on: boolean): void {
+    if (!this.#attached) return;
+    this.autoKeep = on;
+    try {
+      if (typeof localStorage !== "undefined" && this.#accountId)
+        localStorage.setItem(`${AUTO_KEEP_PREFIX}${this.#accountId}`, on ? "true" : "false");
+    } catch {
+      /* a full or private store is not a reason to fail the toggle */
+    }
+  }
+
+  /** Keep one newly starred song, only while enabled and still attached to the same account. */
+  async autoKeepSong(song: Song): Promise<boolean> {
+    if (!this.#attached || !this.autoKeep || !song.id) return false;
+    return this.keep(song);
   }
 
   /** Keep a collection in order; all collections and song taps share the same download queue. */

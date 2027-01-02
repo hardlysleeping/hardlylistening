@@ -327,6 +327,7 @@ const root=path.join(__dirname,'../player/ui/dist');
     const settingsIdentity=page.locator('.settings-identity');
     assert.equal(await settingsIdentity.evaluate(el=>getComputedStyle(el,'::before').content),'none','profile text must not inherit the website header presence dot');
     assert(await page.locator('.signed-in').evaluate(el=>el.getBoundingClientRect().height<80),'profile card should stay compact on a phone');
+    await page.getByRole('button',{name:/Appearance & layout/}).tap();
     assert.equal(await page.locator('.sheet-body > h3').first().evaluate(el=>getComputedStyle(el).borderTopWidth),'0px','Settings title and first section should not have duplicate dividers');
     const customAccent=page.getByLabel('Custom accent colour');
     await customAccent.evaluate(el=>{el.value='#123456';el.dispatchEvent(new Event('input',{bubbles:true}));});

@@ -12,6 +12,7 @@ function settings(library: Library | undefined, standalone = false): string {
       open: true,
       inline: true,
       standalone,
+      page: "social",
       who: "Baz",
       name: "",
       serverLabel: "music.example",

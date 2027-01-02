@@ -520,6 +520,7 @@ async function testPhone(browser, width, height) {
     await page.waitForFunction(() => scrollY > 4 || document.documentElement.dataset.navMinimized === "off");
     await button("Settings").click();
     await page.getByRole("region", { name: "Settings" }).waitFor();
+    await page.getByRole("button", { name: /Appearance & layout/ }).click();
     await page.getByRole("switch", { name: "Art behind the page" }).uncheck();
     await button("Light").click();
     assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
@@ -547,6 +548,7 @@ async function testPhone(browser, width, height) {
     await shot("compact");
     await root();
     await button("Settings").click();
+    await page.getByRole("button", { name: /Appearance & layout/ }).click();
     const artToggle = page.getByRole("switch", { name: "Art behind the page" });
     const wash = () => page.evaluate(() => getComputedStyle(document.body, "::before").backgroundImage);
     assert.equal(await wash(), "none");
@@ -808,6 +810,7 @@ async function testMenuOrder(browser, sync) {
     await page.goto("http://127.0.0.1:" + server.address().port + "/");
     await page.waitForFunction(() => window.fixturePingDone);
     await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.getByRole("button", { name: /^Menus/ }).click();
     await page.locator(".menu-settings summary").click();
     await page.locator('[data-move="library-songs--1"]').click();
     await page.locator('[data-move="main-library-1"]').click();
@@ -840,6 +843,7 @@ async function testDock(browser, width, height) {
     for (const edge of ["bottom","top","left","right"]) {
       if (edge !== "bottom") {
         await button("Settings").click();
+        await page.getByRole("button", { name: /Appearance & layout/ }).click();
         await page.getByRole("group",{name:"Player position"}).getByText(edge[0].toUpperCase()+edge.slice(1),{exact:true}).first().click();
         await button("Library").click();
       }
@@ -958,6 +962,7 @@ async function testDrawer(browser, width, height, top, bottom) {
     for (const b of boxes.slice(1)) assert(b.top >= panel.top && b.bottom <= panel.bottom && b.left >= panel.left && b.right <= panel.right, JSON.stringify(boxes));
     await page.locator("#pfclose").click();
     await button("Settings").click();
+    await page.getByRole("button", { name: /Appearance & layout/ }).click();
     await button("OLED black").click();
     for (const name of ["Art behind the page", "Glass panels"]) await page.getByRole("switch", { name }).check();
     await page.evaluate(() => window.scrollTo(0, 0));
