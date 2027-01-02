@@ -27,7 +27,7 @@ export interface EngineEvents {
   ended(): void;
   playing(playing: boolean): void;
   loading(loading: boolean): void;
-  error(message: string): void;
+  error(message: string, source?: "equalizer"): void;
   /**
    * A queue-owning engine moved to another item in the order it was given, by itself or because
    * it was asked to. The store updates what it shows; it does not start anything.
@@ -135,6 +135,7 @@ export class WebAudioEngine implements AudioEngine {
   /** iOS WebKit is less reliable when sequential tracks move between media elements. */
   #singleElementPlayback: boolean;
   #lastDuration = 0;
+  #retrySeek: { generation: number; position: number } | null = null;
   #sourceGeneration = 0;
   #equalizer: Equalizer | null = null;
   #equalizerSetup: Promise<void> | null = null;
@@ -249,7 +250,14 @@ export class WebAudioEngine implements AudioEngine {
       this.#events.milestone?.("canplay");
     });
     audio.addEventListener("loadedmetadata", () => {
-      if (mine()) this.#events.milestone?.("loadedmetadata");
+      if (!mine()) return;
+      const retry = this.#retrySeek;
+      this.#retrySeek = null;
+      if (retry && retry.generation === this.#sourceGeneration && !audio.error) {
+        audio.currentTime = retry.position;
+        this.#events.time(retry.position, this.duration, true);
+      }
+      this.#events.milestone?.("loadedmetadata");
     });
     // Assigning a new src or calling load() on the active element detaches its resource, and
     // WebKit drops the now-playing tag with it; re-tagging here puts it back.
@@ -257,9 +265,16 @@ export class WebAudioEngine implements AudioEngine {
       if (mine()) this.#events.milestone?.("emptied");
     });
     audio.addEventListener("error", () => {
-      if (!mine()) return;
+      // A queued error from the previous source can arrive after a skip.
+      if (!mine() || !audio.error) return;
+      this.#playRequestGeneration++;
+      this.#playIntent = false;
+      this.#interrupted = false;
+      this.#events.playing(false);
       this.#events.loading(false);
-      this.#events.error("This track could not be played");
+      this.#events.error(audio.error.code === 2
+        ? "The stream stopped. Check your connection and tap Play to retry."
+        : "This track could not be played");
     });
     return audio;
   }
@@ -360,7 +375,7 @@ export class WebAudioEngine implements AudioEngine {
     }
     // The warmed copy: swap rather than load. The element the press lands on has already got
     // its bytes, so `play()` starts from the buffer instead of from a request.
-    if (!this.#singleElementPlayback && this.#standby.src === url && this.#standby.readyState >= HAVE_CURRENT_DATA) {
+    if (!this.#singleElementPlayback && this.#standby.src === url && !this.#standby.error && this.#standby.readyState >= HAVE_CURRENT_DATA) {
       this.#sourceGeneration += 1;
       this.#ordinaryRestore = null;
       const spent = this.#active;
@@ -423,6 +438,16 @@ export class WebAudioEngine implements AudioEngine {
     const requestGeneration = ++this.#playRequestGeneration;
     const sourceGeneration = this.#sourceGeneration;
     const active = this.#active;
+    // A failed resource stays in the media element until load() resets it.
+    // Keep play() in the tap handler for iOS and seek once metadata returns.
+    if (active.error && active.src) {
+      const position = this.#retrySeek?.generation === sourceGeneration
+        ? this.#retrySeek.position : active.currentTime;
+      this.#retrySeek = Number.isFinite(position) && position > 0
+        ? { generation: sourceGeneration, position } : null;
+      this.#events.loading(true);
+      active.load();
+    }
     // An ended element is still holding the last song; pressing play at the end of the queue
     // must start it from the beginning rather than sit on the final frame.
     if (active.ended) active.currentTime = 0;
@@ -446,6 +471,7 @@ export class WebAudioEngine implements AudioEngine {
         this.#interrupted = false;
       }
       this.#events.playing(false);
+      this.#events.loading(false);
       this.#events.error(
         name === "NotAllowedError"
           ? "The app was not allowed to start the sound"
@@ -517,7 +543,7 @@ export class WebAudioEngine implements AudioEngine {
     // before changing the playing element: servers without CORS keep their ordinary media
     // path and remain audible, with an explicit message that EQ is unavailable.
     const url = this.#active.currentSrc || this.#active.src;
-    if (!url) { this.#events.error("Start a track before enabling the equalizer"); return; }
+    if (!url) { this.#events.error("Start a track before enabling the equalizer", "equalizer"); return; }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2500);
     this.#equalizerSetup = (async () => {
@@ -564,7 +590,7 @@ export class WebAudioEngine implements AudioEngine {
       }
       catch {
         if ((this.#pendingEqualizerSettings?.enabled || this.#pendingEqualizerSettings?.loudness) && (this.#active.currentSrc || this.#active.src) === url) {
-          this.#events.error("This server does not allow equalizer access; playback continues without EQ");
+          this.#events.error("This server does not allow equalizer access; playback continues without EQ", "equalizer");
         }
       } finally {
         clearTimeout(timer);

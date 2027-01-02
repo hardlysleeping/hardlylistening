@@ -26,6 +26,7 @@ class FakeAudio {
   currentTime = 0;
   duration = Number.NaN;
   readyState = 0;
+  error: { code: number } | null = null;
   #listeners = new Map<string, Set<() => void>>();
 
   load = vi.fn(() => {});
@@ -500,7 +501,7 @@ describe("equalizer initialization", () => {
       engine.setEqualizer({ enabled: true, gains: [3, 0, 0, 0, 0, 0], loudness: false });
       await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
       await vi.waitFor(() => expect(events.error).toHaveBeenCalledWith(
-        "This server does not allow equalizer access; playback continues without EQ",
+        "This server does not allow equalizer access; playback continues without EQ", "equalizer",
       ));
 
       expect(engine.element).toBe(ordinary as unknown as HTMLAudioElement);
@@ -850,5 +851,79 @@ describe("a phone's stream format", () => {
     expect(desktop.streamOptions).toBeUndefined();
     // Stored .m4a files can carry an attached cover video that iOS refuses; MP3 strips it.
     expect(phone.streamOptions).toEqual({ format: "mp3" });
+  });
+});
+
+describe("failed media requests", () => {
+  it("stops on a mid-song network failure and retries only on Play, at the same position", () => {
+    const { engine, elements, events } = harness(true, true);
+    const audio = elements[0]!;
+    engine.setSource("https://server.test/one");
+    engine.play();
+    audio.currentTime = 53;
+    audio.error = { code: 2 };
+    audio.fire("error");
+    expect(events.playing).toHaveBeenLastCalledWith(false);
+    expect(events.loading).toHaveBeenLastCalledWith(false);
+    engine.recover();
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    engine.play();
+    expect(audio.load).toHaveBeenCalledTimes(1);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+    expect(engine.element).toBe(audio);
+    audio.error = null;
+    audio.fire("loadedmetadata");
+    expect(audio.currentTime).toBe(53);
+    engine.pause();
+    engine.play();
+    expect(audio.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the original position across retries and respects pause before metadata", () => {
+    const { engine, elements } = harness(true, true);
+    const audio = elements[0]!;
+    engine.setSource("https://server.test/one");
+    audio.currentTime = 42;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      audio.error = { code: 2 };
+      audio.fire("error");
+      engine.play();
+      expect(audio.currentTime).toBe(0);
+    }
+    engine.pause();
+    audio.error = null;
+    audio.fire("loadedmetadata");
+    engine.recover();
+    expect(audio.currentTime).toBe(42);
+    expect(audio.paused).toBe(true);
+    expect(audio.play).toHaveBeenCalledTimes(2);
+  });
+
+  it("never seeks the next track to a failed song's retry position", () => {
+    const { engine, elements } = harness(true, true);
+    const audio = elements[0]!;
+    engine.setSource("https://server.test/one");
+    audio.currentTime = 53;
+    audio.error = { code: 2 };
+    audio.fire("error");
+    engine.play();
+    engine.setSource("https://server.test/two");
+    audio.error = null;
+    audio.fire("loadedmetadata");
+    expect(audio.currentTime).toBe(0);
+  });
+
+  it("does not promote a partially buffered standby with a failed request", () => {
+    const { engine, elements, events } = harness();
+    engine.setSource("https://server.test/one");
+    engine.preload("https://server.test/two");
+    const standby = elements[1]!;
+    standby.readyState = 2;
+    standby.error = { code: 2 };
+    standby.fire("error");
+    expect(events.error).not.toHaveBeenCalled();
+    engine.setSource("https://server.test/two");
+    expect(engine.element).toBe(elements[0]);
+    expect(elements[0]!.src).toBe("https://server.test/two");
   });
 });

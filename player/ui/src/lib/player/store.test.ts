@@ -82,6 +82,20 @@ describe("a track that will not play", () => {
     expect(player.error).toBe("the file is gone");
   });
 
+  it("clears a stream error only once playback actually resumes", async () => {
+    const { player } = store(okServer());
+    await player.playQueue([SONG], 0);
+    player.engineEvents.error("Playback failed");
+    await player.toggle();
+    expect(player.error).toBe("Playback failed");
+    player.engineEvents.milestone?.("playing");
+    expect(player.error).toBeNull();
+    player.engineEvents.error("Playback failed");
+    player.error = "Favourite did not save";
+    player.engineEvents.milestone?.("playing");
+    expect(player.error).toBe("Favourite did not save");
+  });
+
   it("asks the engine to recover when the page or head unit comes back", () => {
     const { player, engine } = store(okServer());
 

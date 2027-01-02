@@ -123,6 +123,7 @@ export class PlayerStore {
 
   #engine: AudioEngine;
   #events: EngineEvents;
+  #playbackError: string | null = null;
   #server: MusicServer | null = null;
   #likeHandler: ((songId: string) => Promise<boolean>) | null = null;
   #milestoneHandler: ((kind: MediaMilestone) => void) | null = null;
@@ -179,11 +180,18 @@ export class PlayerStore {
       loading: (loading) => {
         this.loading = loading;
       },
-      error: (message) => {
+      error: (message, source) => {
+        this.#playbackError = source === "equalizer" ? null : message;
         this.error = message;
       },
       track: (index) => this.#follow(index),
-      milestone: (kind) => this.#milestoneHandler?.(kind),
+      milestone: (kind) => {
+        if (kind === "playing") {
+          if (this.error === this.#playbackError) this.error = null;
+          this.#playbackError = null;
+        }
+        this.#milestoneHandler?.(kind);
+      },
     };
 
     this.#engine = engine ?? new WebAudioEngine(this.#events);
@@ -368,6 +376,7 @@ export class PlayerStore {
     this.lyricsOpen = false;
     this.liked = false;
     this.error = null;
+    this.#playbackError = null;
     this.#pushQueue();
   }
 
@@ -843,6 +852,7 @@ export class PlayerStore {
    */
   #present(song: Song): void {
     this.error = null;
+    this.#playbackError = null;
     const seq = ++this.#presentationSeq;
     this.#listened = 0;
     this.#reportRetryAt = 0;
