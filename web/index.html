@@ -1986,7 +1986,10 @@ function paintTheme(){
   const placeAll = () => segs().forEach(place);
   function init() {
     for (const seg of segs()) {
-      new MutationObserver(placeAll).observe(seg, { subtree: true, attributes: true, attributeFilter: ["class"] });
+      // Ignore the ready class we write to the indicator itself.
+      new MutationObserver(records => {
+        if (records.some(record => record.target.matches("button"))) placeAll();
+      }).observe(seg, { subtree: true, attributes: true, attributeFilter: ["class"] });
       if (window.ResizeObserver) new ResizeObserver(placeAll).observe(seg);
     }
     window.addEventListener("resize", placeAll);
