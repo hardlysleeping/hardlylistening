@@ -138,6 +138,14 @@ def iso(seconds):
     return time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(value))
 
 
+def playlist_metadata(row, added):
+    # Subsonic requires both dates. The catalogue stores only creation time.
+    # Use the existing epoch fallback for virtual playlists without a stored row.
+    created = iso(added)
+    return {'id': str(row['id']), 'name': row['title'], 'public': False,
+            'created': created, 'changed': created}
+
+
 def genre_of(track):
     tags = track.get('genres')
     if isinstance(tags, list) and tags:
@@ -570,8 +578,8 @@ def handle(endpoint, params, multi, ctx):
                 total += store.conn.execute(
                     'SELECT COALESCE(SUM(duration),0) FROM tracks WHERE id IN ('
                     + ','.join('?' for _ in batch) + ')', batch).fetchone()[0] or 0
-        return {'id': str(row['id']), 'name': row['title'], 'public': False,
-                'songCount': len(chosen), 'duration': int(total)}
+            added = store.conn.execute('SELECT added FROM playlists WHERE id=?', (row['id'],)).fetchone()[0]
+        return {**playlist_metadata(row, added), 'songCount': len(chosen), 'duration': int(total)}
 
     # The catalogue questions belong to the library service, so this surface and the web
     # API cannot drift apart about what a member has starred or how often they played it.
@@ -587,7 +595,7 @@ def handle(endpoint, params, multi, ctx):
     if endpoint == 'getLicense':
         return {'license': {'valid': True}}
     if endpoint == 'getMusicFolders':
-        return {'musicFolders': {'musicFolder': [{'id': '1', 'name': 'Saved music'}]}}
+        return {'musicFolders': {'musicFolder': [{'id': 1, 'name': 'Saved music'}]}}
     if endpoint == 'getArtists':
         return {'artists': {'ignoredArticles': '', 'index': [{'name': 'Saved', 'artist': list(artists.values())}]}}
     if endpoint == 'getIndexes':
@@ -1138,7 +1146,7 @@ def handle(endpoint, params, multi, ctx):
                   'settingsRole': False, 'downloadRole': True, 'uploadRole': False,
                   'playlistRole': True, 'coverArtRole': True, 'commentRole': False,
                   'podcastRole': False, 'streamRole': True, 'jukeboxRole': False,
-                  'shareRole': False, 'videoConversionRole': False}
+                  'shareRole': False, 'videoConversionRole': False, 'folder': [1]}
         return {'users': {'user': [member]}} if endpoint == 'getUsers' else {'user': member}
 
     # ---- the party room's chat (HL-210) -------------------------------------------------

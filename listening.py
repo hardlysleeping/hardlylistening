@@ -268,7 +268,11 @@ def envelope(handler, params, payload=None, error=None, retry_after=None):
             for k, v in value.items():
                 if isinstance(v, list):
                     for item in v:
-                        add(ET.SubElement(node, k), item)
+                        child = ET.SubElement(node, k)
+                        if isinstance(item, dict):
+                            add(child, item)
+                        else:
+                            child.text = str(item)
                 elif isinstance(v, dict):
                     add(ET.SubElement(node, k), v)
                 else:
@@ -532,8 +536,10 @@ def rest(handler, store, security):
                 songs.append(s)
                 a = albums.setdefault(s['albumId'], {'id': s['albumId'], 'name': s['album'] or 'Unknown album',
                                                      'artist': s['artist'], 'artistId': s['artistId'],
-                                                     'songCount': 0, 'duration': 0,
+                                                     'songCount': 0, 'duration': 0, 'created': s['created'],
                                                      'coverArt': s['albumId']})
+                # Only the member's visible songs determine the first album date.
+                a['created'] = min(a['created'], s['created'])
                 a['songCount'] += 1
                 a['duration'] += s['duration']
                 if t.get('artwork') and s['albumId'] not in artwork:
@@ -557,7 +563,7 @@ def rest(handler, store, security):
                     artwork[artist_id] = pictured
             import preferences
             preferences.schema(store)
-            playlists = service.playlists(store, uid)
+            playlists = service.playlists(store, uid, include_added=True)
             links = service.playlist_tracks(store, uid)
             favorites = service.favorites(store, uid)
             playlists.append({'id': preferences.FAVORITES_ID, 'title': 'Favorites'})
@@ -577,7 +583,7 @@ def rest(handler, store, security):
                       if row['id'] == preferences.FAVORITES_ID else
                       [by_id[str(link['track_id'])] for link in links
                        if link['playlist_id'] == row['id'] and str(link['track_id']) in by_id])
-            return ({'id': str(row['id']), 'name': row['title'], 'public': False,
+            return ({**subsonic.playlist_metadata(row, row.get('added')),
                      'songCount': len(chosen), 'duration': sum(s['duration'] for s in chosen)}, chosen)
         if endpoint in ('stream', 'download'):
             selected = find(tracks)

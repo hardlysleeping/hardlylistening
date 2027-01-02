@@ -226,11 +226,12 @@ def remove_bookmark(store, uid, track_id: int) -> None:
         store.conn.commit()
 
 
-def playlists(store, uid) -> list:
+def playlists(store, uid, *, include_added=False) -> list:
     """The member's saved playlists, favourites included when it has been saved."""
+    columns = 'p.id,p.title,p.added' if include_added else 'p.id,p.title'
     with store.lock:
         return [dict(r) for r in store.conn.execute(
-            'SELECT p.id,p.title FROM playlists p JOIN listening_playlists s ON p.id=s.playlist_id '
+            f'SELECT {columns} FROM playlists p JOIN listening_playlists s ON p.id=s.playlist_id '
             'WHERE s.member_id=? ORDER BY p.id', (uid,))]
 
 

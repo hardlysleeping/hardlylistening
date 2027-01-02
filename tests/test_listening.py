@@ -78,7 +78,7 @@ class ListeningHTTP(unittest.TestCase):
 
         theme = {'base': '#101014', 'accent': '#58d3a8', 'trim': '#343641', 'accent_art': False}
         self.assertEqual(self.api('theme', theme)[0], 200)
-        self.assertEqual(self.api('theme')[1]['theme'], theme)
+        self.assertEqual(self.api('theme')[1]['theme'], {**theme, 'accent_art': False})
         self.assertEqual(self.api('theme', {'base': 'red'})[0], 400)
         art_theme = dict(theme, accent_art=True)
         self.assertEqual(self.api('theme', art_theme)[0], 200)
@@ -142,6 +142,39 @@ class ListeningHTTP(unittest.TestCase):
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM listening_folder_tracks WHERE member_id=\'u1\'').fetchone()[0], 0)
         self.assertEqual(self.store.conn.execute('SELECT count(*) FROM tracks WHERE id=?', (self.ids[0],)).fetchone()[0], 1)
         self.assertTrue(Path(self.store.conn.execute('SELECT file FROM tracks WHERE id=?', (self.ids[0],)).fetchone()[0]).is_file())
+
+    def test_strict_music_folder_decoding(self):
+        folder = self.response('getMusicFolders')['musicFolders']['musicFolder'][0]
+        self.assertIs(type(folder['id']), int)
+        self.assertEqual(folder['id'], 1)
+        self.assertEqual(self.response('getUser')['user']['folder'], [1])
+        q = urlencode(dict(u=self.device['username'], p=self.device['password']))
+        for method, tag in [('getMusicFolders', 'musicFolder'), ('getUser', 'folder')]:
+            root = ET.fromstring(self.request('/rest/' + method + '?' + q)[2])
+            node = root.find('.//{http://subsonic.org/restapi}' + tag)
+            self.assertEqual(node.get('id') if method == 'getMusicFolders' else node.text, '1')
+
+    def test_strict_album_decoding(self):
+        self.save('track', self.ids[0])
+        song = self.response('getSong', id=self.ids[0])['song']
+        for album in (self.response('getAlbumList2', type='newest')['albumList2']['album'][0],
+                      self.response('getAlbum', id=song['albumId'])['album'],
+                      self.response('getArtist', id=song['artistId'])['artist']['album'][0],
+                      self.response('search3', query='Album')['searchResult3']['album'][0]):
+            self.assertEqual(album['created'], song['created'])
+            self.assertIs(type(album['duration']), int)
+
+    def test_strict_playlist_decoding(self):
+        self.save('playlist', self.pid)
+        rows = self.response('getPlaylists')['playlists']['playlist']
+        self.assertTrue(any(p['id'] == 'favorites' for p in rows))
+        rows.append(self.response('createPlaylist', name='Test list')['playlist'])
+        for row in rows:
+            detail = self.response('getPlaylist', id=row['id'])['playlist']
+            for field in ('created', 'changed'):
+                self.assertRegex(row[field], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$')
+                self.assertEqual(row[field], detail[field])
+            self.assertIsInstance(row['id'], str)
 
     def test_json_xml_core_and_range(self):
         self.save('track', self.ids[0])
