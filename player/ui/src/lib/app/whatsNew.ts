@@ -11,6 +11,13 @@ export interface ReleaseNote {
 
 export const RELEASES: ReleaseNote[] = [
   {
+    version: "0.7.11",
+    title: "What's new",
+    items: [
+      "The bottom bar now returns when a search or a trip back from a member profile takes you to the top of the page.",
+    ],
+  },
+  {
     version: "0.7.10",
     title: "What's new",
     items: [
