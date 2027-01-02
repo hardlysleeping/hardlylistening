@@ -110,7 +110,11 @@ const PLAN = [
   const srv = server(); await new Promise(r => srv.listen(0, r));
   const base = `http://127.0.0.1:${srv.address().port}/`;
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch({ headless: true });
+  // Keep rounded, blurred navigation edges consistent across captures.
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--num-raster-threads=1", "--disable-partial-raster", "--disable-gpu", "--disable-threaded-animation"],
+  });
   const comparePage = await browser.newPage();
   await comparePage.goto("about:blank");
   let failed = 0;

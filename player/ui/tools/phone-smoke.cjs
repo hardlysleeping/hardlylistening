@@ -1232,7 +1232,10 @@ async function testUiFixes(browser) {
     await page.locator("#pltitle").click();
     await page.locator("#player-full.on").waitFor();
     assert.equal(await page.locator("#player-full.drag-preview").count(), 0);
-    await page.waitForTimeout(320);
+    await page.waitForFunction(() => {
+      const panel = document.querySelector("#player-full.on");
+      return panel && panel.getAnimations().length === 0 && getComputedStyle(panel).transform === "none";
+    });
     const openTransform = await page.locator("#player-full").evaluate(el => getComputedStyle(el).transform);
     assert.equal(openTransform, "none");
     assert.equal(await page.locator("#player-full").evaluate(el => el.getAnimations().length), 0);
